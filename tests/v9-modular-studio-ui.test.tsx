@@ -1,3 +1,4 @@
+import type { ComponentType } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -16,8 +17,10 @@ import {
   createDefaultStage3dScene,
   detectStageAxisCrossing,
 } from '../packages/dsh-muweave-stage3d/src/projection3d'
-import { AudioMainPage } from '../packages/dsh-muweave-audio/src/client'
-import { AssetsMainPage } from '../packages/dsh-muweave-assets/src/client'
+import { AudioMainPage, apply as applyAudio } from '../packages/dsh-muweave-audio/src/client'
+import { AssetsMainPage, apply as applyAssets } from '../packages/dsh-muweave-assets/src/client'
+import { apply as applyCanvas } from '../packages/dsh-muweave-canvas/src/client'
+import { apply as applyStage3d } from '../packages/dsh-muweave-stage3d/src/client'
 
 afterEach(() => {
   cleanup()
@@ -424,5 +427,50 @@ describe('MuWeave DSH v9 Modular Studio UI (Module Manager, Canvas, Stage3D, Aud
       expect(document.querySelector('[data-asset-unused="true"]')).not.toBeNull()
       expect(document.querySelector('[data-shot-missing="true"]')).not.toBeNull()
     })
+  })
+
+  it('registers Canvas, Stage3D, Audio, and Assets directly as native conversation.view header tabs', () => {
+    const viewRegs: Array<{ id: string; label: string; Component: ComponentType<any> }> = []
+    const dicts = new Map<string, Record<string, string>>()
+    const ctx = {
+      effect(fn: () => void | (() => void)) {
+        fn()
+      },
+      locale: {
+        register(ns: string, d: { zh: Record<string, string> }) {
+          dicts.set(ns, d.zh)
+          return () => dicts.delete(ns)
+        },
+        bind: (ns: string) => (k: string) => dicts.get(ns)?.[k] ?? k,
+      },
+      slots: {
+        inject(_key: string, cb: () => void) {
+          return cb()
+        },
+        register(opts: Record<string, any>, comp: ComponentType<any>) {
+          if (opts.name === 'conversation.view') {
+            viewRegs.push({ id: opts.id, label: opts.label(), Component: comp })
+          }
+          return () => undefined
+        },
+      },
+    }
+
+    applyCanvas(ctx as any)
+    applyStage3d(ctx as any)
+    applyAudio(ctx as any)
+    applyAssets(ctx as any)
+
+    expect(viewRegs.map((v) => [v.id, v.label])).toEqual([
+      ['muweave-canvas', '画布'],
+      ['muweave-stage3d', '3D导演台'],
+      ['muweave-audio', '音画台'],
+      ['muweave-assets', '资产库'],
+    ])
+
+    // Render first conversation.view studio component directly
+    const CanvasView = viewRegs[0]!.Component
+    render(<CanvasView muweaveSessionId="sess_test" />)
+    expect(document.querySelector('[data-muweave-session-studio="muweave-canvas"]')).not.toBeNull()
   })
 })

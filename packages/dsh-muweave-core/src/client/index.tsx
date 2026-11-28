@@ -143,8 +143,14 @@ export interface RegisterCreatorPluginOptions {
   MainComponent: ComponentType<{ rpc: MuweaveRpcClient; t: (key: string) => string; coreT: MuweaveTranslator }>
   CompanionComponent: ComponentType<{ rpc: MuweaveRpcClient; t: (key: string) => string; coreT: MuweaveTranslator }>
   rpc?: MuweaveRpcClient
-  /** Register the session 「做剧」 conversation view (only the drama plugin does). */
-  sessionView?: { id: string; order: number }
+  /** Optional conversation.view header tab registration (e.g. 做剧, 画布, 3D导演台, 音画台, 资产库). */
+  sessionView?: {
+    id: string
+    order: number
+    label?: () => string
+    locale?: string
+    mode?: 'drama-digest' | 'main'
+  }
   /** Additional theater rooms owned by this plugin; each is registered and removed with it. */
   extraRooms?: readonly ExtraTheaterRoomSpec[]
 }
@@ -488,14 +494,19 @@ export function registerMuweaveCreatorPlugin(
 
   if (options.sessionView) {
     const view = options.sessionView
-    const SessionViewBound = (props: { muweaveSessionId?: string; sessionId?: string }) => (
-      <DramaSessionView
-        rpc={rpc}
-        t={coreT}
-        sessionId={props.muweaveSessionId ?? props.sessionId}
-        onOpenTheater={(target) => openTheater(optHandles.layout, target)}
-      />
-    )
+    const SessionViewBound = (props: { muweaveSessionId?: string; sessionId?: string }) =>
+      view.mode === 'main' ? (
+        <div className="mw-session-studio-view" data-muweave-session-studio={view.id}>
+          <options.MainComponent rpc={rpc} t={(k) => pluginTRef.current(k)} coreT={coreT} />
+        </div>
+      ) : (
+        <DramaSessionView
+          rpc={rpc}
+          t={coreT}
+          sessionId={props.muweaveSessionId ?? props.sessionId}
+          onOpenTheater={(target) => openTheater(optHandles.layout, target)}
+        />
+      )
     ctx.effect(
       () =>
         ctx.slots.inject('conversation.view', () =>
@@ -504,8 +515,8 @@ export function registerMuweaveCreatorPlugin(
               name: 'conversation.view',
               id: view.id,
               order: view.order,
-              locale: MUWEAVE_LOCALE_NS,
-              label: () => coreT('sessionViewLabel'),
+              locale: view.locale ?? (view.label ? options.pluginNamespace : MUWEAVE_LOCALE_NS),
+              label: view.label ?? (() => coreT('sessionViewLabel')),
               inject: (sessionId: string) => ({ muweaveSessionId: sessionId }),
             },
             SessionViewBound,

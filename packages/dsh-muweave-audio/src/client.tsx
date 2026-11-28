@@ -653,5 +653,6 @@ export function apply(ctx: DshClientContextLike): void {
     } as Parameters<typeof registerMuweaveCreatorPlugin>[1]['pane'],
     MainComponent: AudioMainPage,
     CompanionComponent: AudioCompanionPane,
+    sessionView: { id: 'muweave-audio', order: 23, label: () => tFn()('roomTitle'), mode: 'main' },
   })
 }

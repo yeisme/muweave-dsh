@@ -728,5 +728,6 @@ export function apply(ctx: DshClientContextLike): void {
     },
     MainComponent: Stage3dMainPage,
     CompanionComponent: Stage3dCompanionPane,
+    sessionView: { id: 'muweave-stage3d', order: 22, label: () => tFn()('roomTitle'), mode: 'main' },
   })
 }

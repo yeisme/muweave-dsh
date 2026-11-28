@@ -839,5 +839,6 @@ export function apply(ctx: DshClientContextLike): void {
     },
     MainComponent: CanvasMainPage,
     CompanionComponent: CanvasCompanionPane,
+    sessionView: { id: 'muweave-canvas', order: 21, label: () => tFn()('roomTitle'), mode: 'main' },
   })
 }

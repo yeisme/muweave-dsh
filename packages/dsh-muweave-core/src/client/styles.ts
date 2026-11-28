@@ -7956,6 +7956,20 @@ button.dr-qc-finding {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.mw-session-studio-view {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.mw-session-studio-view .mw-dsh-root {
+  min-height: 100%;
+  padding-bottom: var(--mw-s-6);
+}
 `
 
 interface SharedStyleHolder {

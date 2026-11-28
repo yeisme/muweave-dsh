@@ -503,5 +503,6 @@ export function apply(ctx: DshClientContextLike): void {
     } as Parameters<typeof registerMuweaveCreatorPlugin>[1]['pane'],
     MainComponent: AssetsMainPage,
     CompanionComponent: AssetsCompanionPane,
+    sessionView: { id: 'muweave-assets', order: 24, label: () => tFn()('roomTitle'), mode: 'main' },
   })
 }
