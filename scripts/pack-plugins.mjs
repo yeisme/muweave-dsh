@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readdir, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PLUGINS, pluginArchiveName } from './workspace-manifest.mjs'
@@ -7,6 +7,11 @@ import { PLUGINS, pluginArchiveName } from './workspace-manifest.mjs'
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const workDir = path.join(rootDir, '.work')
 await mkdir(workDir, { recursive: true })
+for (const entry of await readdir(workDir)) {
+  if (entry.endsWith('.tgz')) {
+    await rm(path.join(workDir, entry), { force: true })
+  }
+}
 
 execFileSync('node', [path.join(rootDir, 'scripts/build-all.mjs')], { cwd: rootDir, stdio: 'inherit' })
 
