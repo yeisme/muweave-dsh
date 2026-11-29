@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import { createMuweaveRpcClient, type JobRecordV1, type MuweaveElementSummaryV1 } from '@yeisme/dsh-muweave-core/client'
 import { MUWEAVE_KEYMAP } from '../packages/dsh-muweave-core/src/client/keymap'
-import { groupByStage, type CompareSubject, type StageId } from '../packages/dsh-muweave-workbench/src/stage-map'
+import { groupByStage, type StageId } from '../packages/dsh-muweave-workbench/src/stage-map'
 import { StageAxis } from '../packages/dsh-muweave-workbench/src/stage-axis'
 import { StageWorkbench, stageRegionOf } from '../packages/dsh-muweave-workbench/src/stage-workbench'
 
@@ -61,7 +61,6 @@ function rpcWith(data: Record<string, unknown> = {}) {
 }
 
 interface Log {
-  pinned: CompareSubject[]
   dismissed: number
   synced: number
 }
@@ -82,8 +81,6 @@ function Desk({ log, initial = 'visual', field = false, jobs = [job()] }: { log:
           lang="zh"
           selectedId={selected}
           onSelect={setSelected}
-          onPinCompare={(subject) => log.pinned.push(subject)}
-          onPinVariant={(subject) => log.pinned.push(subject)}
           onDismiss={() => {
             log.dismissed += 1
             setSelected(undefined)
@@ -100,7 +97,7 @@ function Desk({ log, initial = 'visual', field = false, jobs = [job()] }: { log:
   )
 }
 
-const newLog = (): Log => ({ pinned: [], dismissed: 0, synced: 0 })
+const newLog = (): Log => ({ dismissed: 0, synced: 0 })
 const currentStage = () => document.querySelector('[data-stage-axis-row][data-current="true"]')?.getAttribute('data-stage-axis-row')
 const activeRegion = () => stageRegionOf(document.activeElement)
 const tab = (shiftKey = false) => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Tab', shiftKey })
@@ -108,26 +105,6 @@ const tab = (shiftKey = false) => fireEvent.keyDown(document.activeElement ?? do
 afterEach(() => cleanup())
 
 describe('stage keyboard (desk v8 P2)', () => {
-  it('c pins the L1 primary as the baseline, exactly like the 「对比基线」 button', () => {
-    const log = newLog()
-    render(<Desk log={log} />)
-    const button = [...document.querySelectorAll('button')].find((b) => b.textContent === '对比基线')!
-    expect(button.getAttribute('aria-keyshortcuts')).toBe('c')
-    // The inline hint sits next to the button, outside its accessible name.
-    expect(button.nextElementSibling?.matches('kbd.mw-key-hint[aria-hidden="true"]')).toBe(true)
-
-    fireEvent.keyDown(window, { key: 'c' })
-    fireEvent.click(button)
-    expect(log.pinned).toHaveLength(2)
-    expect(log.pinned[0]).toEqual(log.pinned[1])
-    expect(log.pinned[0]?.title).toBe('title e1')
-
-    // Modified c belongs to the browser / host.
-    fireEvent.keyDown(window, { key: 'c', ctrlKey: true })
-    fireEvent.keyDown(window, { key: 'C', shiftKey: true })
-    expect(log.pinned).toHaveLength(2)
-  })
-
   it('G then 3 jumps to the third stage; j / k step from there', () => {
     render(<Desk log={newLog()} initial="inspiration" />)
     expect(currentStage()).toBe('inspiration')
@@ -145,14 +122,13 @@ describe('stage keyboard (desk v8 P2)', () => {
     expect(currentStage()).toBe('script')
   })
 
-  it('leaves j / k / c / G / Tab alone while a field has focus', () => {
+  it('leaves j / k / G / Tab alone while a field has focus', () => {
     const log = newLog()
     render(<Desk log={log} field />)
     const input = document.querySelector('input')!
     input.focus()
-    for (const key of ['j', 'k', 'c', 'G', '1']) fireEvent.keyDown(input, { key })
+    for (const key of ['j', 'k', 'G', '1']) fireEvent.keyDown(input, { key })
     expect(currentStage()).toBe('visual')
-    expect(log.pinned).toHaveLength(0)
     const tabEvent = fireEvent.keyDown(input, { key: 'Tab' })
     expect(tabEvent).toBe(true) // not prevented: the browser keeps its own Tab
     expect(document.activeElement).toBe(input)
@@ -183,13 +159,18 @@ describe('stage keyboard (desk v8 P2)', () => {
     expect(document.activeElement?.getAttribute('data-stage-axis-row')).toBe('visual')
   })
 
-  it('arrows move inside a region and Tab skips a region with nothing to focus', async () => {
+  it('arrows move between variants inside L2', async () => {
+    render(<Desk log={newLog()} />)
+    await waitFor(() => expect(document.querySelectorAll('.mw-stage-variant')).toHaveLength(2))
+    const [first, second] = document.querySelectorAll<HTMLButtonElement>('.mw-stage-variant')
+    first!.focus()
+    fireEvent.keyDown(first!, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(second)
+  })
+
+  it('Tab skips L2 when there are no variants', () => {
     render(<Desk log={newLog()} jobs={[]} />)
-    const l1 = document.querySelectorAll<HTMLButtonElement>('[data-level="L1"] button')
-    l1[0]!.focus()
-    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
-    expect(document.activeElement).toBe(l1[1])
-    // No variants without slots: L1 goes straight to L3.
+    document.querySelector<HTMLButtonElement>('[data-level="L1"] button')!.focus()
     tab()
     expect(activeRegion()).toBe('L3')
   })
@@ -221,7 +202,6 @@ describe('stage keyboard (desk v8 P2)', () => {
         rows={groups.visual}
         lang="zh"
         onSelect={() => undefined}
-        onPinCompare={() => undefined}
         onSync={() => {
           log.synced += 1
         }}
@@ -238,7 +218,6 @@ describe('stage keyboard (desk v8 P2)', () => {
       'stage-next:j',
       'stage-prev:k',
       'stage-jump:g 1-5',
-      'stage-compare:c',
       'stage-region-next:Tab',
       'stage-region-prev:shift+Tab',
       'stage-dismiss:Escape',

@@ -163,7 +163,10 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
     description: 'Rebuild/sync the .muweave/ materialized bundle from initialized owner CLIs.',
     inputSchema: {
       type: 'object',
-      properties: { workspaceId: { type: 'string' } },
+      properties: {
+        workspaceId: { type: 'string' },
+        includeHarness: { type: 'boolean', description: 'Opt in to collecting harness artifacts for this sync.' },
+      },
     },
   },
   {
@@ -702,7 +705,10 @@ export function createMuweaveMcpServer(options: CreateMuweaveMcpServerOptions = 
       }
 
       case 'muweave_elements_list': {
-        const res = await bridge.call('bundle.elements.list', args)
+        const res = await bridge.call('bundle.elements.list', {
+          ...args,
+          ...(args.domain === 'harness' ? { includeHarness: true } : {}),
+        })
         return toolJsonResult(res.ok ? res.data : { error: res.error }, !res.ok)
       }
 

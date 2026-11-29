@@ -23,25 +23,18 @@ import {
 } from '@yeisme/dsh-muweave-core/client'
 import {
   coverDigest,
-  elementSubject,
   isPending,
   jobForElement,
   pickPrimary,
   shortTime,
   stageLabel,
   variantSlots,
-  variantSubject,
   versionLabel,
-  type CompareSubject,
   type StageId,
 } from './stage-map'
 
 const OVERVIEW_ROOM_ID = 'muweave-workbench'
 
-/** Pins a compare side; `trigger` is where focus returns when the compare pane closes. */
-export type PinCompareHandler = (subject: CompareSubject, trigger?: HTMLElement | null) => void
-
-const COMPARE_KEY = keyBinding('stage-compare')
 const REGION_NEXT_KEY = keyBinding('stage-region-next')
 const REGION_PREV_KEY = keyBinding('stage-region-prev')
 const DISMISS_KEY = keyBinding('stage-dismiss')
@@ -107,7 +100,7 @@ export function StageThumb({
   rpc: MuweaveRpcClient
   sha256?: string
   alt: string
-  shape: 'wide' | 'variant' | 'compare'
+  shape: 'wide' | 'variant'
   children?: ReactNode
 }) {
   const url = useMediaUrl(rpc, sha256)
@@ -145,14 +138,12 @@ function VariantBand({
   slots,
   version,
   lang,
-  onPinVariant,
 }: {
   rpc: MuweaveRpcClient
   job: JobRecordV1
   slots: JobSlotV1[]
   version?: string
   lang: string
-  onPinVariant?: PinCompareHandler
 }) {
   const accepted = slots.find((s) => s.review === 'accepted')?.slotId
   const [chosen, setChosen] = useState<string | undefined>(accepted)
@@ -186,21 +177,6 @@ function VariantBand({
                   {slot.review === 'accepted' ? (en ? 'Accepted' : '已采用') : slot.label ?? statusLabel(slot.status, lang)}
                 </span>
               </button>
-              {onPinVariant ? (
-                <button
-                  type="button"
-                  className="mw-compare-pin"
-                  data-compare-pin="true"
-                  aria-label={en ? `Compare ${tag}` : `并排对比 ${tag}`}
-                  title={en ? 'Compare side by side' : '并排对比'}
-                  onClick={(ev) => {
-                    setChosen(slot.slotId)
-                    onPinVariant(variantSubject(job, slot, version), ev.currentTarget)
-                  }}
-                >
-                  <Icon name="pin" />
-                </button>
-              ) : null}
             </li>
           )
         })}
@@ -251,8 +227,6 @@ export function StageWorkbench({
   lang,
   selectedId,
   onSelect,
-  onPinCompare,
-  onPinVariant,
   onDismiss,
   onSync,
 }: {
@@ -262,17 +236,13 @@ export function StageWorkbench({
   lang: string
   selectedId?: string
   onSelect: (elementId: string) => void
-  onPinCompare: PinCompareHandler
-  /** Variant band corner pin; the caller also switches the layout to compare. Absent hides the pins. */
-  onPinVariant?: PinCompareHandler
-  /** Esc with an element selected and no compare open: closes its inspector detail (the inspector × does the same). */
+  /** Esc closes the selected element’s inspector detail. */
   onDismiss?: () => void
   /** The empty stage's 「去同步」; absent hides the button. */
   onSync?: () => void
 }) {
   const jobs = useJobs(rpc)
   const rootRef = useRef<HTMLDivElement | null>(null)
-  const baselineBtnRef = useRef<HTMLButtonElement | null>(null)
   const en = lang === 'en'
   const primary = pickPrimary(rows, selectedId)
   const pending = rows.filter(isPending)
@@ -281,13 +251,6 @@ export function StageWorkbench({
   const slots = variantSlots(job)
   const version = versionLabel(primary)
 
-  const pinBaseline = (el: MuweaveElementSummaryV1, trigger?: HTMLElement | null) => onPinCompare(elementSubject(el), trigger)
-
-  // Design §4: c = 「对比基线」 on the L1 primary, as if the button were pressed (focus returns there).
-  const pinRef = useRef<() => void>(() => undefined)
-  pinRef.current = () => {
-    if (primary) pinBaseline(primary, baselineBtnRef.current)
-  }
   const dismissRef = useRef<(() => void) | undefined>(undefined)
   dismissRef.current = selectedId ? onDismiss : undefined
   useEffect(() => {
@@ -299,13 +262,8 @@ export function StageWorkbench({
       const root = rootRef.current
       if (!root?.isConnected) return
       const scope: ParentNode = root.closest('[data-muweave-workspace-root="true"]') ?? root.ownerDocument
-      if (COMPARE_KEY && matchKey(ev, COMPARE_KEY)) {
-        ev.preventDefault()
-        pinRef.current()
-        return
-      }
       if (DISMISS_KEY && matchKey(ev, DISMISS_KEY)) {
-        // Compare pane and shell popovers take Escape first; this only closes the inspector detail.
+        // Shell popovers take Escape first.
         if (!dismissRef.current || scope.querySelector('[data-popover="true"]')) return
         ev.preventDefault()
         dismissRef.current()
@@ -399,23 +357,6 @@ export function StageWorkbench({
                 <button type="button" className="mw-dsh-btn" data-variant="primary" data-size="sm" onClick={() => onSelect(primary.elementId)}>
                   {en ? 'Review' : '审阅'}
                 </button>
-                <span className="mw-row" data-gap="xs">
-                  <button
-                    ref={baselineBtnRef}
-                    type="button"
-                    className="mw-dsh-btn"
-                    data-size="sm"
-                    aria-keyshortcuts="c"
-                    title={`${en ? 'Compare baseline' : '对比基线'} (${formatKeyHint('c')})`}
-                    onClick={(ev) => pinBaseline(primary, ev.currentTarget)}
-                  >
-                    {en ? 'Compare baseline' : '对比基线'}
-                  </button>
-                  {/* Outside the button so its name stays the label; aria-keyshortcuts carries the key. */}
-                  <kbd className="mw-key-hint" aria-hidden="true">
-                    {formatKeyHint('c')}
-                  </kbd>
-                </span>
               </span>
               <span className="mw-stage-primary-status">
                 <StatusTag status={primary.stale ? 'stale' : primary.status} lang={lang} />
@@ -425,7 +366,7 @@ export function StageWorkbench({
           </article>
         </section>
         <div className="mw-stage-side">
-          {slots.length > 1 && job ? <VariantBand key={job.jobId} rpc={rpc} job={job} slots={slots} version={version} lang={lang} onPinVariant={onPinVariant} /> : null}
+          {slots.length > 1 && job ? <VariantBand key={job.jobId} rpc={rpc} job={job} slots={slots} version={version} lang={lang} /> : null}
           <dl className="mw-stage-kv">
             <div>
               <dt>owner</dt>
@@ -513,11 +454,6 @@ export function StageWorkbench({
             {en ? 'Baseline behind' : '基线落后'}
           </span>
         ) : null}
-        <span className="mw-stage-versions-end">
-          <button type="button" className="mw-dsh-btn" data-size="sm" onClick={(ev) => pinBaseline(primary, ev.currentTarget)}>
-            {en ? 'Side by side' : '并排对比'}
-          </button>
-        </span>
       </footer>
     </div>
   )

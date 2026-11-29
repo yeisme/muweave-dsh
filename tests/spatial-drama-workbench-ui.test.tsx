@@ -166,8 +166,6 @@ const WB_ZH_DICT: Record<string, string> = {
   panelTitle: '幕织原件总览',
   roomTitle: '总览',
   tabOverview: '原件总览',
-  tabPiArtifacts: 'Pi 工件',
-  tabDshArtifacts: 'DSH 工件',
   tabBindWizard: '绑定引用',
   filterTitle: '按领域筛选',
   metricTotal: '元件总数',
@@ -183,7 +181,6 @@ const WB_ZH_DICT: Record<string, string> = {
   domainEikona: 'Eikona 视觉元件',
   domainScript: 'Auctra 剧本元件',
   domainDrama: 'Scaena 做剧元件',
-  domainHarness: 'Pi & DSH 工件',
   inspectorTitle: '元件结构化详情',
   ownerReadinessTitle: '上游工具连接状态',
   heroEyebrow: '幕织 · 片场总览',
@@ -424,8 +421,6 @@ function createWorkbenchSpatialRpc() {
   const shaEikona = `sha256:${'a'.repeat(64)}`
   const shaScript = `sha256:${'b'.repeat(64)}`
   const shaDrama = `sha256:${'c'.repeat(64)}`
-  const shaPi = `sha256:${'d'.repeat(64)}`
-  const shaDsh = `sha256:${'e'.repeat(64)}`
 
   const elements: MuweaveElementSummaryV1[] = [
     {
@@ -473,28 +468,6 @@ function createWorkbenchSpatialRpc() {
       digest: shaDrama,
       updatedAt: '2026-11-28T00:00:00Z',
     },
-    {
-      elementId: 'pi-goal-ep01',
-      domain: 'harness',
-      kind: 'harness.pi_goal',
-      title: 'Pi Goal · 第一集分镜验收',
-      sourceOwner: 'pi',
-      sourceRef: 'pi://goals/ep01.md',
-      status: 'active',
-      digest: shaPi,
-      updatedAt: '2026-11-28T00:00:00Z',
-    },
-    {
-      elementId: 'dsh-tool-run-01',
-      domain: 'harness',
-      kind: 'harness.dsh_tool_artifact',
-      title: 'DSH 工具产物 · 审片摘要',
-      sourceOwner: 'dsh',
-      sourceRef: 'dsh://artifacts/run_01',
-      status: 'completed',
-      digest: shaDsh,
-      updatedAt: '2026-11-28T00:00:00Z',
-    },
   ]
 
   const rpc = createMuweaveRpcClient(async (_url, init) => {
@@ -532,7 +505,7 @@ function createWorkbenchSpatialRpc() {
         data: {
           projectId: 'proj_wb_demo',
           elements: filtered,
-          ownerStates: { eikona: 'ready', auctra: 'ready', scaena: 'ready', pi: 'ready', dsh: 'ready' },
+          ownerStates: { eikona: 'ready', auctra: 'ready', scaena: 'ready' },
         },
       })
     }
@@ -871,16 +844,14 @@ describe('Workbench Agent Links, Overview Spatial Toggle & Locate on Canvas', ()
       await waitFor(() => {
         expect(container.querySelector('[data-muweave-overview-mode="all"]')).toBeTruthy()
         expect(container.querySelector('[data-workbench-copy-link="eikona-candidates-run_09"]')).toBeTruthy()
-        expect(container.querySelector('[data-workbench-copy-link="pi-goal-ep01"]')).toBeTruthy()
-        expect(container.querySelector('[data-workbench-copy-link="dsh-tool-run-01"]')).toBeTruthy()
       })
       expect(container.querySelector('[data-workbench-spatial-wall="true"]')).toBeNull()
 
-      // Copy link for agents on a Pi harness card -> structured sanitized output + notice
-      fireEvent.click(container.querySelector('[data-workbench-copy-link="pi-goal-ep01"]') as HTMLButtonElement)
+      // Copy link for agents on a drama asset card -> structured sanitized output + notice
+      fireEvent.click(container.querySelector('[data-workbench-copy-link="drama-assets-01"]') as HTMLButtonElement)
       await waitFor(() => expect(copiedTexts).toHaveLength(1))
-      expect(copiedTexts[0]).toContain('[MuWeaveRef uri=muweave://element/pi-goal-ep01')
-      expect(copiedTexts[0]).toContain('owner=pi')
+      expect(copiedTexts[0]).toContain('[MuWeaveRef uri=muweave://element/drama-assets-01')
+      expect(copiedTexts[0]).toContain('owner=scaena')
       expect(containsHostPath(copiedTexts[0]!)).toBe(false)
       expect(findPlaintextCredential(copiedTexts[0]!)).toBeUndefined()
       expect(copiedTexts[0]).not.toContain('token=')
@@ -962,22 +933,22 @@ describe('Workbench Agent Links, Overview Spatial Toggle & Locate on Canvas', ()
   it('deduplicates repeated @ staging clicks and fails closed on unsafe elements containing credentials or host paths', async () => {
     const unsafeElements: MuweaveElementSummaryV1[] = [
       {
-        elementId: 'pi-goal-clean',
-        domain: 'harness',
-        kind: 'harness.pi_goal',
-        title: 'Pi Goal · 干净元件',
-        sourceOwner: 'pi',
-        sourceRef: 'pi://goals/clean.md',
+        elementId: 'script-scene-clean',
+        domain: 'script',
+        kind: 'script.scene_card',
+        title: '剧本场次 · 干净元件',
+        sourceOwner: 'auctra',
+        sourceRef: 'scene:clean',
         status: 'active',
         digest: `sha256:${'d'.repeat(64)}`,
         updatedAt: '2026-11-28T00:00:00Z',
       },
       {
-        elementId: 'dsh-tool-unsafe',
-        domain: 'harness',
-        kind: 'harness.dsh_tool_artifact',
+        elementId: 'script-scene-unsafe',
+        domain: 'script',
+        kind: 'script.scene_card',
         title: 'Leak sk-1234567890abcdefghijklmnop in /Users/alice/secret.png',
-        sourceOwner: 'dsh',
+        sourceOwner: 'auctra',
         sourceRef: '/Users/alice/secret.png',
         status: 'completed',
         digest: `sha256:${'e'.repeat(64)}`,
@@ -1014,22 +985,22 @@ describe('Workbench Agent Links, Overview Spatial Toggle & Locate on Canvas', ()
 
     fireEvent.click(screen.getByRole('button', { name: '全部' }))
     await waitFor(() => {
-      expect(container.querySelector('[data-workbench-stage-agent="pi-goal-clean"]')).toBeTruthy()
-      expect(container.querySelector('[data-workbench-stage-agent="dsh-tool-unsafe"]')).toBeTruthy()
+      expect(container.querySelector('[data-workbench-stage-agent="script-scene-clean"]')).toBeTruthy()
+      expect(container.querySelector('[data-workbench-stage-agent="script-scene-unsafe"]')).toBeTruthy()
     })
 
     // Clicking @ twice on the same clean element must NOT duplicate the chip
-    const cleanStageBtn = container.querySelector('[data-workbench-stage-agent="pi-goal-clean"]') as HTMLButtonElement
+    const cleanStageBtn = container.querySelector('[data-workbench-stage-agent="script-scene-clean"]') as HTMLButtonElement
     fireEvent.click(cleanStageBtn)
     expect(getFloatingAgentSnapshot().staged).toHaveLength(1)
     fireEvent.click(cleanStageBtn)
     expect(getFloatingAgentSnapshot().staged).toHaveLength(1)
 
     // Clicking @ on an unsafe element (credential + host path) MUST fail closed and never stage it
-    const unsafeStageBtn = container.querySelector('[data-workbench-stage-agent="dsh-tool-unsafe"]') as HTMLButtonElement
+    const unsafeStageBtn = container.querySelector('[data-workbench-stage-agent="script-scene-unsafe"]') as HTMLButtonElement
     fireEvent.click(unsafeStageBtn)
     expect(getFloatingAgentSnapshot().staged).toHaveLength(1)
-    expect(getFloatingAgentSnapshot().staged[0]?.ref).toContain('pi-goal-clean')
+    expect(getFloatingAgentSnapshot().staged[0]?.ref).toContain('script-scene-clean')
     await waitFor(() => {
       expect(container.querySelector('.mw-dsh-notice[data-tone="bad"]')).toBeTruthy()
     })

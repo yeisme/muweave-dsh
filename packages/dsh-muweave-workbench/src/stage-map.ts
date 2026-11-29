@@ -9,7 +9,7 @@ import type { JobRecordV1, JobSlotV1, MuweaveDomain, MuweaveElementSummaryV1 } f
 export type StageId = 'inspiration' | 'script' | 'visual' | 'storyboard' | 'sound'
 
 export const STAGES: readonly { id: StageId; labelZh: string; labelEn: string; domain?: MuweaveDomain }[] = [
-  { id: 'inspiration', labelZh: '灵感', labelEn: 'Inspiration', domain: 'harness' },
+  { id: 'inspiration', labelZh: '灵感', labelEn: 'Inspiration' },
   { id: 'script', labelZh: '剧本', labelEn: 'Script', domain: 'script' },
   { id: 'visual', labelZh: '视觉', labelEn: 'Visual', domain: 'eikona' },
   { id: 'storyboard', labelZh: '分镜', labelEn: 'Storyboard', domain: 'drama' },
