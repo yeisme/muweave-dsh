@@ -25,6 +25,8 @@ import {
   type WorkspaceNotice,
 } from '@yeisme/dsh-muweave-core/client'
 import { CanvasFlowLegacyView } from './flow-legacy'
+import { CANVAS_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/canvas.css'
+import { SPATIAL_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/spatial.css'
 
 export const name = '@yeisme/dsh-muweave-canvas'
 export const inject: readonly string[] = ['slots', 'locale', 'sidebarRightTabs']
@@ -893,6 +895,7 @@ export function apply(ctx: DshClientContextLike): void {
     },
     MainComponent: CanvasMainPage,
     CompanionComponent: CanvasCompanionPane,
+    styleChunks: [CANVAS_CSS_CHUNK, SPATIAL_CSS_CHUNK],
     sessionView: { id: 'muweave-canvas', order: 21, label: () => tFn()('roomTitle'), mode: 'main' },
   })
 }

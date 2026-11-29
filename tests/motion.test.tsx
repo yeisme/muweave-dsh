@@ -70,7 +70,6 @@ describe('motion spec M1-M2: values', () => {
       'mw-rise',
       'mw-pulse',
       'mw-pop',
-      'mw-spring-in',
       'mw-sched-drawer-in',
     ])
     const motion = MUWEAVE_CORE_CSS.slice(MUWEAVE_CORE_CSS.indexOf('/* ---------- Motion (desk v8'))

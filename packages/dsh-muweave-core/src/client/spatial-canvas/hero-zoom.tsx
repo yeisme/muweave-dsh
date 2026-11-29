@@ -225,7 +225,7 @@ export function HeroZoomPortal<T = unknown>({
       >
         <div className="mw-hero-header">
           <div className="mw-hero-title-wrap">
-            <h2 className="mw-hero-title">{item.title}</h2>
+            <h2 className="mw-hz-title">{item.title}</h2>
             {item.subtitle ? <p className="mw-dsh-muted">{item.subtitle}</p> : null}
           </div>
           <div className="mw-row" data-gap="xs">

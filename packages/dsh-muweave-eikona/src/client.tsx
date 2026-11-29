@@ -37,6 +37,8 @@ import {
   type WorkspaceNotice,
 } from '@yeisme/dsh-muweave-core/client'
 import { copyAgentLinks, getSharedSpatialMediaQueue, SpatialCanvas, stageAgentRefsToFloatingAgent, type DensityGeometry, type SpatialBindDropTarget, type SpatialCanvasItem, type SpatialHeroDetailContext, type SpatialLayoutMode } from '@yeisme/dsh-muweave-core/client/spatial'
+import { SPATIAL_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/spatial.css'
+import { VAULT_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/vault.css'
 
 export const name = '@yeisme/dsh-muweave-eikona'
 export const inject: readonly string[] = ['slots', 'locale', 'sidebarRightTabs']
@@ -2371,5 +2373,6 @@ export function apply(ctx: DshClientContextLike): void {
     },
     MainComponent: EikonaMainPage,
     CompanionComponent: EikonaCompanionPane,
+    styleChunks: [SPATIAL_CSS_CHUNK, VAULT_CSS_CHUNK],
   })
 }

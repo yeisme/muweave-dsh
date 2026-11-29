@@ -13,6 +13,7 @@
     ".": "./lib/index.js",
     "./client/spatial": "./lib/spatial.js",
     "./client": "./lib/client.js",
+    "./client/styles/*": "./lib/client/styles/*.js",
     "./protocol": "./lib/protocol.js",
     "./mcp": "./lib/mcp.js",
     "./package.json": "./package.json"

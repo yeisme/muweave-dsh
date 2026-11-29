@@ -33,6 +33,8 @@ import {
   type OwnerReadinessState,
 } from '@yeisme/dsh-muweave-core/client'
 import { buildStagedAgentItems, copyAgentLinks, SpatialCanvas, stageAgentRefsToFloatingAgent, type SpatialBindDropTarget, type SpatialCanvasItem, type SpatialHeroDetailContext, type SpatialLayoutMode } from '@yeisme/dsh-muweave-core/client/spatial'
+import { SPATIAL_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/spatial.css'
+import { WORKBENCH_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/workbench.css'
 import { ProjectPanel, type ProjectRow } from './project-panel'
 import { StageAxis } from './stage-axis'
 import { StageWorkbench } from './stage-workbench'
@@ -1246,6 +1248,7 @@ export function apply(ctx: DshClientContextLike): void {
     },
     MainComponent: WorkbenchMainPage,
     CompanionComponent: WorkbenchCompanionPane,
+    styleChunks: [SPATIAL_CSS_CHUNK, WORKBENCH_CSS_CHUNK],
     sessionView: { id: 'muweave-workbench', order: 20, label: () => tFn()('roomTitle'), mode: 'main' },
   })
 }

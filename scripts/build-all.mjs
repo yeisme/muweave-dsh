@@ -92,6 +92,7 @@ async function buildBundlePackage() {
 async function buildCorePackage() {
   const outDir = path.join(pkgsDir, 'dsh-muweave-core/lib')
   await mkdir(outDir, { recursive: true })
+  const styleEntries = Object.fromEntries(['agent', 'base', 'canvas', 'charts', 'drama', 'guided', 'index', 'kit', 'mount', 'schedule', 'shell', 'spatial', 'theater', 'tokens', 'toolview', 'vault', 'workbench'].map((name) => ['client/styles/' + name, path.join(pkgsDir, 'dsh-muweave-core/src/client/styles/' + name + (name === 'index' || name === 'mount' ? '' : '.css') + '.ts')]))
   const suppressNestedBundleCliAutoExec = {
     name: 'suppress-nested-bundle-cli-auto-exec',
     setup(b) {
@@ -127,6 +128,7 @@ async function buildCorePackage() {
     entryPoints: {
       client: path.join(pkgsDir, 'dsh-muweave-core/src/client/index.tsx'),
       'spatial': path.join(pkgsDir, 'dsh-muweave-core/src/client/spatial.ts'),
+      ...styleEntries,
     },
     outdir: outDir,
     bundle: true,
