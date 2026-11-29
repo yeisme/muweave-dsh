@@ -513,6 +513,7 @@ describe('product polish v4', () => {
     })
     setActiveTheaterRoom('muweave-draft')
     try {
+    expect(getActiveTheaterRoomId()).toBe('muweave-draft')
 
     const rpc = makeRpc({
       'bundle.elements.list': (p) => {

@@ -12,7 +12,9 @@ import type {
   DramaExportResultV1,
   RpcEnvelope,
   ShotReviewRecordV1,
+  WorkspaceTabsResultV1,
 } from '../protocol'
+import { LEGACY_PRESET_DEPRECATION, TAB_PRESET_IDS, isLegacyVisualPreset, normalizeWorkspaceTabPresetId } from '../tabs-presets'
 
 export const MCP_SERVER_NAME = 'muweave-dsh-mcp' as const
 export const MCP_SERVER_VERSION = '0.1.0' as const
@@ -412,7 +414,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
       properties: {
         action: { type: 'string', enum: ['get', 'save', 'reset'] },
         workspaceId: { type: 'string' },
-        presetId: { type: 'string', enum: ['default', 'director', 'writer', 'visual_3d', 'full_studio', 'custom'] },
+        presetId: { type: 'string', enum: TAB_PRESET_IDS },
         pinnedRoomIds: { type: 'array', items: { type: 'string' } },
         roomOrder: { type: 'array', items: { type: 'string' } },
         hiddenRoomIds: { type: 'array', items: { type: 'string' } },
@@ -825,8 +827,14 @@ export function createMuweaveMcpServer(options: CreateMuweaveMcpServerOptions = 
       case 'muweave_workspace_tabs': {
         const op = String(args.action ?? 'get')
         const rpcAction = op === 'save' ? 'workspace.tabs.save' : op === 'reset' ? 'workspace.tabs.reset' : 'workspace.tabs.get'
-        const res = await bridge.call(rpcAction, args)
-        return toolJsonResult(res.ok ? res.data : { error: res.error }, !res.ok)
+        const legacyPreset = op === 'save' && isLegacyVisualPreset(args.presetId)
+        const res = await bridge.call(rpcAction, legacyPreset
+          ? { ...args, presetId: normalizeWorkspaceTabPresetId(args.presetId) }
+          : args)
+        if (!res.ok) return toolJsonResult({ error: res.error }, true)
+        return toolJsonResult(legacyPreset
+          ? { ...(res.data as WorkspaceTabsResultV1), deprecation: LEGACY_PRESET_DEPRECATION }
+          : res.data)
       }
 
       case 'muweave_canvas_board': {

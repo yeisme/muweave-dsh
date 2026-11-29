@@ -3,135 +3,19 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import path from 'node:path'
 import { containsHostPath, findPlaintextCredential } from '@yeisme/muweave-bundle/consumer'
 import type {
-  WorkspaceTabPresetId,
   WorkspaceTabsConfigV1,
   WorkspaceTabsSaveInputV1,
 } from './protocol'
+import {
+  TABS_PRESETS,
+  migrateTabsConfig,
+  normalizeWorkspaceTabPresetId,
+} from './tabs-presets'
 
 export const WORKSPACE_TABS_SCHEMA = 'muweave.workspace-tabs.v1' as const
+export { TABS_PRESETS as WORKSPACE_TAB_PRESETS } from './tabs-presets'
 
-const VALID_PRESETS = new Set<WorkspaceTabPresetId>([
-  'default',
-  'director',
-  'writer',
-  'visual_3d',
-  'full_studio',
-  'custom',
-])
 const SAFE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$/
-
-export const WORKSPACE_TAB_PRESETS: Record<
-  Exclude<WorkspaceTabPresetId, 'custom'>,
-  { pinnedRoomIds: string[]; roomOrder: string[]; hiddenRoomIds: string[] }
-> = {
-  default: {
-    pinnedRoomIds: [
-      'muweave-workbench',
-      'muweave-script',
-      'muweave-eikona',
-      'muweave-drama',
-      'muweave-draft',
-      'muweave-canvas',
-      'muweave-stage3d',
-      'muweave-audio',
-      'muweave-assets',
-      'muweave-kit',
-      'muweave-schedule',
-    ],
-    roomOrder: [
-      'muweave-workbench',
-      'muweave-script',
-      'muweave-eikona',
-      'muweave-drama',
-      'muweave-draft',
-      'muweave-canvas',
-      'muweave-stage3d',
-      'muweave-audio',
-      'muweave-assets',
-      'muweave-kit',
-      'muweave-schedule',
-    ],
-    hiddenRoomIds: [],
-  },
-  director: {
-    pinnedRoomIds: ['muweave-workbench', 'muweave-drama', 'muweave-stage3d', 'muweave-audio', 'muweave-draft'],
-    roomOrder: [
-      'muweave-workbench',
-      'muweave-drama',
-      'muweave-stage3d',
-      'muweave-audio',
-      'muweave-draft',
-      'muweave-script',
-      'muweave-eikona',
-      'muweave-canvas',
-      'muweave-assets',
-      'muweave-kit',
-      'muweave-schedule',
-    ],
-    hiddenRoomIds: [],
-  },
-  writer: {
-    pinnedRoomIds: ['muweave-workbench', 'muweave-script', 'muweave-canvas', 'muweave-drama', 'muweave-draft'],
-    roomOrder: [
-      'muweave-workbench',
-      'muweave-script',
-      'muweave-canvas',
-      'muweave-drama',
-      'muweave-draft',
-      'muweave-eikona',
-      'muweave-assets',
-      'muweave-stage3d',
-      'muweave-audio',
-      'muweave-kit',
-      'muweave-schedule',
-    ],
-    hiddenRoomIds: [],
-  },
-  visual_3d: {
-    pinnedRoomIds: ['muweave-workbench', 'muweave-eikona', 'muweave-stage3d', 'muweave-assets', 'muweave-drama'],
-    roomOrder: [
-      'muweave-workbench',
-      'muweave-eikona',
-      'muweave-stage3d',
-      'muweave-assets',
-      'muweave-drama',
-      'muweave-canvas',
-      'muweave-script',
-      'muweave-audio',
-      'muweave-draft',
-      'muweave-kit',
-      'muweave-schedule',
-    ],
-    hiddenRoomIds: [],
-  },
-  full_studio: {
-    pinnedRoomIds: [
-      'muweave-workbench',
-      'muweave-script',
-      'muweave-eikona',
-      'muweave-drama',
-      'muweave-canvas',
-      'muweave-stage3d',
-      'muweave-audio',
-      'muweave-assets',
-      'muweave-draft',
-    ],
-    roomOrder: [
-      'muweave-workbench',
-      'muweave-script',
-      'muweave-eikona',
-      'muweave-drama',
-      'muweave-canvas',
-      'muweave-stage3d',
-      'muweave-audio',
-      'muweave-assets',
-      'muweave-draft',
-      'muweave-kit',
-      'muweave-schedule',
-    ],
-    hiddenRoomIds: [],
-  },
-}
 
 export class WorkspaceTabsInputError extends Error {
   constructor(
@@ -144,14 +28,13 @@ export class WorkspaceTabsInputError extends Error {
 }
 
 function defaultConfig(workspaceId: string): WorkspaceTabsConfigV1 {
-  const base = WORKSPACE_TAB_PRESETS.default
   return {
     schema: WORKSPACE_TABS_SCHEMA,
     workspaceId,
     presetId: 'default',
-    pinnedRoomIds: [...base.pinnedRoomIds],
-    roomOrder: [...base.roomOrder],
-    hiddenRoomIds: [...base.hiddenRoomIds],
+    pinnedRoomIds: [...TABS_PRESETS.default.pinnedRoomIds],
+    roomOrder: [],
+    hiddenRoomIds: [],
     revision: '0',
     updatedAt: '',
   }
@@ -179,15 +62,6 @@ function validateRoomIds(raw: unknown, field: string): string[] {
   return out
 }
 
-function cloneConfig(c: WorkspaceTabsConfigV1): WorkspaceTabsConfigV1 {
-  return {
-    ...c,
-    pinnedRoomIds: [...c.pinnedRoomIds],
-    roomOrder: [...c.roomOrder],
-    hiddenRoomIds: [...c.hiddenRoomIds],
-  }
-}
-
 export class WorkspaceTabsStore {
   private readonly file: string
   private readonly configs = new Map<string, WorkspaceTabsConfigV1>()
@@ -199,8 +73,7 @@ export class WorkspaceTabsStore {
   }
 
   get(workspaceId: string): WorkspaceTabsConfigV1 {
-    const hit = this.configs.get(workspaceId)
-    return hit ? cloneConfig(hit) : defaultConfig(workspaceId)
+    return migrateTabsConfig(this.configs.get(workspaceId) ?? defaultConfig(workspaceId), [])
   }
 
   save(workspaceId: string, input: WorkspaceTabsSaveInputV1): WorkspaceTabsConfigV1 {
@@ -224,29 +97,26 @@ export class WorkspaceTabsStore {
       }
     }
 
-    const presetId: WorkspaceTabPresetId = input.presetId ?? prev?.presetId ?? 'default'
-    if (!VALID_PRESETS.has(presetId)) {
-      throw new WorkspaceTabsInputError('muweave/invalid_tabs_input', `Unknown presetId: ${String(presetId)}`)
+    const rawPresetId = input.presetId ?? prev?.presetId ?? 'default'
+    const presetId = normalizeWorkspaceTabPresetId(rawPresetId)
+    if (!presetId) {
+      throw new WorkspaceTabsInputError('muweave/invalid_tabs_input', `Unknown presetId: ${String(rawPresetId)}`)
     }
 
-    const presetDefaults = presetId !== 'custom' ? WORKSPACE_TAB_PRESETS[presetId] : undefined
+    const presetDefaults = input.presetId !== undefined && presetId !== 'custom' ? TABS_PRESETS[presetId] : undefined
     const pinnedRoomIds = input.pinnedRoomIds !== undefined
       ? validateRoomIds(input.pinnedRoomIds, 'pinnedRoomIds')
       : presetDefaults
         ? [...presetDefaults.pinnedRoomIds]
-        : (prev ? [...prev.pinnedRoomIds] : [...WORKSPACE_TAB_PRESETS.default.pinnedRoomIds])
+        : prev?.pinnedRoomIds ?? []
     const roomOrder = input.roomOrder !== undefined
       ? validateRoomIds(input.roomOrder, 'roomOrder')
-      : presetDefaults
-        ? [...presetDefaults.roomOrder]
-        : (prev ? [...prev.roomOrder] : [...WORKSPACE_TAB_PRESETS.default.roomOrder])
+      : prev?.roomOrder ?? []
     const hiddenRoomIds = input.hiddenRoomIds !== undefined
       ? validateRoomIds(input.hiddenRoomIds, 'hiddenRoomIds')
-      : presetDefaults
-        ? [...presetDefaults.hiddenRoomIds]
-        : (prev ? [...prev.hiddenRoomIds] : [])
+      : prev?.hiddenRoomIds ?? []
 
-    const next: WorkspaceTabsConfigV1 = {
+    const next = migrateTabsConfig({
       schema: WORKSPACE_TABS_SCHEMA,
       workspaceId: wsId,
       presetId,
@@ -255,10 +125,16 @@ export class WorkspaceTabsStore {
       hiddenRoomIds,
       revision: String(currentRev + 1),
       updatedAt: new Date().toISOString(),
-    }
+    }, [])
     this.configs.set(wsId, next)
-    this.persist()
-    return cloneConfig(next)
+    try {
+      this.persist()
+    } catch (error) {
+      if (prev) this.configs.set(wsId, prev)
+      else this.configs.delete(wsId)
+      throw error
+    }
+    return this.get(wsId)
   }
 
   reset(workspaceId: string): WorkspaceTabsConfigV1 {
@@ -278,18 +154,18 @@ export class WorkspaceTabsStore {
         if (findPlaintextCredential(raw) || containsHostPath(raw)) continue
         const r = raw as Partial<WorkspaceTabsConfigV1>
         if (typeof r.workspaceId !== 'string' || !SAFE_ID_RE.test(r.workspaceId)) continue
-        const presetId = VALID_PRESETS.has(r.presetId as WorkspaceTabPresetId) ? (r.presetId as WorkspaceTabPresetId) : 'default'
         try {
-          this.configs.set(r.workspaceId, {
+          const migrated = migrateTabsConfig({
             schema: WORKSPACE_TABS_SCHEMA,
             workspaceId: r.workspaceId,
-            presetId,
+            presetId: r.presetId,
             pinnedRoomIds: validateRoomIds(r.pinnedRoomIds ?? [], 'pinnedRoomIds'),
             roomOrder: validateRoomIds(r.roomOrder ?? [], 'roomOrder'),
             hiddenRoomIds: validateRoomIds(r.hiddenRoomIds ?? [], 'hiddenRoomIds'),
             revision: typeof r.revision === 'string' ? r.revision : '1',
             updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : new Date().toISOString(),
-          })
+          }, [])
+          this.configs.set(r.workspaceId, migrated)
         } catch {
           /* skip malformed row */
         }
