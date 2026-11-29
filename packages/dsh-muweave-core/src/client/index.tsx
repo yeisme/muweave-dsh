@@ -678,6 +678,7 @@ export {
   registerConversationOpenView,
 } from './view-router'
 export { registerOnce } from './register-once'
+export { StaleHostBanner, STALE_HOST_MESSAGE, useStaleHost } from './stale-host-banner'
 export {
   SESSION_LOG_PREFIX,
   appendSessionLog,

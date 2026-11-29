@@ -24,6 +24,7 @@ import type { LEGACY_VISUAL_PRESET_ID } from './tabs-presets'
 
 export const MUWEAVE_RPC_PATH = '/api/muweave-dsh/rpc' as const
 export const MUWEAVE_MEDIA_PATH = '/api/muweave-dsh/media' as const
+export const MUWEAVE_PROTOCOL_REVISION = 11 as const
 
 export type ProjectStatus =
   | 'preparing'
@@ -127,6 +128,7 @@ export interface ProjectsRegistryV1 {
 }
 
 export const RPC_ACTIONS = [
+  'host.info',
   'workspace.list',
   'workspace.register',
   'bundle.status',
@@ -196,6 +198,13 @@ export const RETIRED_RPC_ACTIONS = [
   'audio.mix.save',
   'audio.mix.reset',
 ] as const
+
+export interface HostInfoResultV1 {
+  protocolRevision: number
+  servedBy: string
+  staleServiceDetected: boolean
+  retired: readonly string[]
+}
 
 export type MuweaveRpcAction =
   | (typeof RPC_ACTIONS)[number]

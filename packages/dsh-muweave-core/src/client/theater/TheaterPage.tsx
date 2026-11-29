@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import type { MuweaveTranslator } from '../i18n'
 import { getSharedMuweaveRpcClient } from '../rpc-client'
+import { StaleHostBanner } from '../stale-host-banner'
 import { EmptyState, Icon } from '../ui'
 import { ShortcutsHelpModal } from '../shortcuts-modal'
 import {
@@ -383,6 +384,7 @@ export function TheaterPage({ t, onBackToChat }: { t: MuweaveTranslator; onBackT
   return (
     <Chrome.Provider value={{ switcher, trailing }}>
       <div className="mw-theater" data-muweave-theater={active!.id}>
+        <StaleHostBanner rpc={getSharedMuweaveRpcClient()} />
         <Main key={active!.id} />
       </div>
       <ShortcutsHelpModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} t={t} />
