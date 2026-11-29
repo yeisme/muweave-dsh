@@ -14,7 +14,7 @@ See detailed file boundaries and machine-checkable assertions in `docs/design/re
 - [x] **WO-1.6**: Decompose `styles.ts` into 14 modular CSS chunks + dead code cleanup + z-index tokens + `prefers-reduced-transparency` + `core/client/spatial` subpath
 - [x] **WO-1.7**: Split `host.ts` into `host/{bus,dispatch,handlers/*}`, add `protocolRevision=11`, `host.info`, `dispose()`, and `StaleHostBanner`
 - [x] **WO-1.8**: Add esbuild minification/metafile, ratcheted `scripts/check-bundle-budget.mjs`, and guarded `scripts/deploy-test-profile.mjs` (`~/.dsh-test` only)
-- [x] **WO-1.9**: Update docs (`tab-room-mapping.md`), `inner-e2e-runner.mjs`, add `smoke-3082.mjs`, and add the 3082 smoke/integration verification path. Live 3082 deployment and smoke execution remain pending until the main controller performs the authorized test-profile deployment.
+- [x] **WO-1.9**: Update docs (`tab-room-mapping.md`), `inner-e2e-runner.mjs`, add `smoke-3082.mjs`, and verify live `~/.dsh-test` (`3082`) Phase 1 deployment & Playwright smoke (`host.info` `protocolRevision=11`, 4 header tabs, 8 rooms, zero forbidden terms).
 
 ## Phase 2 — Guided Production + Native Tool Cards + Unified Asset Vault
 - [ ] **WO-2.1**: Implement `core/src/projections/` (`measured`, `production-index`, `guided`, `impact`, `cost-meta`, `vault`, `histogram`)

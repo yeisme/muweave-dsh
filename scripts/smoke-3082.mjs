@@ -1,4 +1,4 @@
-import { constants } from 'node:fs'
+import { constants, existsSync } from 'node:fs'
 import { open, mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -116,18 +116,23 @@ async function dismissStartupDialogs(page) {
 }
 
 async function openCreatorSession(page) {
-  const nativeSession = page.getByText(/幕织剧组创作模式|MuWeave Creator/).first()
-  if (await nativeSession.count() && await nativeSession.isVisible().catch(function () { return false })) return
-  const theaterButton = page.getByRole('button', { name: /做剧剧场|Drama Theater/ }).first()
-  if (await theaterButton.count()) {
-    await theaterButton.click()
-    await page.locator('[data-muweave-workspace-root="true"]').waitFor({ state: 'visible', timeout: 15_000 })
+  const firstTab = page.getByRole('tab', { name: /^(做剧总览|Production)$/ }).first()
+  if (await firstTab.count() && await firstTab.isVisible().catch(function () { return false })) return
+  let sessionRow = page.locator('aside button, [data-sidebar] button, nav button').filter({ hasText: /小时|天|分钟|秒|\d+h|\d+d|\d+m/ }).first()
+  if ((await sessionRow.count()) === 0 || !(await sessionRow.isVisible().catch(function () { return false }))) {
+    const defaultWs = page.getByText(/默认工作区|Default Workspace/).first()
+    if (await defaultWs.count() && await defaultWs.isVisible().catch(function () { return false })) {
+      await defaultWs.click()
+      await page.waitForTimeout(500)
+    }
+    sessionRow = page.getByText(/查看四格漫画图片|研究X帖子内容/).first()
+    if ((await sessionRow.count()) === 0 || !(await sessionRow.isVisible().catch(function () { return false }))) {
+      sessionRow = page.locator('button, [role="button"], li').filter({ hasText: /小时|天|分钟|秒/ }).first()
+    }
   }
-  const expand = page.getByRole('button', { name: /展开对话浮窗|Expand Panel/ }).first()
-  if (await expand.count() && await expand.isVisible().catch(function () { return false })) await expand.click()
-  const openFull = page.getByRole('button', { name: /在对话页打开完整会话|Open Full Session/ }).first()
-  if (await openFull.count() && await openFull.isVisible().catch(function () { return false })) await openFull.click()
-  await nativeSession.waitFor({ state: 'visible', timeout: 30_000 })
+  await sessionRow.waitFor({ state: 'visible', timeout: 15_000 })
+  await sessionRow.click()
+  await firstTab.waitFor({ state: 'visible', timeout: 15_000 })
 }
 
 async function run() {
@@ -137,33 +142,46 @@ async function run() {
   const cookies = await exchangeCookie(token)
   const info = await readHostInfo(cookies)
   await mkdir(evidenceDir, { recursive: true })
-  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] })
+  const chromeCandidates = [
+    process.env.CHROME_PATH,
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ].filter(Boolean)
+  const executablePath = chromeCandidates.find(function (candidate) { return existsSync(candidate) })
+  const browser = await chromium.launch({
+    ...(executablePath ? { executablePath } : {}),
+    headless: true,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+  })
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
-    await context.addCookies(cookies)
     const page = await context.newPage()
     page.on('pageerror', function (error) { pageErrors.push(redact(error.message)) })
     page.on('response', function (response) { if (response.status() >= 500) serverErrors.push({ status: response.status(), route: new URL(response.url()).pathname }) })
-    await page.goto(SMOKE_ORIGIN, { waitUntil: 'networkidle' })
+    await page.goto(SMOKE_ORIGIN + '/?token=' + encodeURIComponent(token), { waitUntil: 'networkidle' })
     await dismissStartupDialogs(page)
     await openCreatorSession(page)
     const staleBanner = page.locator('[data-muweave-stale-host="true"]')
-    const headerLabels = await page.locator('[role="tab"],button').evaluateAll(function (nodes) {
-      const labels = new Set()
+    const tabAudit = await page.locator('[role="tab"]').evaluateAll(function (nodes) {
+      const muweaveLabels = new Set()
+      const retiredLabels = []
       for (const node of nodes) {
         const style = getComputedStyle(node)
         const label = (node.textContent || '').replace(/\s+/g, ' ').trim()
-        if (style.display !== 'none' && style.visibility !== 'hidden' && /^(做剧总览|Production|创作画布|Canvas|资产库|Assets|剧本与分镜|Script & Shots)$/.test(label)) labels.add(label)
+        if (style.display === 'none' || style.visibility === 'hidden') continue
+        if (/^(做剧总览|Production|创作画布|Canvas|资产库|Assets|剧本与分镜|Script & Shots)$/.test(label)) muweaveLabels.add(label)
+        if (/^(3D导演台|音画台|成稿|Pi 工件|Pi工件|DSH 工件|DSH工件)$/.test(label)) retiredLabels.push(label)
       }
-      return Array.from(labels)
+      return { muweaveLabels: Array.from(muweaveLabels), retiredLabels }
     })
-    if (headerLabels.length !== EXPECTED_HEADER_TABS.length) throw new Error('Expected exactly 4 MuWeave Header Tabs, found ' + headerLabels.length + ': ' + headerLabels.join(', '))
+    if (tabAudit.retiredLabels.length > 0) throw new Error('Retired MuWeave header tabs still present: ' + tabAudit.retiredLabels.join(', '))
+    if (tabAudit.muweaveLabels.length !== EXPECTED_HEADER_TABS.length) throw new Error('Expected exactly 4 MuWeave Header Tabs, found ' + tabAudit.muweaveLabels.length + ': ' + tabAudit.muweaveLabels.join(', '))
     for (let index = 0; index < EXPECTED_HEADER_TABS.length; index += 1) {
       const tab = EXPECTED_HEADER_TABS[index]
-      const tabLocator = page
-        .getByRole('tab', { name: new RegExp('^(' + tab.zh + '|' + tab.en + ')$') })
-        .or(page.getByRole('button', { name: new RegExp('^(' + tab.zh + '|' + tab.en + ')$') }))
-        .first()
+      const tabLocator = page.getByRole('tab', { name: new RegExp('^(' + tab.zh + '|' + tab.en + ')$') }).first()
       await tabLocator.waitFor({ state: 'visible', timeout: 10_000 })
       if (await staleBanner.count()) throw new Error('Stale-host blocking banner is visible')
       await tabLocator.click()
