@@ -2518,31 +2518,12 @@ body[data-ds-dark-theme] .mw-ambient > i {
   resize: vertical;
 }
 
-/* Shot cards of the 成稿 room and the drama grid: linked keyframe, generate action. */
+/* Shot media shared by Canvas flow and the drama grid. */
 .mw-shot-img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
-}
-
-.mw-script-scene {
-  display: flex;
-  flex-direction: column;
-  gap: var(--mw-s-2);
-}
-
-.mw-draft-layout {
-  display: grid;
-  gap: var(--mw-s-4);
-  grid-template-columns: minmax(0, 1fr);
-}
-
-@container mw-root (min-width: 56rem) {
-  .mw-draft-layout {
-    grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr);
-    align-items: start;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -6639,6 +6620,27 @@ button.dr-qc-finding {
   font-size: 0.75rem;
   overflow-x: auto;
   white-space: pre;
+}
+
+/* Canvas flow scene reading and shot grid */
+
+.mw-script-scene {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mw-s-2);
+}
+
+.mw-draft-layout {
+  display: grid;
+  gap: var(--mw-s-4);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container mw-root (min-width: 56rem) {
+  .mw-draft-layout {
+    grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr);
+    align-items: start;
+  }
 }
 
 /* Central Asset Vault */

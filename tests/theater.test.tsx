@@ -178,7 +178,7 @@ describe('做剧剧场: one sidebar entry with owner handoff', () => {
 })
 
 describe('做剧剧场: the five real plugins', () => {
-  it('keeps Script and Draft registered while legacy room preferences are migrated', () => {
+  it('keeps the core creator rooms registered while legacy room preferences are migrated', () => {
     const host = createHost()
     const plugins = [applyWorkbench, applyEikona, applyScript, applyDrama, applyKit].map((apply) => {
       const p = host.plugin()
@@ -194,7 +194,6 @@ describe('做剧剧场: the five real plugins', () => {
       ['muweave-eikona', '视觉'],
       ['muweave-script', '剧本'],
       ['muweave-drama', '分镜生产'],
-      ['muweave-draft', '成稿'],
       ['muweave-kit', '工具箱'],
     ])
     for (const p of plugins) p.dispose()
@@ -219,7 +218,8 @@ describe('做剧剧场: workspace switcher', () => {
     try {
       render(<WorkspaceShell title="总览" rpc={emptyRpc} t={t} stageTabs={[]} />)
       fireEvent.click(document.querySelector('[data-muweave-open-palette]')!)
-      expect(screen.getByRole('option', { name: /画布/ })).toBeTruthy()
+      const canvas = screen.getByRole('option', { name: /画布/ })
+      expect(canvas.closest('ul')?.previousElementSibling?.textContent).toBe(t('commandGroupRecent'))
       expect(document.getElementById('mw-cmdk-room-muweave-draft')).toBeNull()
       expect(document.getElementById('mw-cmdk-room-muweave-stage3d')).toBeNull()
       expect(document.getElementById('mw-cmdk-room-muweave-script')).toBeNull()

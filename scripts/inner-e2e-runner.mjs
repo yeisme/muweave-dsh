@@ -492,12 +492,12 @@ try {
       await switcher.click()
       await page.getByRole('menu').waitFor({ state: 'visible', timeout: 5_000 })
       const items = await page.getByRole('menuitemradio').count()
-      // Core + Studio + Ops rooms (v9 registers up to 12 rooms including muweave-draft & muweave-modules).
+      // The switcher includes Canvas in addition to the rooms covered below.
       if (items < roomExpectations.length + 1) {
         throw new Error(`Room switcher lists ${items} rooms, expected at least ${roomExpectations.length + 1}`)
       }
-      if ((await page.locator('[role="menuitemradio"][data-room-id="muweave-draft"]').count()) !== 1) {
-        throw new Error('Room switcher is missing the 成稿 room')
+      if ((await page.locator('[role="menuitemradio"][data-room-id="muweave-canvas"]').count()) !== 1) {
+        throw new Error('Room switcher is missing the Canvas room')
       }
       await page.waitForTimeout(300)
       await page.screenshot({ path: path.join(artifactsDir, 'theater-switcher-open-1440x900.png') })
@@ -961,16 +961,20 @@ try {
     process.stdout.write(`Verified v9 modular studio room [${v9Room.id}] and captured ${v9Room.file}.\n`)
   }
 
-  // Creator platform v1: 成稿 room -> 为此镜出图 -> estimate -> submit -> approve -> slots -> accept -> shot image.
+  // Creator platform v1: Canvas flow -> 为此镜出图 -> estimate -> submit -> approve -> slots -> accept -> shot image.
   // (Paid-disabled approve gating is covered by tests/capabilities.test.ts and tests/generation-ui.test.tsx.)
-  const draftRoomId = 'muweave-draft'
-  await enterRoomViaMenu(draftRoomId)
-  await page.locator('[data-muweave-draft="true"]').waitFor({ state: 'visible', timeout: 10_000 })
+  const syncCalls = () => rpcLines.filter((line) => /^\d+ bundle\.sync /.test(line)).length
+  const syncCallsBeforeFlow = syncCalls()
+  await enterRoomViaMenu('muweave-canvas')
+  const canvas = page.locator('[data-muweave-theater="muweave-canvas"]')
+  await canvas.locator('#mw-tab-flow').click()
+  const flow = canvas.locator('[data-muweave-canvas-flow="true"]')
+  await flow.waitFor({ state: 'visible', timeout: 10_000 })
   const shotRef = 'shot:ep01:s01:01'
-  const genBtn = page.locator(`[data-muweave-shot-generate="${shotRef}"]`)
+  const genBtn = flow.locator(`[data-muweave-shot-generate="${shotRef}"]`)
   await genBtn.waitFor({ state: 'visible', timeout: 10_000 })
   await page.waitForTimeout(300)
-  await page.screenshot({ path: path.join(artifactsDir, 'draft-room-1440x900.png') })
+  await page.screenshot({ path: path.join(artifactsDir, 'canvas-flow-1440x900.png') })
   await genBtn.click()
   const drawer = page.locator('[data-muweave-generation-drawer="true"]')
   await drawer.waitFor({ state: 'visible', timeout: 10_000 })
@@ -1017,29 +1021,26 @@ try {
   await page.waitForTimeout(200)
   await drawer.getByRole('button', { name: /关闭生成台|Close generation desk/ }).click()
   await drawer.waitFor({ state: 'detached', timeout: 5_000 })
-  const shotCard = page.locator('[data-muweave-draft-board="true"] img[data-muweave-shot-image]').first()
-  // The draft room re-syncs and reloads in place when a review links media (mediaRevision); no re-entry.
-  try {
-    await shotCard.waitFor({ state: 'visible', timeout: 15_000 })
-  } catch (err) {
-    await page.screenshot({ path: path.join(artifactsDir, 'draft-room-link-failed-1440x900.png') })
-    process.stdout.write(`--- rpc (draft link) ---\n${rpcLines.slice(-25).join('\n')}\n`)
-    throw err
-  }
-  process.stdout.write('Draft room refreshed in place after the review.\n')
-  await page.waitForFunction(() => {
-    const img = document.querySelector('[data-muweave-draft-board] img[data-muweave-shot-image]')
-    return Boolean(img && img.complete && img.naturalWidth > 0)
-  }, null, { timeout: 15_000 })
-  process.stdout.write('Verified accepted slot is linked: shot card shows a decoded img[data-muweave-shot-image].\n')
-  await page.screenshot({ path: path.join(artifactsDir, 'draft-room-linked-1440x900.png') })
+  const syncReminder = flow.locator('[data-muweave-flow-sync-required="true"]')
+  await syncReminder.waitFor({ state: 'visible', timeout: 10_000 })
+  if (syncCalls() !== syncCallsBeforeFlow) throw new Error('Canvas flow called bundle.sync before user action')
+  await canvas.getByRole('button', { name: /^(同步|Sync) \.muweave\/$/ }).click()
+  await syncReminder.waitFor({ state: 'hidden', timeout: 15_000 })
+  const shotImage = flow.locator(`[data-muweave-shot-card="${shotRef}"] img[data-muweave-shot-image]`)
+  await shotImage.waitFor({ state: 'visible', timeout: 15_000 })
+  await shotImage.evaluate(async (img) => {
+    await img.decode()
+    if (img.naturalWidth === 0) throw new Error('The linked shot image did not decode')
+  })
+  process.stdout.write('Verified Canvas flow showed a sync reminder and the linked shot image after manual sync.\n')
+  await page.screenshot({ path: path.join(artifactsDir, 'canvas-flow-linked-1440x900.png') })
   await page.evaluate(() => document.body.setAttribute('data-ds-dark-theme', ''))
   await page.waitForTimeout(250)
-  await page.screenshot({ path: path.join(artifactsDir, 'draft-room-dark-1440x900.png') })
+  await page.screenshot({ path: path.join(artifactsDir, 'canvas-flow-dark-1440x900.png') })
   await page.evaluate(() => document.body.removeAttribute('data-ds-dark-theme'))
   await page.setViewportSize({ width: 390, height: 844 })
   await page.waitForTimeout(250)
-  await page.screenshot({ path: path.join(artifactsDir, 'draft-room-390x844.png') })
+  await page.screenshot({ path: path.join(artifactsDir, 'canvas-flow-390x844.png') })
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.waitForTimeout(200)
 
