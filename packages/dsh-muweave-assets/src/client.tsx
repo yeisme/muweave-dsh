@@ -16,6 +16,7 @@ import {
   type MuweaveRpcClient,
   type MuweaveTranslator,
 } from '@yeisme/dsh-muweave-core/client'
+import { VAULT_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/vault.css'
 
 export const name = '@yeisme/dsh-muweave-assets'
 export const inject: readonly string[] = ['slots', 'locale', 'sidebarRightTabs']
@@ -471,6 +472,7 @@ export function apply(ctx: DshClientContextLike): void {
     } as Parameters<typeof registerMuweaveCreatorPlugin>[1]['pane'],
     MainComponent: AssetsMainPage,
     CompanionComponent: AssetsCompanionPane,
+    styleChunks: [VAULT_CSS_CHUNK],
     sessionView: { id: 'muweave-assets', order: 22, label: () => tFn()('roomTitle'), mode: 'main' },
   })
 }

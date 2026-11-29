@@ -40,6 +40,8 @@ import {
   type WorkspaceNotice,
 } from '@yeisme/dsh-muweave-core/client'
 import { AssetsView, dramaAssetItemId, type AssetsViewMode } from './assets-view'
+import { DRAMA_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/drama.css'
+import { VAULT_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/vault.css'
 import {
   REVIEW_STATUSES,
   ShotInspector,
@@ -2034,6 +2036,7 @@ export function apply(ctx: DshClientContextLike): void {
     },
     MainComponent: DramaMainPage,
     CompanionComponent: DramaCompanionPane,
+    styleChunks: [DRAMA_CSS_CHUNK, VAULT_CSS_CHUNK],
     sessionView: { id: 'muweave-drama', order: 23, label: () => tFn()('roomTitle'), mode: 'main' },
   })
 }

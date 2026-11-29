@@ -2,7 +2,13 @@ import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { createRequire } from 'node:module'
+import { TextEncoder as NodeTextEncoder } from 'node:util'
 import { MUWEAVE_CORE_CSS } from '../packages/dsh-muweave-core/src/client/styles'
+import { STYLE_CHUNKS } from '../packages/dsh-muweave-core/src/client/styles'
+Object.defineProperty(globalThis, 'TextEncoder', { value: NodeTextEncoder, configurable: true })
+Object.defineProperty(globalThis, 'Uint8Array', { value: new NodeTextEncoder().encode('').constructor, configurable: true })
+const { transformSync } = createRequire(import.meta.url)('esbuild') as typeof import('esbuild')
 import { PACKAGES } from '../scripts/workspace-manifest.mjs'
 
 // Static guard for docs/design/visual-polish-v1.md and editorial-v2.md: tokens only, rem only, no orange,
@@ -144,5 +150,31 @@ describe('visual static guard (polish v1 + editorial v2)', () => {
     expect(selectedRules.length).toBeGreaterThan(0)
     const tinted = selectedRules.filter((m) => /--mw-accent/.test(m[2] ?? '') && !/\.mw-dsh-btn\[data-variant="primary"\]/.test(m[1] ?? ''))
     expect(tinted.map((m) => m[1]?.trim())).toEqual([])
+  })
+
+  it('reduces transparency to opaque token-backed surfaces', () => {
+    expect(MUWEAVE_CORE_CSS).toMatch(/@media \(prefers-reduced-transparency: reduce\)/)
+    const reduced = MUWEAVE_CORE_CSS.slice(MUWEAVE_CORE_CSS.indexOf('@media (prefers-reduced-transparency: reduce)'))
+    expect(reduced).toMatch(/--mw-glass:\s*var\(--mw-glass-solid\)/)
+  })
+
+  it('keeps elevated z-index values behind named tokens', () => {
+    expect(MUWEAVE_CORE_CSS).not.toMatch(/z-index:\s*(?:[4-9]|[1-9][0-9]+)\b/)
+  })
+
+  it('keeps every style chunk independently within the static style guards', () => {
+    for (const css of Object.values(STYLE_CHUNKS)) {
+      const chunkForColorGuard = css === STYLE_CHUNKS.tokens
+        ? css.replace(/#[0-9a-fA-F]{3,8}\b/g, 'var(--literal)')
+        : css.replace(/var\(--dsw-alias-[a-z0-9-]+,\s*#[0-9a-fA-F]{3,8}\)/g, 'var(--x)')
+      expect(chunkForColorGuard).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(/)
+      expect([...css.matchAll(/(?<![\w.-])(\d*\.?\d+)px\b/g)].map((m) => Number(m[1])).filter((n) => n > 2)).toEqual([])
+      expect(css).not.toMatch(/\borange\b/i)
+    }
+  })
+
+  it('parses all fifteen CSS chunks without esbuild warnings', () => {
+    expect(Object.keys(STYLE_CHUNKS)).toHaveLength(15)
+    for (const css of Object.values(STYLE_CHUNKS)) expect(transformSync(css, { loader: 'css' }).warnings).toHaveLength(0)
   })
 })

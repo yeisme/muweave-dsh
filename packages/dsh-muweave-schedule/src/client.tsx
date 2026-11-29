@@ -21,6 +21,7 @@ import {
   type MuweaveTranslator,
   type WorkspaceNotice,
 } from '@yeisme/dsh-muweave-core/client'
+import { SCHEDULE_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/schedule.css'
 import type { ScheduleBoardV1, ScheduleEntryV1 } from '@yeisme/dsh-muweave-core/protocol'
 import { addMonths, moveDayFocus, popUndo, pushUndo, type ScheduleUndoEntry } from './interactions'
 import {
@@ -978,5 +979,6 @@ export function apply(ctx: DshClientContextLike): void {
     },
     MainComponent: ScheduleMainPage,
     CompanionComponent: ScheduleCompanionPane,
+    styleChunks: [SCHEDULE_CSS_CHUNK],
   })
 }

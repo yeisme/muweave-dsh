@@ -23,7 +23,7 @@ import {
 } from './i18n'
 import { ProgressStrip } from './progress-strip'
 import { createMuweaveRpcClient, getSharedMuweaveRpcClient, type MuweaveRpcClient } from './rpc-client'
-import { mountMuweaveCoreStyles } from './styles'
+import { DEFAULT_STYLE_CHUNKS, mountMuweaveStyleChunks, type MuweaveStyleChunk } from './styles/mount'
 import {
   CREATOR_CHINESE_SKILLS,
   createMuweaveElementAtSource,
@@ -154,6 +154,7 @@ export interface RegisterCreatorPluginOptions {
   }
   /** Additional theater rooms owned by this plugin; each is registered and removed with it. */
   extraRooms?: readonly ExtraTheaterRoomSpec[]
+  styleChunks?: readonly MuweaveStyleChunk[]
 }
 
 /** Handles a plugin ctx can only reach inside `ctx.inject(...)` sub-fibers. */
@@ -245,7 +246,10 @@ export function registerMuweaveCreatorPlugin(
   }) as MuweaveTranslator
 
   ctx.effect(() => ctx.locale.register(options.pluginNamespace, options.dictionaries), `${pane.pluginId}: dict`)
-  ctx.effect(() => mountMuweaveCoreStyles(), `${pane.pluginId}: core styles`)
+  ctx.effect(
+    () => mountMuweaveStyleChunks([...DEFAULT_STYLE_CHUNKS, ...(options.styleChunks ?? [])]),
+    `${pane.pluginId}: core styles`,
+  )
 
   if (ctx.on) {
     const on = ctx.on.bind(ctx)
@@ -607,7 +611,6 @@ export {
   createMuweaveSlashSource,
   getFloatingAgentSnapshot,
   getSharedMuweaveRpcClient,
-  mountMuweaveCoreStyles,
   publishKnownElementsForTriggers,
   removeStagedItemFromFloatingAgent,
   stageItemToFloatingAgent,

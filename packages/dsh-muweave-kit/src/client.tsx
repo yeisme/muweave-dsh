@@ -19,6 +19,7 @@ import {
   type MuweaveTranslator,
   type TemplateCatalogEntryV1,
 } from '@yeisme/dsh-muweave-core/client'
+import { KIT_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/kit.css'
 
 export const name = '@yeisme/dsh-muweave-kit'
 export const inject: readonly string[] = ['slots', 'locale', 'sidebarRightTabs']
@@ -1239,5 +1240,6 @@ export function apply(ctx: DshClientContextLike): void {
     },
     MainComponent: KitMainPage,
     CompanionComponent: KitCompanionPane,
+    styleChunks: [KIT_CSS_CHUNK],
   })
 }
