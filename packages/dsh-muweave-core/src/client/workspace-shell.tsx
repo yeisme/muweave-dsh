@@ -12,6 +12,7 @@ import type { CapabilityStage, MuweaveIndexV1 } from '../protocol'
 import { Icon, IconButton, Segmented } from './ui'
 import { formatKeyHint } from './keymap'
 import { resolveVisibleHeaderRooms, useModuleLayoutState } from './theater/module-manager'
+import { StaleHostBanner } from './stale-host-banner'
 
 export type StageSplitMode = 'single' | 'horizontal' | 'vertical'
 export type WorkspacePresetId = 'balanced' | 'focus' | 'compare'
@@ -430,6 +431,8 @@ export function WorkspaceShell({
           {chrome?.trailing}
         </div>
       </header>
+
+      <StaleHostBanner rpc={rpc} />
 
       {notice ? (
         <div className="mw-dsh-notice" data-tone={notice.tone ?? 'neutral'} role="status">

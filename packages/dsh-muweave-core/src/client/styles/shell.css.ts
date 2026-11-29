@@ -17,6 +17,15 @@ export const SHELL_CSS = `
   container-name: mw-root;
 }
 
+.mw-stale-host-banner {
+  padding: var(--mw-s-2) var(--mw-s-3);
+  border: 1px solid var(--mw-line);
+  border-radius: var(--mw-r-2);
+  background: var(--mw-card);
+  color: var(--mw-label);
+  font-size: 0.8125rem;
+}
+
 
 
 

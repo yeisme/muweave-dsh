@@ -1,0 +1,3 @@
+import { describe, expect, it } from 'vitest'
+import { CreatorHostService, MUWEAVE_PROTOCOL_REVISION, RETIRED_RPC_ACTIONS } from '@yeisme/dsh-muweave-core'
+describe('host.info', () => { it('reports protocol, service identity, retired actions, and disposes tokens', async () => { const service = new CreatorHostService({ servedBy: 'test-host' }); const info = await service.handleRpcAction('host.info', {}); expect(info).toMatchObject({ ok: true, data: { protocolRevision: MUWEAVE_PROTOCOL_REVISION, servedBy: 'test-host', staleServiceDetected: false, retired: RETIRED_RPC_ACTIONS } }); service.dispose(); service.dispose() }) })
