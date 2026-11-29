@@ -2,22 +2,17 @@
 
 All notable milestones of the MuWeave DSH Creator Plugin Suite & `.muweave/` workspace bundle are documented here.
 
-## v11 — Retired Director Stage and Audio Mixer (WO-1.2)
+## v11 Phase 1 — Creator surface refocus (2026-11-29)
 
-- Removed `@yeisme/dsh-muweave-stage3d` and `@yeisme/dsh-muweave-audio` along with their rooms, CLI commands, MCP tools, and MCP resources. The MCP server exposes 21 tools, 10 static resources, and 3 prompts.
-- Legacy `stage3d.scene.*`, `stage3d.snapshot.save`, and `audio.mix.*` RPC calls return `muweave/action_retired`. Existing scene and mixer files stay on disk. Graybox snapshots already linked to shots remain available as reference media.
+- Completed the Phase 1 surface map: 7 DSH plugins, 8 theater rooms including `muweave-modules`, 20 stage tabs, and exactly 4 MuWeave `conversation.view` Header Tabs: `做剧总览`, `创作画布`, `资产库`, and `剧本与分镜`.
+- Retired the 3D Director Stage and Audio Studio rooms. Their seven RPC actions return `muweave/action_retired` with `retiredIn: 'v11'`. Existing owner data remains available only through its documented compatibility path.
+- Merged the Script room into Drama's `scenes` segment and moved the legacy Draft room into Canvas's `flow` segment. The retired `pi-artifacts`, `dsh-artifacts`, `stage3d`, `audio`, `script`, and `draft` entries are recorded in the Phase 1 redirect table.
+- Added the 3082-only live smoke entry point and strengthened the inner E2E runner with four-tab cardinality checks plus redacted forbidden-label scans across every Header Tab and theater room.
 
-## v9 — Modular Header Architecture & 4 Standalone Studio Plugins (2026-11-28)
+## v9 — Modular Header Architecture (2026-11-28)
 
-- **Modular Header & Built-in Module Manager (`muweave-modules`)**:
-  - Grouped header navigation into `pipeline | studio | ops` with `.mw-room-nav-sep`, 5 role presets (`all`, `director`, `art_canvas`, `audio_edit`, `producer`), pin/reorder customization persisted via `WorkspaceTabsStore` (`workspace.tabs.get|save|reset`), and `Alt+1..9` bound to the first 9 visible header rooms.
-- **4 New Standalone DSH Studio Plugins (10 Plugins / 12 Rooms Total)**:
-  - **`@yeisme/dsh-muweave-canvas` (`画布`)**: Pan/zoom spatial node canvas, auto-layout from active episode, `CanvasBoardStore` (`canvas.board.*`), and sanitized Mermaid export.
-  - **`@yeisme/dsh-muweave-stage3d` (`3D导演台`)**: Zero-dependency Canvas2D 3D perspective stage (`24–135mm`), 5 camera presets, top-down floorplan, 180° axis-crossing detection, structured camera prompts, `Stage3dStore` (`stage3d.scene.*`), and PNG-validated CAS `stage3d.snapshot.save` binding directly to shot `reference`.
-  - **`@yeisme/dsh-muweave-audio` (`音画台`)**: Master + 3-track (`voice`/`music`/`sfx`) mute/solo/gain (`0–150%`)/fade (`0–10000ms`) via `AudioMixStore` (`audio.mix.*`), missing-voice TTS launch, `>8s` lip-sync cues, and SRT/VTT export.
-  - **`@yeisme/dsh-muweave-assets` (`资产库`)**: Cross-domain central asset catalog, 4-axis readiness dots, bind-to-shot, `@` staging, and bidirectional asset↔shot usage matrix.
-- **CLI, MCP (22 Tools / 12 Resources) & Full 10-Plugin Gate**:
-  - Added CLI `muweave tabs|canvas|stage3d|audio`, MCP tools `muweave_workspace_tabs`, `muweave_canvas_board`, `muweave_stage3d_scene`, `muweave_audio_mix` (22 tools / 12 resources, zero `job.approve`), expanded `tests/styles-static.test.ts` and `scripts/inner-e2e-runner.mjs` across all 10 plugins, and updated `docs/design/tab-room-mapping.md`.
+- Added the modular theater header, built-in `muweave-modules` manager, role presets, pin/reorder persistence, and the Canvas / Assets rooms that Phase 1 later consolidates behind the v11 surface map.
+- Added the workspace tabs RPC family, spatial canvas persistence, Mermaid export, and the corresponding sanitized CLI/MCP contracts.
 
 ## v8 — Continuity Bible, Automated QC Gate, Offline Client Review Deck & 9:16 Safe-Zone (2026-11-27)
 

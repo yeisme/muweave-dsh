@@ -14,6 +14,27 @@ const artifactsDir = process.argv[2] ?? path.join(rootDir, 'temp', 'artifacts')
 // (timestamp + uuid). Derive it so per-run keys stay unique without changing the CLI.
 const runId = path.basename(path.dirname(artifactsDir)) || `local-${Date.now()}`
 await mkdir(artifactsDir, { recursive: true })
+const FORBIDDEN_SURFACE_TEXT = /3D导演台|音画台|Pi\s*工件|DSH\s*工件/
+const surfaceTextEvidence = []
+const writeSurfaceTextEvidence = () => writeFile(
+  path.join(artifactsDir, 'surface-text-evidence.json'),
+  JSON.stringify({ schema: 'muweave.e2e.surface-text.v1', forbiddenPattern: FORBIDDEN_SURFACE_TEXT.source, checks: surfaceTextEvidence }, null, 2) + '\n',
+)
+
+async function assertSurfaceTextClean(page, surface, screenshotName) {
+  const text = await page.locator('body').innerText()
+  const match = text.match(FORBIDDEN_SURFACE_TEXT)
+  const evidence = { surface, forbiddenTextCheck: 'passed', matched: false }
+  if (match) {
+    evidence.forbiddenTextCheck = 'failed'
+    evidence.matched = true
+    await page.screenshot({ path: path.join(artifactsDir, screenshotName) }).catch(() => undefined)
+    surfaceTextEvidence.push(evidence)
+    throw new Error(`Forbidden retired surface label in ${surface}: ${match[0]}`)
+  }
+  surfaceTextEvidence.push(evidence)
+  return text
+}
 
 /** The host dsh actually driving this run, recorded in the evidence bundle. */
 const dshVersion = (() => {
@@ -470,6 +491,7 @@ try {
       await menu.locator(`[role="menuitemradio"][data-room-id="${room.id}"]`).click()
     }
     await page.locator(`[data-muweave-theater="${room.id}"]`).waitFor({ state: 'attached', timeout: 10_000 })
+    await assertSurfaceTextClean(page, `room:${room.id}`, `${room.name}-forbidden-text.png`)
     if (usedNav) {
       const current = await roomNav.locator('[aria-current="page"]').getAttribute('data-room-id', { timeout: 5_000 })
       if (current !== room.id) throw new Error(`Room nav marks ${current} current after entering ${room.id}`)
@@ -507,6 +529,7 @@ try {
     if (i > 0) await enterRoom(room, i === roomExpectations.length - 1 ? 'menu' : 'nav')
     else await page.getByText(room.verifyTextRe).first().waitFor({ state: 'visible', timeout: 10_000 })
     await page.locator('[data-muweave-hero="true"]').first().waitFor({ state: 'visible', timeout: 5_000 })
+    await assertSurfaceTextClean(page, `room:${room.id}`, `${room.name}-forbidden-text.png`)
     if (room.name === 'workbench') {
       await page.waitForTimeout(300)
       await page.screenshot({ path: path.join(artifactsDir, 'workbench-panel-1440x900.png') })
@@ -953,6 +976,7 @@ try {
     { id: 'muweave-assets', file: 'assets-1440x900.png' },
   ]) {
     await enterRoomViaMenu(v9Room.id)
+    await assertSurfaceTextClean(page, `room:${v9Room.id}`, `${v9Room.id}-forbidden-text.png`)
     if (v9Room.autoLayout) {
       const autoBtn = page.locator('[data-canvas-autolayout="true"]').first()
       if ((await autoBtn.count()) > 0 && (await autoBtn.isVisible())) {
@@ -1282,12 +1306,27 @@ try {
 
   // Verify the four consolidated conversation header tabs and their studio mount.
   const expectedTabs = [/^(做剧总览|Production)$/, /^(创作画布|Canvas)$/, /^(资产库|Assets)$/, /^(剧本与分镜|Script & Shots)$/]
+  const headerTabLabels = await page.locator('[role="tab"],button').evaluateAll((nodes) => {
+    const labels = new Set()
+    for (const node of nodes) {
+      const style = getComputedStyle(node)
+      const label = (node.textContent ?? '').replace(/\s+/g, ' ').trim()
+      if (style.display !== 'none' && style.visibility !== 'hidden' && /^(做剧总览|Production|创作画布|Canvas|资产库|Assets|剧本与分镜|Script & Shots)$/.test(label)) labels.add(label)
+    }
+    return [...labels]
+  })
+  const headerTabCount = headerTabLabels.length
+  if (headerTabCount !== expectedTabs.length) {
+    throw new Error(`Expected exactly ${expectedTabs.length} MuWeave Header Tabs, found ${headerTabCount}: ${headerTabLabels.join(', ')}`)
+  }
   for (const tabRe of expectedTabs) {
     const tab = page.getByRole('tab', { name: tabRe }).or(page.getByRole('button', { name: tabRe }))
     await tab.first().waitFor({ state: 'visible', timeout: 10_000 })
     await tab.first().click()
     await page.locator('[data-muweave-session-studio]').first().waitFor({ state: 'visible', timeout: 10_000 })
+    await assertSurfaceTextClean(page, `header:${tabRe.source}`, `header-forbidden-text-${headerTabCount}.png`)
   }
+  await writeSurfaceTextEvidence()
   process.stdout.write('Verified four consolidated conversation.view tabs.\n')
 
   const headerAction = page.locator('[data-muweave-theater-open="header"]')
@@ -1311,6 +1350,7 @@ try {
 
   process.stdout.write('ALL OFFLINE REAL-HOST DSH PLAYWRIGHT E2E CHECKS PASSED.\n')
 } finally {
+  await writeSurfaceTextEvidence().catch(() => undefined)
   await browser?.close().catch(() => undefined)
   if (dshProc && !dshProc.killed) {
     dshProc.kill('SIGTERM')

@@ -4,17 +4,17 @@ See detailed file boundaries and machine-checkable assertions in `docs/design/re
 
 ## Phase 1 — Subtraction & Baseline Integration
 - [x] **WO-1.0**: Baseline integration (`feat/v10-spatial-canvas` + cherry-pick `wt/header-arch` -> `integration/v11`, Gate B0/B1 green, OpenSpec skeleton validated)
-- [ ] **WO-1.1**: Single Workspace Manifest (`scripts/workspace-manifest.mjs`) + sync build/pack/e2e/vitest/tsconfig/styles-static
-- [ ] **WO-1.2**: Retire `dsh-muweave-stage3d` & `dsh-muweave-audio` (packages, stores, host RPC -> `muweave/action_retired`, MCP 23->21 tools, styles, tests)
-- [ ] **WO-1.3**: Remove Pi/DSH Artifacts UI & ComparePane; disable `.pi/` & DSH artifact ingestion by default (`--include-harness` / `--prune-harness`); fix `muweave_bundle_overview` write side effect
-- [ ] **WO-1.4**: Single preset & room redirect/migration registry (`tabs-presets.ts`), pin semantics, and 30s `pendingFocusRef` TTL
-- [ ] **WO-1.5a**: Merge `dsh-muweave-script` into `dsh-muweave-drama` (`scenes` segment with 4 sub-views, `handoff`, `compare`)
-- [ ] **WO-1.5b**: Migrate legacy `muweave-draft` into `dsh-muweave-canvas` (`flow` segment, remove auto-sync side effect)
-- [ ] **WO-1.5c**: Expose strictly 4 MuWeave `conversation.view` Header tabs (`做剧总览`, `创作画布`, `资产库`, `剧本与分镜`) + `MuweaveSurface` + view router
-- [ ] **WO-1.6**: Decompose `styles.ts` into 14 modular CSS chunks + dead code cleanup + z-index tokens + `prefers-reduced-transparency` + `core/client/spatial` subpath
-- [ ] **WO-1.7**: Split `host.ts` into `host/{bus,dispatch,handlers/*}`, add `protocolRevision=11`, `host.info`, `dispose()`, and `StaleHostBanner`
-- [ ] **WO-1.8**: Add esbuild minification/metafile, ratcheted `scripts/check-bundle-budget.mjs`, and guarded `scripts/deploy-test-profile.mjs` (`~/.dsh-test` only)
-- [ ] **WO-1.9**: Update docs (`tab-room-mapping.md`), `inner-e2e-runner.mjs`, add `smoke-3082.mjs`, verify `pnpm test:integration` + 3082 deploy
+- [x] **WO-1.1**: Single Workspace Manifest (`scripts/workspace-manifest.mjs`) + sync build/pack/e2e/vitest/tsconfig/styles-static
+- [x] **WO-1.2**: Retire `dsh-muweave-stage3d` & `dsh-muweave-audio` (packages, stores, host RPC -> `muweave/action_retired`, MCP 23->21 tools, styles, tests)
+- [x] **WO-1.3**: Remove Pi/DSH Artifacts UI & ComparePane; disable `.pi/` & DSH artifact ingestion by default (`--include-harness` / `--prune-harness`); fix `muweave_bundle_overview` write side effect
+- [x] **WO-1.4**: Single preset & room redirect/migration registry (`tabs-presets.ts`), pin semantics, and 30s `pendingFocusRef` TTL
+- [x] **WO-1.5a**: Merge `dsh-muweave-script` into `dsh-muweave-drama` (`scenes` segment with 4 sub-views, `handoff`, `compare`)
+- [x] **WO-1.5b**: Migrate legacy `muweave-draft` into `dsh-muweave-canvas` (`flow` segment, remove auto-sync side effect)
+- [x] **WO-1.5c**: Expose strictly 4 MuWeave `conversation.view` Header tabs (`做剧总览`, `创作画布`, `资产库`, `剧本与分镜`) + `MuweaveSurface` + view router
+- [x] **WO-1.6**: Decompose `styles.ts` into 14 modular CSS chunks + dead code cleanup + z-index tokens + `prefers-reduced-transparency` + `core/client/spatial` subpath
+- [x] **WO-1.7**: Split `host.ts` into `host/{bus,dispatch,handlers/*}`, add `protocolRevision=11`, `host.info`, `dispose()`, and `StaleHostBanner`
+- [x] **WO-1.8**: Add esbuild minification/metafile, ratcheted `scripts/check-bundle-budget.mjs`, and guarded `scripts/deploy-test-profile.mjs` (`~/.dsh-test` only)
+- [x] **WO-1.9**: Update docs (`tab-room-mapping.md`), `inner-e2e-runner.mjs`, add `smoke-3082.mjs`, and add the 3082 smoke/integration verification path. Live 3082 deployment and smoke execution remain pending until the main controller performs the authorized test-profile deployment.
 
 ## Phase 2 — Guided Production + Native Tool Cards + Unified Asset Vault
 - [ ] **WO-2.1**: Implement `core/src/projections/` (`measured`, `production-index`, `guided`, `impact`, `cost-meta`, `vault`, `histogram`)
