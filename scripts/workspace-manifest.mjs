@@ -12,8 +12,6 @@ export const PLUGINS = Object.freeze([
   { dir: 'dsh-muweave-script', roomId: 'muweave-script', order: 43 },
   { dir: 'dsh-muweave-drama', roomId: 'muweave-drama', order: 44 },
   { dir: 'dsh-muweave-canvas', roomId: 'muweave-canvas', order: 44.6 },
-  { dir: 'dsh-muweave-stage3d', roomId: 'muweave-stage3d', order: 44.7 },
-  { dir: 'dsh-muweave-audio', roomId: 'muweave-audio', order: 44.8 },
   { dir: 'dsh-muweave-assets', roomId: 'muweave-assets', order: 44.9 },
   { dir: 'dsh-muweave-kit', roomId: 'muweave-kit', order: 45 },
   { dir: 'dsh-muweave-schedule', roomId: 'muweave-schedule', order: 46 },

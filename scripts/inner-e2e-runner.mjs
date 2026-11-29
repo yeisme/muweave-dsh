@@ -748,15 +748,15 @@ try {
         throw new Error('Redaction fence violated in bundle.refs.resolve output')
       }
 
-      // 2) Round-trip via MCP Server (`muweave_ref_resolve` 23-tool check + dynamic `resources/read`)
+      // 2) Round-trip via MCP Server (`muweave_ref_resolve` 21-tool check + dynamic `resources/read`)
       const mcpServer = createMuweaveMcpServer({ defaultWorkspaceDir: fixtureWs, pluginDataDir: botDataDir })
       let mcpToolCount = 0
       try {
         const mcpToolsRes = await mcpServer.handleJsonRpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
         const mcpTools = mcpToolsRes?.result?.tools ?? []
         mcpToolCount = mcpTools.length
-        if (mcpToolCount !== 23 || mcpTools.some((t) => /approve/i.test(t.name))) {
-          throw new Error(`Expected 23 MCP tools with zero approve tools, got ${mcpToolCount}`)
+        if (mcpToolCount !== 21 || mcpTools.some((t) => /approve/i.test(t.name))) {
+          throw new Error(`Expected 21 MCP tools with zero approve tools, got ${mcpToolCount}`)
         }
         const mcpResolveRes = await mcpServer.handleJsonRpc({
           jsonrpc: '2.0',
@@ -926,7 +926,7 @@ try {
     process.stdout.write(`Verified theater room [${room.name}] rendered .muweave/ elements.\n`)
   }
 
-  // v9 Modular Studio rooms: modules, canvas, stage3d, audio, assets at 1440x900
+  // v9 Modular Studio rooms: modules, canvas, assets at 1440x900
   async function enterRoomViaMenu(roomId) {
     if (roomId === 'muweave-modules') {
       const modBtn = page.locator('[data-muweave-module-manager-btn="true"]').first()
@@ -947,8 +947,6 @@ try {
   for (const v9Room of [
     { id: 'muweave-modules', file: 'modules-1440x900.png' },
     { id: 'muweave-canvas', file: 'canvas-1440x900.png', autoLayout: true },
-    { id: 'muweave-stage3d', file: 'stage3d-1440x900.png' },
-    { id: 'muweave-audio', file: 'audio-1440x900.png' },
     { id: 'muweave-assets', file: 'assets-1440x900.png' },
   ]) {
     await enterRoomViaMenu(v9Room.id)

@@ -7,12 +7,10 @@ import { runCapabilityDoctor } from './capabilities/doctor'
 import type { CapabilityCatalogV1 } from './capability-protocol'
 import { DemoSeedError, seedDemoWorkspace } from './demo-seed'
 import { exportCanvasMermaid } from './canvas-board-store'
-import { compileStage3dPrompt } from './stage3d-store'
 import { exportDramaPortableBundle } from './drama-export'
 import { createLocalMcpBridge, createMuweaveMcpServer, createRemoteMcpBridge, runStdioMcpServer } from './mcp/server'
 import { startMuweaveMcpHttpServer } from './mcp/http'
 import type {
-  AudioMixConfigV1,
   CanvasBoardV1,
   ContinuityBibleV1,
   CustomAdapterViewV1,
@@ -23,7 +21,6 @@ import type {
   ShotReviewBatchResultV1,
   ShotReviewImportResultV1,
   ShotReviewRecordV1,
-  Stage3dScenesV1,
   WorkspaceSummaryView,
   WorkspaceTabsConfigV1,
 } from './protocol'
@@ -91,8 +88,6 @@ Usage:
   muweave qc [--episode <ref>] [--strict]
   muweave tabs show | preset <default|director|writer|visual_3d|full_studio> | reset
   muweave canvas show | export-mermaid
-  muweave stage3d show | export-prompts
-  muweave audio show [--episode <ref>]
   muweave cut show [--episode <ref>]
   muweave cut reorder <episodeRef> <shot1,shot2,...>
   muweave cut trim <episodeRef> <shotRef> <seconds>
@@ -443,39 +438,6 @@ export async function runMuweaveCli(
         return emit('canvas.export-mermaid', { mermaid, nodeCount: board.nodes.length, edgeCount: board.edges.length }, mermaid)
       }
       return emitError('canvas', 'muweave/unknown_subcommand', `Unknown canvas subcommand: ${sub}`)
-    }
-
-    if (cmd === 'stage3d') {
-      const res = await bridge.call('stage3d.scene.get', {})
-      if (!res.ok) return emitError('stage3d', res.error.code, res.error.message)
-      const scenes = (res.data as { scenes: Stage3dScenesV1 }).scenes
-      const list = Object.values(scenes.scenes)
-      if (!sub || sub === 'show') {
-        return emit('stage3d.show', { scenes }, `Stage3D rev=${scenes.revision}: ${list.length} shot scene(s)`)
-      }
-      if (sub === 'export-prompts') {
-        const prompts = list.map((s) => ({ shotRef: s.shotRef, ...compileStage3dPrompt(s) }))
-        const human = prompts.length
-          ? prompts.map((p) => `${p.shotRef} [${p.shotScale}]: ${p.zh}`).join('\n')
-          : 'No 3D scenes saved.'
-        return emit('stage3d.export-prompts', { prompts }, human)
-      }
-      return emitError('stage3d', 'muweave/unknown_subcommand', `Unknown stage3d subcommand: ${sub}`)
-    }
-
-    if (cmd === 'audio') {
-      if (!sub || sub === 'show') {
-        const episodeRef = strFlag(flags, 'episode')
-        const res = await bridge.call('audio.mix.get', episodeRef ? { episodeRef } : {})
-        if (!res.ok) return emitError('audio.show', res.error.code, res.error.message)
-        const mix = (res.data as { mix: AudioMixConfigV1 }).mix
-        return emit(
-          'audio.show',
-          { mix },
-          `Audio Mix rev=${mix.revision} master=${mix.masterGainPct}% voice=${mix.tracks.voice.gainPct}% music=${mix.tracks.music.gainPct}% sfx=${mix.tracks.sfx.gainPct}% cues=${mix.cues.length}`,
-        )
-      }
-      return emitError('audio', 'muweave/unknown_subcommand', `Unknown audio subcommand: ${sub}`)
     }
 
     if (cmd === 'export') {

@@ -2,6 +2,11 @@
 
 All notable milestones of the MuWeave DSH Creator Plugin Suite & `.muweave/` workspace bundle are documented here.
 
+## v11 — Retired Director Stage and Audio Mixer (WO-1.2)
+
+- Removed `@yeisme/dsh-muweave-stage3d` and `@yeisme/dsh-muweave-audio` along with their rooms, CLI commands, MCP tools, and MCP resources. The MCP server exposes 21 tools, 10 static resources, and 3 prompts.
+- Legacy `stage3d.scene.*`, `stage3d.snapshot.save`, and `audio.mix.*` RPC calls return `muweave/action_retired`. Existing scene and mixer files stay on disk. Graybox snapshots already linked to shots remain available as reference media.
+
 ## v9 — Modular Header Architecture & 4 Standalone Studio Plugins (2026-11-28)
 
 - **Modular Header & Built-in Module Manager (`muweave-modules`)**:
