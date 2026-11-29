@@ -33,7 +33,7 @@ describe('v9 Modular Studio Stores, CLI & MCP', () => {
       const tabs = new WorkspaceTabsStore(dir)
       const t1 = tabs.save('ws_1', { presetId: 'director', expectedRevision: '0' })
       expect(t1.revision).toBe('1')
-      expect(t1.pinnedRoomIds).toContain('muweave-stage3d')
+      expect(t1.pinnedRoomIds).toEqual(['muweave-workbench', 'muweave-drama', 'muweave-canvas', 'muweave-assets'])
       expect((await stat(path.join(dir, 'workspace-tabs.v1.json'))).mode & 0o777).toBe(0o600)
 
       expect(() => tabs.save('ws_1', { presetId: 'writer', expectedRevision: '0' })).toThrowError(WorkspaceTabsInputError)

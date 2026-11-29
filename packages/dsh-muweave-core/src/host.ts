@@ -53,6 +53,8 @@ import {
   type TimingSpanStatus,
   type UnresolvedAgentRefV1,
   type WorkspaceSummaryView,
+  type WorkspaceTabsResultV1,
+  type WorkspaceTabsSaveInputV1,
 } from './protocol'
 import { CapabilityService } from './capabilities/service'
 import {
@@ -68,6 +70,7 @@ import { DramaReviewInputError, DramaReviewStore, isValidShotReviewStatus } from
 import { DramaCutInputError, DramaCutStore } from './drama-cut-store'
 import { ContinuityBibleInputError, ContinuityBibleStore } from './continuity-bible-store'
 import { WorkspaceTabsInputError, WorkspaceTabsStore } from './workspace-tabs-store'
+import { LEGACY_PRESET_DEPRECATION, isLegacyVisualPreset } from './tabs-presets'
 import { CanvasBoardInputError, CanvasBoardStore } from './canvas-board-store'
 import { runEpisodeQc, type EpisodeQcAssetInput } from './drama-qc'
 import {
@@ -1892,9 +1895,12 @@ export class CreatorHostService {
 
       case 'workspace.tabs.save': {
         const ws = this.resolveWorkspace(payload.workspaceId)
-        const config = this.workspaceTabs.save(ws.id, payload as never)
+        const config = this.workspaceTabs.save(ws.id, payload as WorkspaceTabsSaveInputV1)
         this.bumpGeneration()
-        return rpcOk(this.generation, { config })
+        return rpcOk<WorkspaceTabsResultV1>(this.generation, {
+          config,
+          ...(isLegacyVisualPreset(payload.presetId) ? { deprecation: LEGACY_PRESET_DEPRECATION } : {}),
+        })
       }
 
       case 'workspace.tabs.reset': {

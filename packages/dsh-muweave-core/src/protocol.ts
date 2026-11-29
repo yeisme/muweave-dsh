@@ -20,6 +20,7 @@ import type {
 import { findPlaintextCredential } from '@yeisme/muweave-bundle/consumer'
 import { CAPABILITY_RPC_ACTIONS } from './capability-protocol'
 import { BOT_TASK_RPC_ACTIONS } from './bot-task/protocol'
+import type { LEGACY_VISUAL_PRESET_ID } from './tabs-presets'
 
 export const MUWEAVE_RPC_PATH = '/api/muweave-dsh/rpc' as const
 export const MUWEAVE_MEDIA_PATH = '/api/muweave-dsh/media' as const
@@ -642,7 +643,6 @@ export type WorkspaceTabPresetId =
   | 'default'
   | 'director'
   | 'writer'
-  | 'visual_3d'
   | 'full_studio'
   | 'custom'
 
@@ -659,11 +659,16 @@ export interface WorkspaceTabsConfigV1 {
 
 export interface WorkspaceTabsSaveInputV1 {
   workspaceId?: string
-  presetId?: WorkspaceTabPresetId
+  presetId?: WorkspaceTabPresetId | typeof LEGACY_VISUAL_PRESET_ID
   pinnedRoomIds?: string[]
   roomOrder?: string[]
   hiddenRoomIds?: string[]
   expectedRevision?: string
+}
+
+export interface WorkspaceTabsResultV1 {
+  config: WorkspaceTabsConfigV1
+  deprecation?: string
 }
 
 export type CanvasNodeKind = 'character' | 'scene' | 'prop' | 'shot' | 'note' | 'asset'

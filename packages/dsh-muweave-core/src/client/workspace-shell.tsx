@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
 import { focusFloatingComposer, mountComposerWorkspace, publishKnownElementsForTriggers, publishMuweavePageBounds } from './floating-agent'
 import type { MuweaveTone, MuweaveTranslator } from './i18n'
 import { ProgressStrip } from './progress-strip'
@@ -7,10 +7,11 @@ import { AmbientBackdrop } from './editorial'
 import { GenerationLauncher } from './generation'
 import { CommandPalette, THEATER_QUICK_ROOMS, type CommandPaletteItem } from './command-palette'
 import { useTiltDelegation } from './motion'
-import { getActiveTheaterRoomId, getTheaterRooms, setActiveTheaterRoom, theaterChromeContext } from './theater/registry'
+import { getActiveTheaterRoomId, getTheaterRooms, setActiveTheaterRoom, subscribeTheater, theaterChromeContext } from './theater/registry'
 import type { CapabilityStage, MuweaveIndexV1 } from '../protocol'
 import { Icon, IconButton, Segmented } from './ui'
 import { formatKeyHint } from './keymap'
+import { resolveVisibleHeaderRooms, useModuleLayoutState } from './theater/module-manager'
 
 export type StageSplitMode = 'single' | 'horizontal' | 'vertical'
 export type WorkspacePresetId = 'balanced' | 'focus' | 'compare'
@@ -316,12 +317,12 @@ export function WorkspaceShell({
     </>
   )
 
+  const theaterRooms = useSyncExternalStore(subscribeTheater, getTheaterRooms, getTheaterRooms)
+  const activeRoom = useSyncExternalStore(subscribeTheater, getActiveTheaterRoomId, getActiveTheaterRoomId)
+  const moduleLayout = useModuleLayoutState()
   const paletteItems = useMemo<CommandPaletteItem[]>(() => {
     const items: CommandPaletteItem[] = []
-    const activeRoom = getActiveTheaterRoomId()
-    const seenRoomIds = new Set<string>()
-    for (const room of getTheaterRooms()) {
-      seenRoomIds.add(room.id)
+    for (const room of resolveVisibleHeaderRooms(theaterRooms, moduleLayout, activeRoom)) {
       items.push({
         id: `room-${room.id}`,
         group: t('commandGroupRooms'),
@@ -333,7 +334,6 @@ export function WorkspaceShell({
     }
     const isEn = t('langCode') === 'en'
     for (const fallbackRoom of THEATER_QUICK_ROOMS) {
-      if (seenRoomIds.has(fallbackRoom.id)) continue
       items.push({
         id: `room-${fallbackRoom.id}`,
         group: t('commandGroupRooms'),
@@ -382,7 +382,7 @@ export function WorkspaceShell({
     return items
     // handleSync is reached through a ref so this list can stay narrow.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stageTabs, currentTab?.id, hasLeft, t])
+  }, [stageTabs, currentTab?.id, hasLeft, t, theaterRooms, activeRoom, moduleLayout])
 
   return (
     <div

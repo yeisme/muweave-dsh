@@ -22,8 +22,9 @@ import type {
   ShotReviewImportResultV1,
   ShotReviewRecordV1,
   WorkspaceSummaryView,
-  WorkspaceTabsConfigV1,
+  WorkspaceTabsResultV1,
 } from './protocol'
+import { LEGACY_PRESET_DEPRECATION, TAB_PRESET_IDS, isLegacyVisualPreset, normalizeWorkspaceTabPresetId } from './tabs-presets'
 
 interface ParsedArgs {
   positional: string[]
@@ -86,7 +87,7 @@ Usage:
   muweave bible show
   muweave bible set [--title <text>] [--aspect <ratio>] [--lens <text>] [--lighting <text>] [--style <text>] [--disclosure <text>] [--guardrails a,b] [--expected-revision <rev>]
   muweave qc [--episode <ref>] [--strict]
-  muweave tabs show | preset <default|director|writer|visual_3d|full_studio> | reset
+  muweave tabs show | preset <${TAB_PRESET_IDS.join('|')}> | reset
   muweave canvas show | export-mermaid
   muweave cut show [--episode <ref>]
   muweave cut reorder <episodeRef> <shot1,shot2,...>
@@ -408,15 +409,21 @@ export async function runMuweaveCli(
       if (!sub || sub === 'show') {
         const res = await bridge.call('workspace.tabs.get', {})
         if (!res.ok) return emitError('tabs.show', res.error.code, res.error.message)
-        const cfg = (res.data as { config: WorkspaceTabsConfigV1 }).config
+        const { config: cfg } = res.data as WorkspaceTabsResultV1
         return emit('tabs.show', { config: cfg }, `Tabs preset=${cfg.presetId} rev=${cfg.revision} pinned=${cfg.pinnedRoomIds.join(',')}`)
       }
       if (sub === 'preset') {
-        const presetId = positional[2] ?? 'default'
+        const input = positional[2] ?? 'default'
+        const presetId = normalizeWorkspaceTabPresetId(input) ?? input
         const res = await bridge.call('workspace.tabs.save', { presetId })
         if (!res.ok) return emitError('tabs.preset', res.error.code, res.error.message)
-        const cfg = (res.data as { config: WorkspaceTabsConfigV1 }).config
-        return emit('tabs.preset', { config: cfg }, `Applied tabs preset ${cfg.presetId} (rev ${cfg.revision})`)
+        const { config } = res.data as WorkspaceTabsResultV1
+        const deprecation = isLegacyVisualPreset(input) ? LEGACY_PRESET_DEPRECATION : undefined
+        return emit(
+          'tabs.preset',
+          { config, ...(deprecation ? { deprecation } : {}) },
+          `Applied tabs preset ${config.presetId} (rev ${config.revision})${deprecation ? ` — ${deprecation}` : ''}`,
+        )
       }
       if (sub === 'reset') {
         const res = await bridge.call('workspace.tabs.reset', {})

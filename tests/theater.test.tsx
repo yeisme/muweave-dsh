@@ -14,7 +14,9 @@ import {
   theaterSeatOwner,
   type DshClientContextLike,
   getTheaterRooms,
+  resetModuleLayout,
 } from '@yeisme/dsh-muweave-core/client'
+import { registerTheaterRoom } from '../packages/dsh-muweave-core/src/client/theater/registry'
 import { apply as applyWorkbench } from '@yeisme/dsh-muweave-workbench/client'
 import { apply as applyEikona } from '@yeisme/dsh-muweave-eikona/client'
 import { apply as applyScript } from '@yeisme/dsh-muweave-script/client'
@@ -127,6 +129,7 @@ function registerRoom(
 
 afterEach(() => {
   cleanup()
+  resetModuleLayout()
   globalThis.localStorage?.clear()
 })
 
@@ -175,7 +178,7 @@ describe('做剧剧场: one sidebar entry with owner handoff', () => {
 })
 
 describe('做剧剧场: the five real plugins', () => {
-  it('collapse into one sidebar entry with six short-named rooms (workbench owns two), and only drama adds the session tab', () => {
+  it('keeps Script and Draft registered while legacy room preferences are migrated', () => {
     const host = createHost()
     const plugins = [applyWorkbench, applyEikona, applyScript, applyDrama, applyKit].map((apply) => {
       const p = host.plugin()
@@ -201,6 +204,34 @@ describe('做剧剧场: the five real plugins', () => {
 })
 
 describe('做剧剧场: workspace switcher', () => {
+  it('lists registered rooms in the command palette and removes a room when it unloads', () => {
+    const unregister = registerTheaterRoom({
+      id: 'muweave-canvas',
+      order: 42,
+      title: () => '画布',
+      description: () => '创作画布',
+      domains: [],
+      icon: () => null,
+      Main: () => null,
+      Companion: () => null,
+    })
+    globalThis.localStorage.setItem('muweave.cmdk.recent.v1', JSON.stringify(['room-muweave-draft', 'room-muweave-stage3d']))
+    try {
+      render(<WorkspaceShell title="总览" rpc={emptyRpc} t={t} stageTabs={[]} />)
+      fireEvent.click(document.querySelector('[data-muweave-open-palette]')!)
+      expect(screen.getByRole('option', { name: /画布/ })).toBeTruthy()
+      expect(document.getElementById('mw-cmdk-room-muweave-draft')).toBeNull()
+      expect(document.getElementById('mw-cmdk-room-muweave-stage3d')).toBeNull()
+      expect(document.getElementById('mw-cmdk-room-muweave-script')).toBeNull()
+
+      act(unregister)
+      expect(screen.queryByRole('option', { name: /画布/ })).toBeNull()
+      expect(screen.getByRole('option', { name: /模块台/ })).toBeTruthy()
+    } finally {
+      unregister()
+    }
+  })
+
   it('opens a menu of rooms, switches by keyboard and Alt+N, closes on Escape and remembers the room', async () => {
     const host = createHost()
     const a = host.plugin()

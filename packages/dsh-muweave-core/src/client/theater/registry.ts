@@ -1,5 +1,6 @@
 import { createContext, useSyncExternalStore, type ComponentType, type Context, type ReactNode } from 'react'
 import type { TheaterRoomGroup } from '../../protocol'
+import { redirectRoomId } from '../../tabs-presets'
 
 /**
  * Cross-bundle theater state. Every MuWeave plugin bundles its own copy of core, so the room
@@ -15,6 +16,7 @@ export const THEATER_PANEL_ID = 'muweave-theater'
 export const THEATER_COMPANION_ID = 'muweave-theater/companion'
 export const THEATER_ROOM_STORAGE_KEY = 'muweave.theater.room'
 export const THEATER_MODULES_VIEW_ID = 'muweave-modules'
+const FOCUS_REF_TTL_MS = 30_000
 
 export interface TheaterRoom {
   id: string
@@ -65,6 +67,7 @@ export interface TheaterPendingFocusRef {
   subRef?: string
   rawRef?: string
   nonce: number
+  expiresAt: number
 }
 
 interface TheaterHolder {
@@ -75,6 +78,7 @@ interface TheaterHolder {
   activeRoomId: string | null
   badges: Readonly<Record<string, TheaterRoomBadge>>
   pendingFocusRef?: TheaterPendingFocusRef
+  pendingFocusTimer?: ReturnType<typeof setTimeout>
   focusNonce: number
   queues: Map<string, SeatQueue>
   listeners: Set<() => void>
@@ -88,7 +92,8 @@ declare global {
 
 function readStoredRoom(): string | null {
   try {
-    return globalThis.localStorage?.getItem(THEATER_ROOM_STORAGE_KEY) ?? null
+    const stored = globalThis.localStorage?.getItem(THEATER_ROOM_STORAGE_KEY)
+    return stored ? redirectRoomId(stored) : null
   } catch {
     return null
   }
@@ -151,21 +156,30 @@ export function registerTheaterRoom(room: TheaterRoom): () => void {
 /** The room to show: the chosen one if it is still registered (or built-in modules view), else the first room. */
 export function getActiveTheaterRoomId(): string | null {
   const h = holder()
-  if (h.activeRoomId === THEATER_MODULES_VIEW_ID) return THEATER_MODULES_VIEW_ID
-  if (h.activeRoomId && h.rooms.has(h.activeRoomId)) return h.activeRoomId
+  const active = h.activeRoomId
+  if (active === THEATER_MODULES_VIEW_ID || (active && h.rooms.has(active))) return active
+  const redirected = active ? redirectRoomId(active) : null
+  if (redirected && h.rooms.has(redirected)) return redirected
   return h.roomsSnapshot[0]?.id ?? null
 }
 
 export function setActiveTheaterRoom(roomId: string): void {
   const h = holder()
-  if (h.activeRoomId === roomId) return
-  h.activeRoomId = roomId
+  const target = resolveRoomTarget(h, roomId)
+  if (target === null || h.activeRoomId === target) return
+  h.activeRoomId = target
   try {
-    globalThis.localStorage?.setItem(THEATER_ROOM_STORAGE_KEY, roomId)
+    globalThis.localStorage?.setItem(THEATER_ROOM_STORAGE_KEY, target)
   } catch {
     // Storage may be unavailable (private mode); the choice still holds for this page.
   }
   notify()
+}
+
+function resolveRoomTarget(h: TheaterHolder, roomId: string): string | null {
+  const redirected = redirectRoomId(roomId)
+  // Explicit navigation can still reach the Script and Draft rooms while they are installed.
+  return redirected !== null && h.rooms.has(roomId) ? roomId : redirected
 }
 
 /** Navigate to a theater room by id (wraps `setActiveTheaterRoom`). */
@@ -212,7 +226,8 @@ export function useTheaterRoomBadges(): Readonly<Record<string, TheaterRoomBadge
 }
 
 export function getPendingFocusRef(): TheaterPendingFocusRef | undefined {
-  return holder().pendingFocusRef
+  const pending = holder().pendingFocusRef
+  return pending && pending.expiresAt > Date.now() ? pending : undefined
 }
 
 /** Publish a target element/card focus request so the destination room's spatial canvas flies to it. */
@@ -223,15 +238,21 @@ export function publishPendingFocusRef(ref: {
   rawRef?: string
 }): TheaterPendingFocusRef {
   const h = holder()
+  const roomId = ref.roomId ? resolveRoomTarget(h, ref.roomId) : undefined
   h.focusNonce = (h.focusNonce ?? 0) + 1
   const next: TheaterPendingFocusRef = {
-    ...(ref.roomId ? { roomId: ref.roomId } : {}),
+    ...(roomId ? { roomId } : {}),
     elementId: ref.elementId,
     ...(ref.subRef ? { subRef: ref.subRef } : {}),
     ...(ref.rawRef ? { rawRef: ref.rawRef } : {}),
     nonce: h.focusNonce,
+    expiresAt: Date.now() + FOCUS_REF_TTL_MS,
   }
+  clearTimeout(h.pendingFocusTimer)
   h.pendingFocusRef = next
+  h.pendingFocusTimer = setTimeout(() => {
+    if (globalThis.__YEISME_MUWEAVE_THEATER__ === h) consumePendingFocusRef(next.nonce)
+  }, FOCUS_REF_TTL_MS)
   notify()
   return next
 }
@@ -241,6 +262,8 @@ export function consumePendingFocusRef(nonce?: number): void {
   const h = holder()
   if (!h.pendingFocusRef) return
   if (nonce !== undefined && h.pendingFocusRef.nonce !== nonce) return
+  clearTimeout(h.pendingFocusTimer)
+  h.pendingFocusTimer = undefined
   h.pendingFocusRef = undefined
   notify()
 }
