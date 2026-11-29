@@ -30,8 +30,6 @@ export const THEATER_QUICK_ROOMS: ReadonlyArray<{ id: string; zh: string; en: st
   { id: 'muweave-drama', zh: '分镜生产', en: 'Production' },
   { id: 'muweave-draft', zh: '成稿', en: 'Draft' },
   { id: 'muweave-canvas', zh: '画布', en: 'Canvas' },
-  { id: 'muweave-stage3d', zh: '3D导演台', en: '3D Stage' },
-  { id: 'muweave-audio', zh: '音画台', en: 'Audio' },
   { id: 'muweave-assets', zh: '资产库', en: 'Assets' },
   { id: 'muweave-kit', zh: '工具箱', en: 'Toolbox' },
   { id: 'muweave-schedule', zh: '排期', en: 'Schedule' },

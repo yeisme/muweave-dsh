@@ -180,6 +180,13 @@ export const RPC_ACTIONS = [
   'canvas.board.get',
   'canvas.board.save',
   'canvas.board.reset',
+  'adapter.custom.list',
+  'adapter.custom.save',
+  'adapter.custom.remove',
+  'adapter.custom.test',
+] as const
+
+export const RETIRED_RPC_ACTIONS = [
   'stage3d.scene.get',
   'stage3d.scene.save',
   'stage3d.scene.reset',
@@ -187,10 +194,6 @@ export const RPC_ACTIONS = [
   'audio.mix.get',
   'audio.mix.save',
   'audio.mix.reset',
-  'adapter.custom.list',
-  'adapter.custom.save',
-  'adapter.custom.remove',
-  'adapter.custom.test',
 ] as const
 
 export type MuweaveRpcAction =
@@ -205,6 +208,10 @@ export function isMuweaveRpcAction(v: unknown): v is MuweaveRpcAction {
     (CAPABILITY_RPC_ACTIONS as readonly string[]).includes(v) ||
     (BOT_TASK_RPC_ACTIONS as readonly string[]).includes(v)
   )
+}
+
+export function isRetiredRpcAction(v: unknown): v is (typeof RETIRED_RPC_ACTIONS)[number] {
+  return typeof v === 'string' && (RETIRED_RPC_ACTIONS as readonly string[]).includes(v)
 }
 
 export interface RpcErrorShape {
@@ -384,13 +391,13 @@ export class ClientGenerationGuard {
 }
 
 export function validateIncomingRpcBody(raw: unknown):
-  | { ok: true; action: MuweaveRpcAction; payload: Record<string, unknown> }
+  | { ok: true; action: MuweaveRpcAction | (typeof RETIRED_RPC_ACTIONS)[number]; payload: Record<string, unknown> }
   | { ok: false; code: string; message: string } {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     return { ok: false, code: 'muweave/invalid_body', message: 'Request body must be a JSON object' }
   }
   const obj = raw as Record<string, unknown>
-  if (!isMuweaveRpcAction(obj.action)) {
+  if (!isMuweaveRpcAction(obj.action) && !isRetiredRpcAction(obj.action)) {
     return { ok: false, code: 'muweave/unknown_action', message: `Action not allowlisted: ${String(obj.action)}` }
   }
   const payload = obj.payload === undefined ? {} : obj.payload
@@ -699,139 +706,6 @@ export interface CanvasBoardSaveInputV1 {
   nodes?: CanvasNodeV1[]
   edges?: CanvasEdgeV1[]
   viewport?: { x: number; y: number; zoom: number }
-  expectedRevision?: string
-}
-
-export interface Stage3dCameraV1 {
-  x: number
-  y: number
-  z: number
-  targetX: number
-  targetY: number
-  targetZ: number
-  fovMm: number
-  preset?: string
-}
-
-export interface Stage3dActorV1 {
-  id: string
-  name: string
-  x: number
-  y: number
-  z: number
-  yawDeg: number
-  pose?: string
-  color?: string
-  roleRef?: string
-}
-
-export interface Stage3dLightV1 {
-  id: string
-  kind: 'key' | 'fill' | 'rim' | 'ambient'
-  x: number
-  y: number
-  z: number
-  intensityPct: number
-  colorHex?: string
-}
-
-export interface Stage3dPropV1 {
-  id: string
-  name: string
-  x: number
-  y: number
-  z: number
-  scale?: number
-}
-
-export interface Stage3dShotSceneV1 {
-  shotRef: string
-  episodeRef?: string
-  sceneRef?: string
-  camera: Stage3dCameraV1
-  actors: Stage3dActorV1[]
-  lights: Stage3dLightV1[]
-  props: Stage3dPropV1[]
-  snapshotSha256?: string
-  notes?: string
-  updatedAt: string
-}
-
-export interface Stage3dScenesV1 {
-  schema: 'muweave.stage3d-scenes.v1'
-  workspaceId: string
-  scenes: Record<string, Stage3dShotSceneV1>
-  revision: string
-  updatedAt: string
-}
-
-export interface Stage3dSceneSaveInputV1 {
-  workspaceId?: string
-  shotRef: string
-  episodeRef?: string
-  sceneRef?: string
-  camera: Stage3dCameraV1
-  actors?: Stage3dActorV1[]
-  lights?: Stage3dLightV1[]
-  props?: Stage3dPropV1[]
-  snapshotSha256?: string
-  notes?: string
-  expectedRevision?: string
-}
-
-export interface Stage3dSnapshotSaveInputV1 {
-  workspaceId?: string
-  shotRef?: string
-  dataUrl: string
-  label?: string
-  bindToShot?: boolean
-}
-
-export interface Stage3dSnapshotSaveResultV1 {
-  sha256: string
-  mime: 'image/png'
-  bytes: number
-  boundShotRef?: string
-}
-
-export type AudioTrackKind = 'voice' | 'music' | 'sfx'
-
-export interface AudioTrackMixV1 {
-  track: AudioTrackKind
-  gainPct: number
-  muted: boolean
-  solo: boolean
-  fadeInMs: number
-  fadeOutMs: number
-}
-
-export interface AudioCueOverrideV1 {
-  shotRef: string
-  track: AudioTrackKind
-  offsetMs?: number
-  gainPct?: number
-  fadeInMs?: number
-  fadeOutMs?: number
-  muted?: boolean
-}
-
-export interface AudioMixConfigV1 {
-  schema: 'muweave.audio-mix.v1'
-  workspaceId: string
-  episodeRef?: string
-  masterGainPct: number
-  tracks: Record<AudioTrackKind, AudioTrackMixV1>
-  cues: AudioCueOverrideV1[]
-  revision: string
-  updatedAt: string
-}
-
-export interface AudioMixSaveInputV1 {
-  workspaceId?: string
-  episodeRef?: string
-  masterGainPct?: number
-  tracks?: Partial<Record<AudioTrackKind, Partial<AudioTrackMixV1>>>
-  cues?: AudioCueOverrideV1[]
   expectedRevision?: string
 }
 

@@ -434,41 +434,6 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
     },
   },
   {
-    name: 'muweave_stage3d_scene',
-    description: 'Get, save, or reset 3D director stage blocking scenes (camera, actors, lights, props) per shot.',
-    inputSchema: {
-      type: 'object',
-      required: ['action'],
-      properties: {
-        action: { type: 'string', enum: ['get', 'save', 'reset'] },
-        workspaceId: { type: 'string' },
-        shotRef: { type: 'string' },
-        camera: { type: 'object' },
-        actors: { type: 'array', items: { type: 'object' } },
-        lights: { type: 'array', items: { type: 'object' } },
-        props: { type: 'array', items: { type: 'object' } },
-        expectedRevision: { type: 'string' },
-      },
-    },
-  },
-  {
-    name: 'muweave_audio_mix',
-    description: 'Get, save, or reset multitrack audio mix settings (voice/music/sfx gains, mute/solo, fades, cue overrides).',
-    inputSchema: {
-      type: 'object',
-      required: ['action'],
-      properties: {
-        action: { type: 'string', enum: ['get', 'save', 'reset'] },
-        workspaceId: { type: 'string' },
-        episodeRef: { type: 'string' },
-        masterGainPct: { type: 'number' },
-        tracks: { type: 'object' },
-        cues: { type: 'array', items: { type: 'object' } },
-        expectedRevision: { type: 'string' },
-      },
-    },
-  },
-  {
     name: 'muweave_ref_resolve',
     description: 'Resolve one or more muweave://element/... URIs or [MuWeaveRef ...] lines into sanitized .muweave/ metadata, matched sub-items, linked shots, and 4-axis readiness (read-only, zero owner SQLite reads).',
     inputSchema: {
@@ -550,18 +515,6 @@ export const MCP_RESOURCES: readonly McpResourceDefinition[] = [
     uri: 'muweave://canvas/board',
     name: 'Infinite Canvas Board',
     description: 'Nodes, edges, and viewport of the workspace creative canvas.',
-    mimeType: 'application/json',
-  },
-  {
-    uri: 'muweave://stage3d/scenes',
-    name: '3D Stage Blocking Scenes',
-    description: 'Per-shot 3D camera, actor blocking, lighting, and prop layouts.',
-    mimeType: 'application/json',
-  },
-  {
-    uri: 'muweave://audio/mix',
-    name: 'Multitrack Audio Mix Config',
-    description: 'Voice/music/SFX track gains, mute/solo, fades, and per-shot cue overrides.',
     mimeType: 'application/json',
   },
 ]
@@ -877,20 +830,6 @@ export function createMuweaveMcpServer(options: CreateMuweaveMcpServerOptions = 
         return toolJsonResult(res.ok ? res.data : { error: res.error }, !res.ok)
       }
 
-      case 'muweave_stage3d_scene': {
-        const op = String(args.action ?? 'get')
-        const rpcAction = op === 'save' ? 'stage3d.scene.save' : op === 'reset' ? 'stage3d.scene.reset' : 'stage3d.scene.get'
-        const res = await bridge.call(rpcAction, args)
-        return toolJsonResult(res.ok ? res.data : { error: res.error }, !res.ok)
-      }
-
-      case 'muweave_audio_mix': {
-        const op = String(args.action ?? 'get')
-        const rpcAction = op === 'save' ? 'audio.mix.save' : op === 'reset' ? 'audio.mix.reset' : 'audio.mix.get'
-        const res = await bridge.call(rpcAction, args)
-        return toolJsonResult(res.ok ? res.data : { error: res.error }, !res.ok)
-      }
-
       case 'muweave_ref_resolve': {
         const res = await bridge.call('bundle.refs.resolve', {
           ...(typeof args.workspaceId === 'string' ? { workspaceId: args.workspaceId } : {}),
@@ -978,16 +917,6 @@ export function createMuweaveMcpServer(options: CreateMuweaveMcpServerOptions = 
       }
       case 'muweave://canvas/board': {
         const res = await bridge.call('canvas.board.get', {})
-        const body = sanitizeOutput(res.ok ? res.data : { error: res.error })
-        return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(body, null, 2) }] }
-      }
-      case 'muweave://stage3d/scenes': {
-        const res = await bridge.call('stage3d.scene.get', {})
-        const body = sanitizeOutput(res.ok ? res.data : { error: res.error })
-        return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(body, null, 2) }] }
-      }
-      case 'muweave://audio/mix': {
-        const res = await bridge.call('audio.mix.get', {})
         const body = sanitizeOutput(res.ok ? res.data : { error: res.error })
         return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(body, null, 2) }] }
       }
