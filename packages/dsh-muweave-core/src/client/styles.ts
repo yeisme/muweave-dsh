@@ -19,7 +19,6 @@ export const MUWEAVE_CORE_CSS = `
 .mw-dsh-float-root,
 .mw-dsh-companion,
 .mw-theater-companion,
-.mw-session-view,
 .mw-gen-drawer,
 .mw-cmdk,
 .mw-shortcuts-modal,
@@ -582,7 +581,6 @@ export const MUWEAVE_CORE_CSS = `
 .mw-dsh-float-root :is(button, a, input, select, textarea, [tabindex]):focus-visible,
 .mw-dsh-companion :is(button, a, input, select, textarea, [tabindex]):focus-visible,
 .mw-theater-companion :is(button, a, input, select, textarea, [tabindex]):focus-visible,
-.mw-session-view :is(button, a, input, select, textarea, [tabindex]):focus-visible,
 .mw-gen-drawer :is(button, a, input, select, textarea, audio, [tabindex]):focus-visible,
 .mw-theater-header-action:focus-visible {
   outline: 2px solid var(--mw-accent);
@@ -1638,218 +1636,26 @@ export const MUWEAVE_CORE_CSS = `
   box-shadow: var(--mw-elev-1);
 }
 
-/* ---------- Session 做剧 view and compact drama pieces ---------- */
+/* ---------- Editorial v2: ambient, hero, collage, cards ---------- */
 
-.mw-session-view {
-  display: flex;
-  flex-direction: column;
-  gap: var(--mw-s-3);
-  width: 100%;
-  max-width: 52rem;
-  margin: 0 auto;
-  padding: var(--mw-s-4) var(--mw-s-5) var(--mw-s-6);
-  color: var(--mw-label);
-  font-size: 0.8125rem;
-  animation: mw-fade-in var(--mw-dur-base) var(--mw-ease);
-}
-
-.mw-sv-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--mw-s-3);
-  flex-wrap: wrap;
-}
-
-.mw-sv-body {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--mw-s-3);
-  min-width: 0;
-}
-
-.mw-sv-body > * {
-  align-self: stretch;
-}
-
-.mw-sv-body > .mw-dsh-btn {
-  align-self: flex-start;
-}
-
-.mw-sv-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--mw-s-2);
-  padding: var(--mw-s-6) var(--mw-s-4);
-  border: 0;
-  border-radius: var(--mw-r-panel);
-  background: var(--mw-card);
-  box-shadow: var(--mw-elev-1);
-  text-align: center;
-}
-
-.mw-sv-empty .mw-empty {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  font-size: 1.125rem;
-  color: var(--mw-label);
-}
-
-.mw-sv-log,
-.mw-sv-assets {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  border: 0;
-  border-radius: var(--mw-r-xl);
-  background: var(--mw-card);
-  box-shadow: var(--mw-elev-1);
-  overflow: hidden;
-}
-
-.mw-sv-log-row,
-.mw-sv-asset {
-  display: grid;
-  align-items: center;
-  gap: var(--mw-s-2) var(--mw-s-3);
-  padding: var(--mw-s-3) var(--mw-s-4);
-  min-width: 0;
-}
-
-.mw-sv-log-row {
-  grid-template-columns: minmax(0, 1fr) auto auto;
-}
-
-.mw-sv-asset {
-  grid-template-columns: minmax(0, 1fr) auto auto;
-}
-
-.mw-sv-log-row + .mw-sv-log-row,
-.mw-sv-asset + .mw-sv-asset {
-  border-top: 1px solid var(--mw-line);
-}
-
-.mw-sv-log-main {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
+/* Compact drama building blocks remain shared by theater and room views. */
 .mw-progress-line dl {
   display: flex;
   flex-wrap: wrap;
   gap: var(--mw-s-1) var(--mw-s-4);
   margin: 0;
 }
-
-.mw-progress-item {
-  display: flex;
-  align-items: baseline;
-  gap: 0.375rem;
-}
-
-.mw-progress-item dt {
-  color: var(--mw-label-2);
-  font-size: 0.75rem;
-}
-
-.mw-progress-item dd {
-  margin: 0;
-  font-family: var(--mw-latin-serif);
-  font-size: 1.25rem;
-  font-style: italic;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-
-.mw-shot-strip {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
-  gap: var(--mw-s-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.mw-shot {
-  display: flex;
-  flex-direction: column;
-  gap: 0.125rem;
-  min-width: 0;
-}
-
-.mw-shot-frame {
-  display: flex;
-  align-items: flex-end;
-  justify-content: flex-start;
-  aspect-ratio: 16 / 9;
-  padding: 0.25rem 0.375rem;
-  border: 0;
-  border-radius: var(--mw-r-3);
-  background: var(--mw-fill-2);
-  color: var(--mw-label-2);
-  font-family: var(--mw-latin-serif);
-  font-style: italic;
-  font-size: 0.875rem;
-}
-
-.mw-shot-ref {
-  font-family: var(--mw-mono);
-  font-size: 0.75rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.mw-shot-dur {
-  color: var(--mw-label-3);
-  font-size: 0.6875rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.mw-readiness {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-}
-
-.mw-readiness-count {
-  margin-inline-start: 0.25rem;
-  color: var(--mw-label-2);
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.mw-scene-mini {
-  display: flex;
-  flex-direction: column;
-  gap: 0.125rem;
-  padding: var(--mw-s-3) var(--mw-s-4);
-  border: 0;
-  border-radius: var(--mw-r-xl);
-  background: var(--mw-card);
-  box-shadow: var(--mw-elev-1);
-  min-width: 0;
-}
-
-@media (max-width: 40rem) {
-  .mw-sv-log-row,
-  .mw-sv-asset {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .mw-sv-log-row > .mw-row,
-  .mw-sv-asset > .mw-readiness {
-    grid-column: 1 / -1;
-  }
-}
-
-/* ---------- Editorial v2: ambient, hero, collage, cards ---------- */
+.mw-progress-item { display: flex; align-items: baseline; gap: 0.375rem; }
+.mw-progress-item dt { color: var(--mw-label-2); font-size: 0.75rem; }
+.mw-progress-item dd { margin: 0; font-family: var(--mw-latin-serif); font-size: 1.25rem; font-style: italic; font-weight: 500; font-variant-numeric: tabular-nums; }
+.mw-shot-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); gap: var(--mw-s-2); margin: 0; padding: 0; list-style: none; }
+.mw-shot { display: flex; flex-direction: column; gap: 0.125rem; min-width: 0; }
+.mw-shot-frame { display: flex; align-items: flex-end; justify-content: flex-start; aspect-ratio: 16 / 9; padding: 0.25rem 0.375rem; border: 0; border-radius: var(--mw-r-3); background: var(--mw-fill-2); color: var(--mw-label-2); font-family: var(--mw-latin-serif); font-style: italic; font-size: 0.875rem; }
+.mw-shot-ref { font-family: var(--mw-mono); font-size: 0.75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mw-shot-dur { color: var(--mw-label-3); font-size: 0.6875rem; font-variant-numeric: tabular-nums; }
+.mw-readiness { display: inline-flex; align-items: center; gap: 0.25rem; }
+.mw-readiness-count { margin-inline-start: 0.25rem; color: var(--mw-label-2); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.mw-scene-mini { display: flex; flex-direction: column; gap: 0.125rem; padding: var(--mw-s-3) var(--mw-s-4); border: 0; border-radius: var(--mw-r-xl); background: var(--mw-card); box-shadow: var(--mw-elev-1); min-width: 0; }
 
 .mw-ambient {
   position: absolute;
@@ -2338,12 +2144,9 @@ body[data-ds-dark-theme] .mw-ambient > i {
   .mw-dsh-float-root *,
   .mw-dsh-companion *,
   .mw-theater-companion *,
-  .mw-session-view * {
-    animation: none !important;
-    transition: none !important;
-  }
   .mw-ambient > i {
     animation: none !important;
+    transition: none !important;
   }
 }
 
@@ -2752,29 +2555,6 @@ body[data-ds-dark-theme] .mw-ambient > i {
   flex: 0 0 auto;
 }
 
-/* Session workflow: a vertical thread connecting steps, drawn from the row itself. */
-.mw-sv-log-row {
-  position: relative;
-  padding-inline-start: var(--mw-s-4);
-}
-
-.mw-sv-log-row::before {
-  content: "";
-  position: absolute;
-  inset-block: 0;
-  inset-inline-start: 0.3125rem;
-  width: 1px;
-  background: var(--mw-line);
-}
-
-.mw-sv-log-row:first-child::before {
-  inset-block-start: 50%;
-}
-
-.mw-sv-log-row:last-child::before {
-  inset-block-end: 50%;
-}
-
 .mw-cmdk-footer {
   margin: 0;
   padding: var(--mw-s-2) var(--mw-s-4);
@@ -2815,39 +2595,6 @@ body[data-ds-dark-theme] .mw-ambient > i {
 
 .mw-dsh-card[data-interactive="true"]:hover:active {
   transform: translateY(0);
-}
-
-/* Tool catalog rows: name on the left, owner and the blocking reason on the right. */
-.mw-sv-tool {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--mw-s-2);
-  padding-block: var(--mw-s-1);
-  border-block-end: 1px solid var(--mw-line);
-}
-
-.mw-sv-tool:last-child {
-  border-block-end: none;
-}
-
-.mw-sv-tool > .mw-dsh-btn {
-  flex: 1 1 auto;
-  justify-content: flex-start;
-  text-align: start;
-  min-width: 0;
-}
-
-.mw-sv-tool > .mw-dsh-btn > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mw-sv-tool > .mw-dsh-muted {
-  flex: 0 0 auto;
-  font-size: 0.6875rem;
-  white-space: nowrap;
 }
 
 /* Composer action bar: one row that scrolls, never a two-row block that eats the stage. */

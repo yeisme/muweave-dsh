@@ -1,4 +1,4 @@
-import type { ComponentType } from 'react'
+import { useEffect, type ComponentType } from 'react'
 import { parseAgentRefUris } from '@yeisme/muweave-bundle/consumer'
 import type { TheaterRoomGroup } from '../protocol'
 import { inferTheaterRoomGroup } from './theater/module-manager'
@@ -31,12 +31,14 @@ import {
   type DshInputTriggerSourceLike,
 } from './triggers'
 import { appendSessionLog, elementIdFromRef } from './session-log'
-import { DramaSessionView } from './session-view'
+import { MuweaveSurfaceProvider, encodeFocusToken, stageRefsForSurface, useConversationFocus, type MuweaveSurface, type MuweaveViewId } from './surface'
+import { consumePendingConversationRoute, navigateConversationView, registerConversationOpenView } from './view-router'
 import {
   THEATER_COMPANION_ID,
   THEATER_PANEL_ID,
   consumePendingFocusRef,
   getPendingFocusRef,
+  getTheaterRooms,
   joinTheaterSeat,
   publishPendingFocusRef,
   registerTheaterRoom,
@@ -143,13 +145,12 @@ export interface RegisterCreatorPluginOptions {
   MainComponent: ComponentType<{ rpc: MuweaveRpcClient; t: (key: string) => string; coreT: MuweaveTranslator }>
   CompanionComponent: ComponentType<{ rpc: MuweaveRpcClient; t: (key: string) => string; coreT: MuweaveTranslator }>
   rpc?: MuweaveRpcClient
-  /** Optional conversation.view header tab registration (e.g. 做剧, 画布, 3D导演台, 音画台, 资产库). */
+  /** Optional conversation.view header tab registration. */
   sessionView?: {
     id: string
     order: number
-    label?: () => string
-    locale?: string
-    mode?: 'drama-digest' | 'main'
+    label: () => string
+    mode: 'main'
   }
   /** Additional theater rooms owned by this plugin; each is registered and removed with it. */
   extraRooms?: readonly ExtraTheaterRoomSpec[]
@@ -297,9 +298,15 @@ export function registerMuweaveCreatorPlugin(
     }
   }, `${pane.pluginId}: prime element cache`)
 
-  const MainBound = () => (
-    <options.MainComponent rpc={rpc} t={(k) => pluginTRef.current(k)} coreT={coreT} />
-  )
+  const MainBound = () => {
+    const surface: MuweaveSurface = {
+      kind: 'theater',
+      roomId: pane.panelId,
+      navigate: (target) => openTheater(optHandles.layout, { roomId: target.view, ref: target.focus }),
+      stageRefs: (refs, stageOptions) => stageRefsForSurface(surface, refs, stageOptions),
+    }
+    return <MuweaveSurfaceProvider value={surface}><options.MainComponent rpc={rpc} t={(k) => pluginTRef.current(k)} coreT={coreT} /></MuweaveSurfaceProvider>
+  }
   const CompanionBound = () => (
     <options.CompanionComponent rpc={rpc} t={(k) => pluginTRef.current(k)} coreT={coreT} />
   )
@@ -321,7 +328,15 @@ export function registerMuweaveCreatorPlugin(
   )
 
   for (const extra of options.extraRooms ?? []) {
-    const ExtraMain = () => <extra.MainComponent rpc={rpc} t={(k) => pluginTRef.current(k)} coreT={coreT} />
+    const ExtraMain = () => {
+      const surface: MuweaveSurface = {
+        kind: 'theater',
+        roomId: extra.panelId,
+        navigate: (target) => openTheater(optHandles.layout, { roomId: target.view, ref: target.focus }),
+        stageRefs: (refs, stageOptions) => stageRefsForSurface(surface, refs, stageOptions),
+      }
+      return <MuweaveSurfaceProvider value={surface}><extra.MainComponent rpc={rpc} t={(k) => pluginTRef.current(k)} coreT={coreT} /></MuweaveSurfaceProvider>
+    }
     const ExtraCompanion = extra.CompanionComponent ?? options.CompanionComponent
     const ExtraCompanionBound = () => <ExtraCompanion rpc={rpc} t={(k) => pluginTRef.current(k)} coreT={coreT} />
     ctx.effect(
@@ -394,7 +409,15 @@ export function registerMuweaveCreatorPlugin(
     />
   )
 
-  const TheaterMain = () => <TheaterPage t={coreT} onBackToChat={() => optHandles.layout?.selectPanel(null)} />
+  const TheaterMain = () => {
+    const surface: MuweaveSurface = {
+      kind: 'theater',
+      roomId: getTheaterRooms()[0]?.id ?? pane.panelId,
+      navigate: (target) => openTheater(optHandles.layout, { roomId: target.view, ref: target.focus }),
+      stageRefs: (refs, stageOptions) => stageRefsForSurface(surface, refs, stageOptions),
+    }
+    return <MuweaveSurfaceProvider value={surface}><TheaterPage t={coreT} onBackToChat={() => optHandles.layout?.selectPanel(null)} /></MuweaveSurfaceProvider>
+  }
   const TheaterCompanionBound = () => <TheaterCompanion t={coreT} />
   const TheaterEntryIcon = (props: { size?: number; active?: boolean }) => {
     const rooms = useTheaterRooms()
@@ -494,19 +517,36 @@ export function registerMuweaveCreatorPlugin(
 
   if (options.sessionView) {
     const view = options.sessionView
-    const SessionViewBound = (props: { muweaveSessionId?: string; sessionId?: string }) =>
-      view.mode === 'main' ? (
-        <div className="mw-session-studio-view" data-muweave-session-studio={view.id}>
-          <options.MainComponent rpc={rpc} t={(k) => pluginTRef.current(k)} coreT={coreT} />
-        </div>
-      ) : (
-        <DramaSessionView
-          rpc={rpc}
-          t={coreT}
-          sessionId={props.muweaveSessionId ?? props.sessionId}
-          onOpenTheater={(target) => openTheater(optHandles.layout, target)}
-        />
-      )
+    const SessionViewBound = (props: {
+      muweaveSessionId?: string
+      sessionId?: string
+      viewRequest?: { view: string; focus: string } | null
+      openView?: (view: string, focus: string) => void
+      completeViewRequest?: () => void
+      inputActions?: { captureInsertion(): unknown; insertText(text: string, span: unknown): boolean; submit?(): void }
+    }) => {
+      const sessionId = props.muweaveSessionId ?? props.sessionId ?? ''
+      const viewId = view.id as MuweaveViewId
+      useConversationFocus(props, viewId)
+      const surface: MuweaveSurface = {
+        kind: 'conversation',
+        sessionId,
+        viewId,
+        navigate: (target) => {
+          const focus = target.focus ?? encodeFocusToken({ segment: target.segment })
+          if (props.openView) props.openView(target.view, focus)
+          else if (navigateConversationView(sessionId, { ...target, focus })) return
+          else openTheater(optHandles.layout, { roomId: target.view, ref: target.focus })
+        },
+        stageRefs: (refs, stageOptions) => stageRefsForSurface(surface, refs, stageOptions),
+        request: props.viewRequest ?? null,
+        completeRequest: props.completeViewRequest ?? (() => undefined),
+        inputActions: props.inputActions,
+      }
+      useEffect(() => props.openView ? registerConversationOpenView(sessionId, props.openView) : undefined, [sessionId, props.openView])
+      useEffect(() => { consumePendingConversationRoute(sessionId, viewId) }, [sessionId, viewId])
+      return <div className="mw-session-studio-view" data-muweave-session-studio={view.id}><MuweaveSurfaceProvider value={surface}><options.MainComponent rpc={rpc} t={(k) => pluginTRef.current(k)} coreT={coreT} /></MuweaveSurfaceProvider></div>
+    }
     ctx.effect(
       () =>
         ctx.slots.inject('conversation.view', () =>
@@ -515,8 +555,8 @@ export function registerMuweaveCreatorPlugin(
               name: 'conversation.view',
               id: view.id,
               order: view.order,
-              locale: view.locale ?? (view.label ? options.pluginNamespace : MUWEAVE_LOCALE_NS),
-              label: view.label ?? (() => coreT('sessionViewLabel')),
+              locale: options.pluginNamespace,
+              label: view.label,
               inject: (sessionId: string) => ({ muweaveSessionId: sessionId }),
             },
             SessionViewBound,
@@ -613,7 +653,28 @@ export {
   type DigestShot,
   type DramaDigest,
 } from './drama-components'
-export { DramaSessionView } from './session-view'
+export {
+  MuweaveSurfaceProvider,
+  decodeFocusToken,
+  encodeFocusToken,
+  stageRefsForSurface,
+  useConversationFocus,
+  useMuweaveSurface,
+  type MuweaveFocusToken,
+  type MuweaveNavTarget,
+  type MuweaveSurface,
+  type MuweaveViewId,
+  type StageRefsOptions,
+  type StageRefsResult,
+} from './surface'
+export {
+  consumePendingConversationRoute,
+  getConversationOpenView,
+  navigateConversationView,
+  publishPendingConversationRoute,
+  registerConversationOpenView,
+} from './view-router'
+export { registerOnce } from './register-once'
 export {
   SESSION_LOG_PREFIX,
   appendSessionLog,

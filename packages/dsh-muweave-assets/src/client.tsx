@@ -195,7 +195,7 @@ export function AssetsMainPage({
     const list: VaultAsset[] = []
     for (const el of elements) {
       if (el.kind === 'drama.storyboard_table') continue
-      const mediaSha = (el as { mediaRefs?: Array<{ sha256?: string }> }).mediaRefs?.[0]?.sha256
+      const mediaSha = el.mediaBlobs?.[0]?.blobDigest
       const refs = shots
         .filter(
           (s) =>
@@ -354,34 +354,6 @@ export function AssetsMainPage({
                         </span>
                       </div>
                       <div className="mw-row" data-gap="xs">
-                        {shots.length > 0 ? (
-                          <>
-                            <select
-                              className="mw-input"
-                              aria-label={t('bindShotBtn')}
-                              value={selectedShotByAsset[asset.id] ?? shots[0]?.shotRef ?? ''}
-                              onChange={(e) =>
-                                setSelectedShotByAsset((prev) => ({ ...prev, [asset.id]: e.target.value }))
-                              }
-                            >
-                              {shots.map((s) => (
-                                <option key={s.shotRef} value={s.shotRef}>
-                                  {s.shotRef}
-                                </option>
-                              ))}
-                            </select>
-                            <button
-                              type="button"
-                              className="mw-dsh-btn"
-                              data-variant="quiet"
-                              data-size="sm"
-                              data-asset-bind-btn={asset.id}
-                              onClick={() => void handleBindAsset(asset)}
-                            >
-                              {t('bindShotBtn')}
-                            </button>
-                          </>
-                        ) : null}
                         <button
                           type="button"
                           className="mw-dsh-btn"
@@ -503,6 +475,6 @@ export function apply(ctx: DshClientContextLike): void {
     } as Parameters<typeof registerMuweaveCreatorPlugin>[1]['pane'],
     MainComponent: AssetsMainPage,
     CompanionComponent: AssetsCompanionPane,
-    sessionView: { id: 'muweave-assets', order: 24, label: () => tFn()('roomTitle'), mode: 'main' },
+    sessionView: { id: 'muweave-assets', order: 22, label: () => tFn()('roomTitle'), mode: 'main' },
   })
 }

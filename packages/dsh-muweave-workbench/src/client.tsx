@@ -67,7 +67,7 @@ export const WORKBENCH_LOCALE_NS = 'muweaveWorkbench'
 
 const zh = {
   panelTitle: '幕织原件总览',
-  roomTitle: '总览',
+  roomTitle: '做剧总览',
   companionTitle: '原件',
   tabOverview: '原件总览',
   tabBindWizard: '绑定引用',
@@ -138,7 +138,7 @@ const zh = {
 
 const en: Record<keyof typeof zh, string> = {
   panelTitle: 'MuWeave Bundle Hub',
-  roomTitle: 'Overview',
+  roomTitle: 'Production',
   companionTitle: 'Bundle',
   tabOverview: 'Overview',
   tabBindWizard: 'Bind Ref',
@@ -934,7 +934,7 @@ export function WorkbenchMainPage({
     const intent = toolCatalogIntent(entry)
     const blockedLabel = intent.kind === 'blocked' ? unavailableReasonLabel(intent.reason, lang) : undefined
     return (
-      <li key={entry.id} className="mw-sv-tool" data-tool-id={entry.id} data-availability={entry.availability}>
+      <li key={entry.id} className="mw-tool-catalog-row" data-tool-id={entry.id} data-availability={entry.availability}>
         <button
           type="button"
           className="mw-dsh-btn"
@@ -1257,5 +1257,6 @@ export function apply(ctx: DshClientContextLike): void {
     },
     MainComponent: WorkbenchMainPage,
     CompanionComponent: WorkbenchCompanionPane,
+    sessionView: { id: 'muweave-workbench', order: 20, label: () => tFn()('roomTitle'), mode: 'main' },
   })
 }

@@ -1280,17 +1280,15 @@ try {
     `Verified workspace registration, muweave-creator preset, local SSE stub model (${stubModel.hits()} hits), and right-sidebar dockkit Companion.\n`,
   )
 
-  // The session's 「做剧」 conversation view: registered next to 轨迹, shows the empty state or the
-  // progress line, and leads back into the theater; the header action does the same in one click.
-  const viewTab = page.getByRole('tab', { name: /^(做剧|Drama)$/ }).or(page.getByRole('button', { name: /^(做剧|Drama)$/ }))
-  await viewTab.first().waitFor({ state: 'visible', timeout: 10_000 })
-  await viewTab.first().click()
-  const sessionView = page.locator('[data-muweave-session-view="true"]')
-  await sessionView.waitFor({ state: 'visible', timeout: 10_000 })
-  await sessionView.getByRole('group', { name: /制作进度|Production progress/ }).waitFor({ state: 'visible', timeout: 10_000 })
-  await page.waitForTimeout(300)
-  await page.screenshot({ path: path.join(artifactsDir, 'session-drama-view-1440x900.png') })
-  process.stdout.write('Verified session 「做剧」 conversation.view tab with progress line.\n')
+  // Verify the four consolidated conversation header tabs and their studio mount.
+  const expectedTabs = [/^(做剧总览|Production)$/, /^(创作画布|Canvas)$/, /^(资产库|Assets)$/, /^(剧本与分镜|Script & Shots)$/]
+  for (const tabRe of expectedTabs) {
+    const tab = page.getByRole('tab', { name: tabRe }).or(page.getByRole('button', { name: tabRe }))
+    await tab.first().waitFor({ state: 'visible', timeout: 10_000 })
+    await tab.first().click()
+    await page.locator('[data-muweave-session-studio]').first().waitFor({ state: 'visible', timeout: 10_000 })
+  }
+  process.stdout.write('Verified four consolidated conversation.view tabs.\n')
 
   const headerAction = page.locator('[data-muweave-theater-open="header"]')
   if ((await headerAction.count()) > 0) {
@@ -1298,7 +1296,7 @@ try {
     process.stdout.write('Session header 「剧场」 action is present.\n')
   } else {
     process.stdout.write('Session header actions seat not rendered; entering via the session view instead.\n')
-    await sessionView.locator('[data-muweave-theater-open="session-view"]').click()
+    await page.locator('[data-muweave-session-studio]').first().click()
   }
   await page.locator('[data-muweave-room-switcher="true"]').waitFor({ state: 'visible', timeout: 10_000 })
   await page.locator('[data-muweave-theater-back="true"]').click()

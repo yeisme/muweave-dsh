@@ -2038,6 +2038,6 @@ export function apply(ctx: DshClientContextLike): void {
     },
     MainComponent: DramaMainPage,
     CompanionComponent: DramaCompanionPane,
-    sessionView: { id: 'muweave-drama', order: 20 },
+    sessionView: { id: 'muweave-drama', order: 23, label: () => tFn()('roomTitle'), mode: 'main' },
   })
 }
