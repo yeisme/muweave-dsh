@@ -35,7 +35,7 @@ export const CANVAS_LOCALE_NS = 'muweaveCanvas'
 
 const zh = {
   panelTitle: '空间画布 (Spatial Canvas)',
-  roomTitle: '画布',
+  roomTitle: '创作画布',
   companionTitle: '画布节点与连线',
   heroEyebrow: 'MuWeave Studio · 空间画布',
   heroTitle: '创作空间画布',

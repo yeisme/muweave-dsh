@@ -365,6 +365,8 @@ describe('MuWeave DSH Plugin UI & Lazy-CJS Bundle Purity', () => {
             useCallback: (fn: unknown) => fn,
             useRef: () => ({ current: null }),
             useSyncExternalStore: () => ({}),
+            createContext: () => ({ Provider: () => null }),
+            useContext: () => null,
             createElement: () => ({}),
           }
         }

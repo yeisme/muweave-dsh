@@ -14,6 +14,8 @@ import { getFloatingAgentSnapshot } from '../packages/dsh-muweave-core/src/clien
 import { CanvasMainPage } from '../packages/dsh-muweave-canvas/src/client'
 import { AssetsMainPage, apply as applyAssets } from '../packages/dsh-muweave-assets/src/client'
 import { apply as applyCanvas } from '../packages/dsh-muweave-canvas/src/client'
+import { apply as applyWorkbench } from '../packages/dsh-muweave-workbench/src/client'
+import { apply as applyDrama } from '../packages/dsh-muweave-drama/src/client'
 
 afterEach(() => {
   cleanup()
@@ -211,12 +213,7 @@ describe('MuWeave DSH v9 Modular Studio UI (Module Manager, Canvas, Assets)', ()
     fireEvent.click(document.querySelector('[data-assets-cat="character"]')!)
     expect(document.querySelector('[data-asset-card="el_char_linwu"]')).not.toBeNull()
 
-    await act(async () => {
-      fireEvent.click(document.querySelector('[data-asset-bind-btn="el_char_linwu"]')!)
-    })
-    await waitFor(() => {
-      expect(calls.some((c) => c.action === 'eikona.asset.bind')).toBe(true)
-    })
+    expect(document.querySelector('[data-asset-bind-btn="el_char_linwu"]')).toBeNull()
 
     fireEvent.click(document.querySelector('[data-asset-stage-btn="el_char_linwu"]')!)
     expect(getFloatingAgentSnapshot().staged.some((s) => s.ref === 'el_char_linwu')).toBe(true)
@@ -257,16 +254,20 @@ describe('MuWeave DSH v9 Modular Studio UI (Module Manager, Canvas, Assets)', ()
       },
     }
 
+    applyWorkbench(ctx as any)
     applyCanvas(ctx as any)
     applyAssets(ctx as any)
+    applyDrama(ctx as any)
 
     expect(viewRegs.map((v) => [v.id, v.label])).toEqual([
-      ['muweave-canvas', '画布'],
+      ['muweave-workbench', '做剧总览'],
+      ['muweave-canvas', '创作画布'],
       ['muweave-assets', '资产库'],
+      ['muweave-drama', '剧本与分镜'],
     ])
 
     // Render first conversation.view studio component directly
-    const CanvasView = viewRegs[0]!.Component
+    const CanvasView = viewRegs.find((v) => v.id === 'muweave-canvas')!.Component
     render(<CanvasView muweaveSessionId="sess_test" />)
     expect(document.querySelector('[data-muweave-session-studio="muweave-canvas"]')).not.toBeNull()
   })
