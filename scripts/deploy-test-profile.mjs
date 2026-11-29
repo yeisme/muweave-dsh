@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { constants, existsSync, lstatSync, realpathSync } from 'node:fs'
+import { constants, existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { copyFile, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -45,6 +45,34 @@ function pluginIds(manifest) {
 export function computeStalePlugins(manifest, desiredIds) {
   const desired = new Set(desiredIds)
   return [...pluginIds(manifest)].filter((id) => !desired.has(id))
+}
+
+/** @param {string | undefined} stderrText */
+export function unrelatedBrokenBundleName(stderrText) {
+  const match = /cannot resolve profile bundle "([^"]+)"/.exec(String(stderrText ?? ''))
+  const name = match?.[1]
+  return name && !isPlugin(name) ? name : undefined
+}
+
+/** @param {string} profileDir @param {readonly string[]} desiredIds @param {readonly string[]} staleIds */
+export function verifyInstalledMuweavePackages(profileDir, desiredIds, staleIds) {
+  for (const id of desiredIds) {
+    const manifestFile = path.join(profileDir, 'node_modules', ...id.split('/'), 'package.json')
+    if (!existsSync(manifestFile)) {
+      throw new Error('Expected installed MuWeave package is missing: ' + id)
+    }
+    const pkg = JSON.parse(readFileSync(manifestFile, 'utf8'))
+    if (pkg.name !== id) {
+      throw new Error('Installed MuWeave package name mismatch: ' + id)
+    }
+  }
+  for (const id of staleIds) {
+    if (desiredIds.includes(id)) continue
+    const pkgDir = path.join(profileDir, 'node_modules', ...id.split('/'))
+    if (existsSync(pkgDir)) {
+      throw new Error('Stale MuWeave package still exists in node_modules: ' + id)
+    }
+  }
 }
 
 /** @param {Record<string, any>} manifest @param {Record<string, string>} desiredDependencies */
@@ -173,16 +201,16 @@ async function writeManifest(file, text) {
   }
 }
 
-/** @param {string} file @param {string} before @param {string} next @param {() => void} install @param {string} backupTs */
+/** @param {string} file @param {string} before @param {string} next @param {(manifestText: string) => void} install @param {string} backupTs */
 export async function installProfileManifest(file, before, next, install, backupTs) {
   try {
     await writeManifest(file, next)
-    install()
+    install(next)
     await writeManifest(file, next)
   } catch {
     await writeManifest(file, before)
     try {
-      install()
+      install(before)
     } catch {
       throw new Error('Offline install and recovery failed. Restore with --rollback ' + backupTs)
     }
@@ -296,12 +324,24 @@ async function deploy(args) {
     await copyFile(manifestPath, manifestPath + '.bak-v11-' + backupTs, constants.COPYFILE_EXCL)
     console.log('Saved package.json.bak-v11-' + backupTs)
     const localDsh = path.join(dshHome, 'npm-global', 'bin', 'dsh')
-    const install = () => {
+    const allKnownMuweaveIds = [...new Set([...pluginIds(before), ...pluginIds(next.manifest)])]
+    const install = (manifestText) => {
       guardDshHome(dshHome)
       profilePath(dshHome)
-      execFileSync(existsSync(localDsh) ? localDsh : 'dsh', [
-        'plugin', '--profile', 'web', 'install', '--offline', '--no-frozen-lockfile', '--force', '--ignore-scripts',
-      ], { cwd: profileDir, env: { ...process.env, DSH_HOME: dshHome }, stdio: 'ignore' })
+      const targetManifest = JSON.parse(manifestText)
+      const desiredIds = Object.keys(targetManifest.dependencies ?? {}).filter(isPlugin)
+      const staleIds = allKnownMuweaveIds.filter((id) => !desiredIds.includes(id))
+      try {
+        execFileSync(existsSync(localDsh) ? localDsh : 'dsh', [
+          'plugin', '--profile', 'web', 'install', '--offline', '--no-frozen-lockfile', '--force', '--ignore-scripts',
+        ], { cwd: profileDir, env: { ...process.env, DSH_HOME: dshHome }, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' })
+      } catch (error) {
+        const stderrText = [error?.stderr, error?.stdout, error?.message].filter(Boolean).join('\n')
+        const broken = unrelatedBrokenBundleName(stderrText)
+        if (!broken) throw error
+        verifyInstalledMuweavePackages(profileDir, desiredIds, staleIds)
+        console.warn('Warning: dsh plugin reconcile reported unrelated missing bundle ' + broken + '; all MuWeave packages reconciled cleanly.')
+      }
     }
     const nextText = next.text ?? JSON.stringify(next.manifest, null, 2) + '\n'
     // One offline install reconciles both additions and removals with the new manifest.

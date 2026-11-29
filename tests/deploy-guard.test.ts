@@ -5,7 +5,15 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { computeStalePlugins, guardDshHome, installProfileManifest, readRollbackManifest, rewriteProfileManifest } from '../scripts/deploy-test-profile.mjs'
+import {
+  computeStalePlugins,
+  guardDshHome,
+  installProfileManifest,
+  readRollbackManifest,
+  rewriteProfileManifest,
+  unrelatedBrokenBundleName,
+  verifyInstalledMuweavePackages,
+} from '../scripts/deploy-test-profile.mjs'
 
 const scripts = fileURLToPath(new URL('../scripts', import.meta.url))
 const deployScript = path.join(scripts, 'deploy-test-profile.mjs')
@@ -148,6 +156,24 @@ describe('test profile deployment guard', () => {
     }, backupTs)).rejects.toThrow('The previous web profile was restored')
     expect(failed).toEqual([current, text])
     expect(readFileSync(file, 'utf8')).toBe(text)
+  })
+
+  it('tolerates unrelated broken bundle errors only when desired MuWeave packages are present and stale ones are absent', () => {
+    expect(unrelatedBrokenBundleName('Error: dsh: cannot resolve profile bundle "@local/dsh-yunshu-tools" from ...')).toBe('@local/dsh-yunshu-tools')
+    expect(unrelatedBrokenBundleName('Error: dsh: cannot resolve profile bundle "@yeisme/dsh-muweave-workbench"')).toBeUndefined()
+    expect(unrelatedBrokenBundleName('Generic install failure')).toBeUndefined()
+
+    const pkgDir = path.join(profile, 'node_modules', '@yeisme', 'dsh-muweave-workbench')
+    mkdirSync(pkgDir, { recursive: true })
+    writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: workbench }))
+    expect(() => verifyInstalledMuweavePackages(profile, [workbench], [staleDependency])).not.toThrow()
+
+    const staleDir = path.join(profile, 'node_modules', '@yeisme', 'dsh-muweave-legacy-dependency')
+    mkdirSync(staleDir, { recursive: true })
+    expect(() => verifyInstalledMuweavePackages(profile, [workbench], [staleDependency])).toThrow('Stale MuWeave package still exists')
+    rmSync(staleDir, { recursive: true, force: true })
+    rmSync(pkgDir, { recursive: true, force: true })
+    expect(() => verifyInstalledMuweavePackages(profile, [workbench], [staleDependency])).toThrow('Expected installed MuWeave package is missing')
   })
 })
 
