@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
+import { PLUGINS, pluginArchiveName } from './workspace-manifest.mjs'
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const artifactsDir = process.argv[2] ?? path.join(rootDir, 'temp', 'artifacts')
@@ -105,20 +106,9 @@ try {
     stdio: 'pipe',
   })
 
-  // 2. Install all 10 packed .tgz plugins completely offline
-  const tgzNames = [
-    'yeisme-dsh-muweave-workbench-0.1.0.tgz',
-    'yeisme-dsh-muweave-eikona-0.1.0.tgz',
-    'yeisme-dsh-muweave-script-0.1.0.tgz',
-    'yeisme-dsh-muweave-drama-0.1.0.tgz',
-    'yeisme-dsh-muweave-kit-0.1.0.tgz',
-    'yeisme-dsh-muweave-schedule-0.1.0.tgz',
-    'yeisme-dsh-muweave-canvas-0.1.0.tgz',
-    'yeisme-dsh-muweave-stage3d-0.1.0.tgz',
-    'yeisme-dsh-muweave-audio-0.1.0.tgz',
-    'yeisme-dsh-muweave-assets-0.1.0.tgz',
-  ]
-  for (const tgz of tgzNames) {
+  // 2. Install all packed .tgz plugins completely offline
+  for (const plugin of PLUGINS) {
+    const tgz = await pluginArchiveName(rootDir, plugin)
     execFileSync(
       'dsh',
       ['plugin', '--profile', 'creator-e2e', 'add', path.join(rootDir, '.work', tgz), '--offline'],
