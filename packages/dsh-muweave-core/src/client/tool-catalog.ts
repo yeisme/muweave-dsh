@@ -73,8 +73,6 @@ export function useToolCatalog(rpc: MuweaveRpcClient, enabled = true) {
   const entries = useMemo(() => toolCatalogFromCapabilityCatalog(catalog), [catalog])
   return { catalog, entries, groups: groupToolCatalog(entries), error, reload: load }
 }
-export function toolOwnerLabel(owner: ToolOwner): string { return owner === 'muweave' ? 'MuWeave' : owner }
-
 const UNAVAILABLE_REASON_LABELS: Record<'zh' | 'en', Record<string, string>> = {
   zh: {
     NO_COST_CAP: '未接费用封顶',

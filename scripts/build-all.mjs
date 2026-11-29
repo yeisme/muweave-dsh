@@ -108,6 +108,7 @@ async function buildCorePackage() {
     entryPoints: {
       index: path.join(pkgsDir, 'dsh-muweave-core/src/index.ts'),
       protocol: path.join(pkgsDir, 'dsh-muweave-core/src/protocol.ts'),
+      spatial: path.join(pkgsDir, 'dsh-muweave-core/src/client/spatial.ts'),
       cli: path.join(pkgsDir, 'dsh-muweave-core/src/cli.ts'),
       mcp: path.join(pkgsDir, 'dsh-muweave-core/src/mcp/server.ts'),
     },
@@ -125,6 +126,7 @@ async function buildCorePackage() {
   await build({
     entryPoints: {
       client: path.join(pkgsDir, 'dsh-muweave-core/src/client/index.tsx'),
+      'spatial': path.join(pkgsDir, 'dsh-muweave-core/src/client/spatial.ts'),
     },
     outdir: outDir,
     bundle: true,

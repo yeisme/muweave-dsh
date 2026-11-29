@@ -7,25 +7,20 @@ import {
   NoteCard,
   SectionHead,
   Segmented,
-  SpatialCanvas,
   StatusTag,
   ToneDot,
-  copyAgentLinks,
   isEditableTarget,
   keyBinding,
   matchKey,
-  stageAgentRefsToFloatingAgent,
   statusTone,
   type MuweaveAgentRefV1,
   type MuweaveElementSummaryV1,
   type MuweaveElementV1,
   type MuweaveRpcClient,
   type MuweaveTranslator,
-  type SpatialBindDropTarget,
-  type SpatialCanvasItem,
-  type SpatialHeroDetailContext,
   type WorkspaceNotice,
 } from '@yeisme/dsh-muweave-core/client'
+import { copyAgentLinks, SpatialCanvas, stageAgentRefsToFloatingAgent, type SpatialBindDropTarget, type SpatialCanvasItem, type SpatialHeroDetailContext } from '@yeisme/dsh-muweave-core/client/spatial'
 import type { AssetRow, EikonaBindableItem, StoryboardRow } from './shot-inspector'
 
 export type AssetsViewMode = 'cards' | 'table' | 'infinite'

@@ -703,7 +703,18 @@ export {
   type TheaterRoomBadge,
   type TheaterRoomBadgeTone,
 } from './theater/registry'
-export * from './spatial-canvas'
+export {
+  SpatialCanvas,
+  SpatialMediaQueue,
+  buildStagedAgentItems,
+  copyAgentLinks,
+  getSharedSpatialMediaQueue,
+  stageAgentRefsToFloatingAgent,
+  type SpatialBindDropTarget,
+  type SpatialCanvasItem,
+  type SpatialHeroDetailContext,
+  type SpatialLayoutMode,
+} from './spatial-canvas'
 export {
   MODULE_PRESETS,
   THEATER_TABS_STORAGE_KEY,
@@ -733,7 +744,6 @@ export {
   NoteCard,
   PillButton,
   Poster,
-  QuoteCard,
   RoomHero,
   type HeroStatItem,
 } from './editorial'
@@ -774,14 +784,10 @@ export {
   type AnimaticPlayerProps,
   type AnimaticShotRow,
 } from './animatic-player'
-export { OrchestrationHealthBanner, type OrchestrationHealthSummary } from './generation-jobs'
-export { ElementChip, SkillChip, FileChip, GenerateChip } from './composer-chips'
-export { COMPOSER_ACTIONS, composerActionDisabledReason } from './composer-actions'
 export { ToolRunCard } from './tool-run-card'
 export {
   useToolCatalog,
   groupToolCatalog,
-  toolOwnerLabel,
   toolCatalogIntent,
   unavailableReasonLabel,
   type ToolCatalogEntry,

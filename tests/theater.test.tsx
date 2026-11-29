@@ -110,11 +110,7 @@ function registerRoom(
       title: () => `${roomTitle} 全名`,
       roomTitle: () => roomTitle,
       domains: [id === 'room-drama' ? 'drama' : id],
-      companionId: `${id}/companion`,
-      companionTitle: () => `${roomTitle} 伴侣`,
       icon: () => null,
-      stageTabs: [],
-      renderRightbarCompanion: () => null,
     },
     MainComponent: () => (
       <WorkspaceShell title={`${roomTitle} 全名`} rpc={emptyRpc} t={t} stageTabs={[]} />

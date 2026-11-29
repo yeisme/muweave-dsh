@@ -7,7 +7,7 @@ import { AmbientBackdrop } from './editorial'
 import { GenerationLauncher } from './generation'
 import { CommandPalette, THEATER_QUICK_ROOMS, type CommandPaletteItem } from './command-palette'
 import { useTiltDelegation } from './motion'
-import { getActiveTheaterRoomId, getTheaterRooms, setActiveTheaterRoom, subscribeTheater, theaterChromeContext } from './theater/registry'
+import { getActiveTheaterRoomId, getTheaterRooms, setActiveTheaterRoom, subscribeTheater, theaterChromeContext, THEATER_MODULES_VIEW_ID } from './theater/registry'
 import type { CapabilityStage, MuweaveIndexV1 } from '../protocol'
 import { Icon, IconButton, Segmented } from './ui'
 import { formatKeyHint } from './keymap'
@@ -31,13 +31,7 @@ export interface CreatorPaneSpec {
   roomTitle?: () => string
   /** Element domains this room owns, for jumping from an @ chip. */
   domains?: readonly string[]
-  companionId: string
-  companionTitle: () => string
   icon: ComponentType<{ size?: number; active?: boolean }>
-  renderLeftTree?: () => ReactNode
-  stageTabs: readonly CreatorStageTabSpec[]
-  renderRightInspector?: () => ReactNode
-  renderRightbarCompanion: () => ReactNode
 }
 
 export interface WorkspaceShellProps {
@@ -257,7 +251,6 @@ export function WorkspaceShell({
     const root = rootRef.current
     if (!root) return undefined
     return mountComposerWorkspace(root, {
-      openPalette: () => setPaletteOpen(true),
       syncBundle: async (signal) => {
         const index = await handleSyncRef.current(signal)
         if (!index) throw Object.assign(new Error('muweave/composer_sync_receipt_missing'), { code: 'muweave/composer_sync_receipt_missing' })
@@ -334,6 +327,7 @@ export function WorkspaceShell({
     }
     const isEn = t('langCode') === 'en'
     for (const fallbackRoom of THEATER_QUICK_ROOMS) {
+      if (fallbackRoom.id !== THEATER_MODULES_VIEW_ID && !theaterRooms.some((room) => room.id === fallbackRoom.id)) continue
       items.push({
         id: `room-${fallbackRoom.id}`,
         group: t('commandGroupRooms'),

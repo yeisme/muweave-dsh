@@ -1,5 +1,4 @@
 /** Job rows, slot tiles and the approval card of the generation desk (docs/design/creator-platform-v1.md). */
-
 import { useEffect, useState } from 'react'
 import type {
   BudgetLineV1,
@@ -361,78 +360,5 @@ export function JobRow({
       ) : null}
       {error ? <Callout tone="bad" role="alert">{error}</Callout> : null}
     </li>
-  )
-}
-
-export interface OrchestrationHealthSummary {
-  pausedBotCount: number
-  orphanedTaskCount: number
-}
-
-/**
- * Fetches `bot.roster` and `task.list` summaries (fail-safe on mocks/errors) and renders
- * explicit warning callouts when any bot is paused (circuit breaker) or tasks are orphaned.
- */
-export function OrchestrationHealthBanner({
-  rpc,
-  t,
-  refreshKey,
-}: {
-  rpc: MuweaveRpcClient
-  t: MuweaveTranslator
-  refreshKey?: number
-}) {
-  const [health, setHealth] = useState<OrchestrationHealthSummary>({ pausedBotCount: 0, orphanedTaskCount: 0 })
-
-  useEffect(() => {
-    let cancelled = false
-    void Promise.allSettled([
-      rpc.call<{ bots?: Array<{ state?: string }> }>('bot.roster', {}),
-      rpc.call<{ tasks?: Array<{ status?: string }>; orphanedCount?: number }>('task.list', {}),
-    ]).then(([rosterRes, tasksRes]) => {
-      if (cancelled) return
-      let pausedBotCount = 0
-      if (rosterRes.status === 'fulfilled' && rosterRes.value?.ok && Array.isArray(rosterRes.value.data?.bots)) {
-        pausedBotCount = rosterRes.value.data.bots.filter((b) => b?.state === 'paused').length
-      }
-      let orphanedTaskCount = 0
-      if (tasksRes.status === 'fulfilled' && tasksRes.value?.ok && tasksRes.value.data) {
-        if (typeof tasksRes.value.data.orphanedCount === 'number' && Number.isFinite(tasksRes.value.data.orphanedCount)) {
-          orphanedTaskCount = Math.max(0, tasksRes.value.data.orphanedCount)
-        } else if (Array.isArray(tasksRes.value.data.tasks)) {
-          orphanedTaskCount = tasksRes.value.data.tasks.filter((item) => item?.status === 'orphaned').length
-        }
-      }
-      setHealth({ pausedBotCount, orphanedTaskCount })
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [rpc, refreshKey])
-
-  if (health.pausedBotCount === 0 && health.orphanedTaskCount === 0) return null
-
-  const isEn = tr(t, 'langCode') === 'en'
-  return (
-    <div className="mw-stack" data-gap="xs" data-muweave-orchestration-health="true">
-      {health.pausedBotCount > 0 ? (
-        <div data-bot-paused-count={String(health.pausedBotCount)}>
-          <Callout tone="warn" role="status">
-            {isEn
-              ? `Circuit breaker active: ${health.pausedBotCount} bot(s) in paused state.`
-              : `断路器已触发：${health.pausedBotCount} 个 Bot 处于暂停状态（paused）。`}
-          </Callout>
-        </div>
-      ) : null}
-      {health.orphanedTaskCount > 0 ? (
-        <div data-orphaned-task-count={String(health.orphanedTaskCount)}>
-          <Callout tone="warn" role="status">
-            {isEn
-              ? `${health.orphanedTaskCount} orphaned task(s) detected; please reconcile or cancel.`
-              : `检测到 ${health.orphanedTaskCount} 个孤儿任务（orphaned），请核对或取消。`}
-          </Callout>
-        </div>
-      ) : null}
-    </div>
   )
 }

@@ -4,12 +4,14 @@
   "description": "Shared host RPC bus, Range media server, dual-mode Tab/Pane shell, 3-state floating agent and timing progress strip for MuWeave DSH plugins",
   "license": "MIT",
   "type": "module",
+  "sideEffects": false,
   "main": "./lib/index.js",
   "bin": {
     "muweave": "./lib/cli.js"
   },
   "exports": {
     ".": "./lib/index.js",
+    "./client/spatial": "./lib/spatial.js",
     "./client": "./lib/client.js",
     "./protocol": "./lib/protocol.js",
     "./mcp": "./lib/mcp.js",
