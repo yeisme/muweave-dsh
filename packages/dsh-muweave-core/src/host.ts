@@ -390,18 +390,6 @@ export class CreatorHostService {
   private readonly idempotencyIndex = new Map<string, string>()
   private readonly mediaGrants = new Map<string, MediaGrantEntry>()
   private readonly mutationTails = new Map<string, Promise<void>>()
-  private readonly dshToolArtifacts = new Map<
-    string,
-    Array<{
-      artifactId: string
-      toolName: string
-      title: string
-      status: string
-      episodeRef?: string
-      sceneRef?: string
-      summary: Record<string, unknown>
-    }>
-  >()
   private readonly runner: CliRunner
   private readonly fetchImpl?: typeof globalThis.fetch
   private readonly templateRegistryUrl?: string
@@ -460,7 +448,7 @@ export class CreatorHostService {
       generation: () => this.generation,
       bumpGeneration: () => void this.bumpGeneration(),
       syncWorkspace: async (ws) => {
-        await syncBundle({ workspaceDir: ws.dir, runner: this.runner, upstreamPayloads: { dshArtifacts: this.dshToolArtifacts.get(ws.id) ?? [] } })
+        await syncBundle({ workspaceDir: ws.dir, runner: this.runner })
       },
       customAdapters: this.customAdapters,
       fetchImpl: this.fetchImpl,
@@ -629,30 +617,6 @@ export class CreatorHostService {
     }
     if (typeof workspaceId === 'string' && this.workspaces.has(workspaceId)) return this.workspaces.get(workspaceId)!
     throw new Error('WORKSPACE_NOT_FOUND')
-  }
-
-  async recordDshToolArtifact(
-    workspaceId: string | undefined,
-    artifact: {
-      artifactId: string
-      toolName: string
-      title: string
-      status: string
-      episodeRef?: string
-      sceneRef?: string
-      summary: Record<string, unknown>
-    },
-  ): Promise<void> {
-    const ws = this.resolveWorkspace(workspaceId)
-    const list = this.dshToolArtifacts.get(ws.id) ?? []
-    list.push({ ...artifact, summary: stripHostPaths(artifact.summary) })
-    this.dshToolArtifacts.set(ws.id, list)
-    await syncBundle({
-      workspaceDir: ws.dir,
-      runner: this.runner,
-      upstreamPayloads: { dshArtifacts: list },
-    })
-    this.bumpGeneration()
   }
 
   private async persistStateAtomic(): Promise<void> {
@@ -1077,9 +1041,7 @@ export class CreatorHostService {
         const index = await syncBundle({
           workspaceDir: ws.dir,
           runner: this.runner,
-          upstreamPayloads: {
-            dshArtifacts: this.dshToolArtifacts.get(ws.id) ?? [],
-          },
+          includeHarness: payload.includeHarness === true,
         })
         this.bumpGeneration()
         return rpcOk(this.generation, { index })
@@ -1089,7 +1051,8 @@ export class CreatorHostService {
         const ws = this.resolveWorkspace(payload.workspaceId)
         await readBundleManifestFromDisk(ws.dir)
         const index = await readBundleIndexFromDisk(ws.dir)
-        const filtered = filterElements(index.elements, {
+        const elements = payload.includeHarness === true ? index.elements : index.elements.filter((element) => element.domain !== 'harness')
+        const filtered = filterElements(elements, {
           domain: typeof payload.domain === 'string' ? (payload.domain as MuweaveDomain) : undefined,
           kind: typeof payload.kind === 'string' ? (payload.kind as MuweaveElementKind) : undefined,
           sourceOwner: typeof payload.sourceOwner === 'string' ? (payload.sourceOwner as MuweaveSourceOwner) : undefined,
@@ -1512,7 +1475,7 @@ export class CreatorHostService {
             if (res.exitCode !== 0) {
               return { status: 'failed', errorCode: 'EIKONA_FEEDBACK_FAILED' }
             }
-            await syncBundle({ workspaceDir: ws.dir, runner: this.runner, upstreamPayloads: { dshArtifacts: this.dshToolArtifacts.get(ws.id) ?? [] } })
+            await syncBundle({ workspaceDir: ws.dir, runner: this.runner })
             return { status: 'completed', receipt: { runId, artifactId, decision } }
           },
         })

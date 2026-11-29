@@ -90,18 +90,6 @@ function createMockPluginRpc() {
       digest: 'sha256:5555555555555555555555555555555555555555555555555555555555555555',
       updatedAt: '2026-11-12T00:00:00Z',
     },
-    {
-      elementId: 'pi-goal-g1',
-      domain: 'harness',
-      kind: 'harness.pi_goal',
-      title: 'Pi Goal · 第一集分镜闭环',
-      subtitle: '2 个里程碑条目',
-      sourceOwner: 'pi',
-      sourceRef: 'pi://goals/active_goal_01.md',
-      status: 'active',
-      digest: 'sha256:6666666666666666666666666666666666666666666666666666666666666666',
-      updatedAt: '2026-11-12T00:00:00Z',
-    },
   ]
 
   let gen = 1
@@ -120,7 +108,7 @@ function createMockPluginRpc() {
             projectId: 'proj_test',
             title: 'Test',
             revision: 3,
-            ownerStates: { eikona: 'ready', auctra: 'ready', scaena: 'ready', pi: 'ready', dsh: 'empty' },
+            ownerStates: { eikona: 'ready', auctra: 'ready', scaena: 'ready' },
             elements: filtered,
           },
         }),
@@ -212,14 +200,15 @@ function createMockPluginRpc() {
 }
 
 describe('MuWeave 5 DSH Plugins UI & Lazy-CJS Bundle Purity', () => {
-  it('renders Workbench (.muweave/ overview + Pi Goal tree) and Eikona (2/4-up compare + Sunburst guard)', async () => {
+  it('renders Workbench (.muweave/ overview) and Eikona (2/4-up compare + Sunburst guard)', async () => {
     cleanup()
     const rpc = createMockPluginRpc()
     const coreT = createFallbackTranslator('zh')
 
     const { unmount } = render(<WorkbenchMainPage rpc={rpc} t={(k) => k} coreT={coreT} />)
     await waitFor(() => {
-      expect(screen.getByText('Pi Goal · 第一集分镜闭环')).toBeTruthy()
+      expect(document.querySelector('[data-stage-workbench="true"]')).toBeTruthy()
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['tabOverview', 'tabBindWizard'])
     })
     unmount()
 

@@ -203,18 +203,20 @@ const SCAENA_ASSETS = [
   { asset_ref: 'asset:prop:cipher_chip', kind: 'image', role: 'prop', status: 'pending', version_ref: 'asset:prop:cipher_chip:v1', scaena_admission: 'admitted', subject_freeze: 'frozen', production_acceptance: 'pending', current_usability: 'blocked' },
 ]
 
-export async function prepareFixtureWorkspace({ dir, candidateCount = 320 } = {}) {
+export async function prepareFixtureWorkspace({ dir, candidateCount = 320, includeHarness = false } = {}) {
   const ws = dir ?? (await mkdtemp(path.join(os.tmpdir(), 'muweave-e2e-ws-')))
   if (dir) await mkdir(dir, { recursive: true })
   await mkdir(path.join(ws, '.auctra'), { recursive: true })
   await mkdir(path.join(ws, '.scaena'), { recursive: true })
   await writeFile(path.join(ws, '.scaena', 'project.json'), '{"id":"proj_rain_ep01"}\n')
-  await mkdir(path.join(ws, '.pi', 'goals'), { recursive: true })
-  await writeFile(
-    path.join(ws, '.pi', 'goals', 'active_goal_ep01.md'),
-    '# 第一集《雨夜街口》成片闭环\n- [x] 角色林雾三视图定妆\n- [ ] 第 1 场分镜拆解审阅\n',
-  )
-  await writeFile(path.join(ws, 'PLAN.md'), '# 连载拍摄计划\n- [x] 母版入库\n- [ ] 首集粗剪\n')
+  if (includeHarness) {
+    await mkdir(path.join(ws, '.pi', 'goals'), { recursive: true })
+    await writeFile(
+      path.join(ws, '.pi', 'goals', 'active_goal_ep01.md'),
+      '# 第一集《雨夜街口》成片闭环\n- [x] 角色林雾三视图定妆\n- [ ] 第 1 场分镜拆解审阅\n',
+    )
+    await writeFile(path.join(ws, 'PLAN.md'), '# 连载拍摄计划\n- [x] 母版入库\n- [ ] 首集粗剪\n')
+  }
 
   await initBundle(ws, { projectId: 'proj_rain_ep01', title: '雨夜重逢 · 第一集' })
   // Bound so the host re-sync (after a shot-media link) recollects the storyboard through the fake scaena owner.
@@ -302,6 +304,7 @@ export async function prepareFixtureWorkspace({ dir, candidateCount = 320 } = {}
 
   await syncBundle({
     workspaceDir: ws,
+    includeHarness,
     runner: async () => ({ exitCode: 0, stdout: '{}', stderr: '' }),
     upstreamPayloads: {
       eikona: [
@@ -392,16 +395,6 @@ export async function prepareFixtureWorkspace({ dir, candidateCount = 320 } = {}
           schema_version: 'scaena.asset.list_page.v0.1',
           total_count: SCAENA_ASSETS.length,
           assets: SCAENA_ASSETS,
-        },
-      ],
-      dshArtifacts: [
-        {
-          artifactId: 'ptc_hook_01',
-          toolName: 'muweave_bundle_overview',
-          title: '首集前三秒钩子与母版核对',
-          status: 'completed',
-          sceneRef: 'scene:ep01:s01',
-          summary: { checkedAssets: SCAENA_ASSETS.length, candidateCount: totalCandidates, ready: true },
         },
       ],
     },

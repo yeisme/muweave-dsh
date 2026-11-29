@@ -18,6 +18,8 @@ interface ParsedFlags {
   flags: Record<string, string | boolean>
 }
 
+const BOOLEAN_FLAGS = new Set(['agent', 'help', 'include-harness', 'json', 'prune-harness', 'strict'])
+
 function parseArgv(argv: readonly string[]): ParsedFlags {
   const positional: string[] = []
   const flags: Record<string, string | boolean> = {}
@@ -27,6 +29,8 @@ function parseArgv(argv: readonly string[]): ParsedFlags {
       const eq = arg.indexOf('=')
       if (eq !== -1) {
         flags[arg.slice(2, eq)] = arg.slice(eq + 1)
+      } else if (BOOLEAN_FLAGS.has(arg.slice(2))) {
+        flags[arg.slice(2)] = true
       } else {
         const next = argv[i + 1]
         if (next && !next.startsWith('--')) {
@@ -135,7 +139,7 @@ function emit(payload: Record<string, unknown>, flags: Record<string, string | b
 export async function runMuweaveBundleCli(argv: readonly string[]): Promise<number> {
   const { positional, flags } = parseArgv(argv)
   const cmd = positional[0] ?? 'help'
-  const workspaceDir = typeof flags.workspace === 'string' ? flags.workspace : process.cwd()
+  const workspaceDir = typeof flags.workspace === 'string' ? flags.workspace : (cmd === 'sync' ? positional[1] : undefined) ?? process.cwd()
 
   if (cmd === 'help' || flags.help) {
     process.stdout.write(
@@ -145,7 +149,7 @@ export async function runMuweaveBundleCli(argv: readonly string[]): Promise<numb
         'Commands:',
         '  init [--title <name>] [--project-id <id>]',
         '  bind <target> <ref>   (targets: eikona-run, eikona-handle, eikona-collection, eikona-batch, auctra-project, auctra-scene, scaena-episode, scaena-breakdown, scaena-edit-session)',
-        '  sync                  Materialize bound upstream elements into .muweave/',
+        '  sync [dir] [--include-harness|--prune-harness]  Materialize bound upstream elements into .muweave/',
         '  inspect [element-id]  Inspect index or a single materialized element',
         '  validate              Verify schemas, sha256 digests, path-free and secret-free invariants',
         '  doctor                Check workspace markers (.muweave, .eikona, .auctra, .scaena, .pi) without writing',
@@ -176,7 +180,11 @@ export async function runMuweaveBundleCli(argv: readonly string[]): Promise<numb
         return 0
       }
       case 'sync': {
-        const index = await syncBundle({ workspaceDir })
+        const index = await syncBundle({
+          workspaceDir,
+          includeHarness: flags['include-harness'] === true || flags['include-harness'] === 'true',
+          pruneHarness: flags['prune-harness'] === true || flags['prune-harness'] === 'true',
+        })
         emit(
           {
             ok: true,

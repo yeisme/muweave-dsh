@@ -1234,7 +1234,7 @@ export function apply(ctx: DshClientContextLike): void {
       order: 45,
       title: () => tFn()('panelTitle'),
       roomTitle: () => tFn()('roomTitle'),
-      domains: ['harness'],
+      domains: [],
       companionId: KIT_COMPANION_ID,
       companionTitle: () => tFn()('companionTitle'),
       icon: KitIcon,

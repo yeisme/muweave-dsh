@@ -440,7 +440,7 @@ try {
   }
 
   const roomExpectations = [
-    { name: 'workbench', id: 'muweave-workbench', verifyTextRe: /第一集《雨夜街口》成片闭环|run_linwu_01/ },
+    { name: 'workbench', id: 'muweave-workbench', verifyTextRe: /候选改写对比 · cand_ep01_s01/ },
     { name: 'eikona', id: 'muweave-eikona', verifyTextRe: /art_linwu_front/ },
     { name: 'script', id: 'muweave-script', verifyTextRe: /雨夜重逢 · 双时间轴/ },
     { name: 'drama', id: 'muweave-drama', verifyTextRe: /shot:ep01:s01:01/ },

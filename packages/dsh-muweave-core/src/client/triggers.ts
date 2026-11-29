@@ -123,7 +123,6 @@ const DOMAIN_SECTION: Record<string, string> = {
   eikona: '视觉元件',
   script: '剧本元件',
   drama: '做剧元件',
-  harness: 'Pi / DSH 工件',
   muweave: '幕织元件',
 }
 
@@ -174,7 +173,7 @@ export interface ParsedAtQuery {
 
 const AT_FILTER_KEYS = new Set(['domain', 'bot', 'kind', 'owner', 'scene', 'episode'])
 /** Bare words that act as a domain filter: `@eikona` is shorter than `@domain:eikona`. */
-const AT_BARE_DOMAINS = new Set(['eikona', 'script', 'drama', 'harness', 'muweave'])
+const AT_BARE_DOMAINS = new Set(['eikona', 'script', 'drama', 'muweave'])
 
 export function parseAtQuery(raw: string): ParsedAtQuery {
   const out: ParsedAtQuery = { text: '' }
@@ -272,6 +271,7 @@ export function createMuweaveElementAtSource(hooks?: MuweaveElementAtHooks | (()
 
       const scored = items
         .map((el) => {
+          if (el.domain === 'harness') return undefined
           if (parsed.domain && el.domain !== parsed.domain) return undefined
           if (parsed.kind && el.kind !== parsed.kind) return undefined
           if (parsed.owner && el.sourceOwner !== parsed.owner) return undefined

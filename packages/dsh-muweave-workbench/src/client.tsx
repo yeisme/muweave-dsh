@@ -55,15 +55,11 @@ import {
 import { ProjectPanel, type ProjectRow } from './project-panel'
 import { StageAxis } from './stage-axis'
 import { StageWorkbench } from './stage-workbench'
-import { ComparePaneSlot } from './compare-pane'
 import {
   UNLABELED_GROUP,
   defaultStage,
-  elementSubject,
   groupByStage,
   groupElements,
-  pickPrimary,
-  type CompareSubject,
   type ElementGroupBy,
   type StageId,
 } from './stage-map'
@@ -84,10 +80,8 @@ export const WORKBENCH_LOCALE_NS = 'muweaveWorkbench'
 const zh = {
   panelTitle: '幕织原件总览',
   roomTitle: '总览',
-  companionTitle: '原件与 Pi 动态',
+  companionTitle: '原件',
   tabOverview: '原件总览',
-  tabPiArtifacts: 'Pi 工件',
-  tabDshArtifacts: 'DSH 工件',
   tabBindWizard: '绑定引用',
   filterTitle: '按领域筛选',
   metricTotal: '元件总数',
@@ -107,7 +101,6 @@ const zh = {
   domainEikona: 'Eikona 视觉元件',
   domainScript: 'Auctra 剧本元件',
   domainDrama: 'Scaena 做剧元件',
-  domainHarness: 'Pi & DSH 工件',
   bindTargetLabel: '绑定目标类型',
   bindRefPlaceholder: '粘贴安全引用 (如 run_001 / breakdown:ep01 / scene:01)',
   bindSubmit: '绑定并同步至 .muweave/',
@@ -180,10 +173,8 @@ const zh = {
 const en: Record<keyof typeof zh, string> = {
   panelTitle: 'MuWeave Bundle Hub',
   roomTitle: 'Overview',
-  companionTitle: 'Bundle & Pi Pulse',
+  companionTitle: 'Bundle',
   tabOverview: 'Overview',
-  tabPiArtifacts: 'Pi Artifacts',
-  tabDshArtifacts: 'DSH Artifacts',
   tabBindWizard: 'Bind Ref',
   filterTitle: 'Filter by Domain',
   metricTotal: 'Elements',
@@ -203,7 +194,6 @@ const en: Record<keyof typeof zh, string> = {
   domainEikona: 'Eikona Visuals',
   domainScript: 'Auctra Script',
   domainDrama: 'Scaena Drama',
-  domainHarness: 'Pi & DSH Harness',
   bindTargetLabel: 'Binding Target Kind',
   bindRefPlaceholder: 'Paste opaque ref (e.g. run_001 / breakdown:ep01 / scene:01)',
   bindSubmit: 'Bind & Sync .muweave/',
@@ -359,12 +349,6 @@ export function WorkbenchMainPage({
   const [groupBy, setGroupBy] = useState<'none' | ElementGroupBy>('none')
   const lang = coreT('langCode')
   const covers = useProjectCovers(rpc, 3)
-  /** Desk v8 P1: the pinned compare side as data; the shell slot only holds a bound <ComparePaneSlot />. */
-  const [compareTarget, setCompareTarget] = useState<CompareSubject | null>(null)
-  /** True while the compare pane is on screen: the inspector steps aside so both columns are equal. */
-  const [compareShown, setCompareShown] = useState(false)
-  /** Where focus returns when the compare pane closes. */
-  const compareTriggerRef = useRef<HTMLElement | null>(null)
   /** Optional spatial wall toggle inside Overview `all` mode (masonry remains default). */
   const [spatialWallOpen, setSpatialWallOpen] = useState(false)
   const [spatialMode, setSpatialMode] = useState<SpatialLayoutMode>('infinite')
@@ -561,40 +545,7 @@ export function WorkbenchMainPage({
     }
   }
 
-  /** Builds the compare pane's props from the current stage selection plus one pinned subject. */
-  const comparePaneProps = (pinned: CompareSubject | null) => {
-    const el = elements.find((e) => e.elementId === selectedId) ?? pickPrimary(stageGroups[currentStage], selectedId)
-    return {
-      rpc,
-      lang,
-      current: el ? elementSubject(el, pinned?.kind === 'variant' ? 'media' : 'element') : undefined,
-      compare: pinned ?? undefined,
-      onClose: closeCompare,
-      onMountedChange: setCompareShown,
-    }
-  }
-
-  /**
-   * Pins a compare side. The shell's onPinCompare already opens the horizontal split; hiding the
-   * inspector while the pane is shown completes the 「对比」 preset without touching the shell.
-   */
-  const pinCompare = (shellPin: (node: ReactNode) => void, subject: CompareSubject, trigger?: HTMLElement | null) => {
-    compareTriggerRef.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
-    setCompareTarget(subject)
-    shellPin(<ComparePaneSlot {...comparePaneProps(subject)} />)
-  }
-  const closeCompare = useCallback(() => {
-    setCompareTarget(null)
-    const trigger = compareTriggerRef.current
-    compareTriggerRef.current = null
-    if (trigger?.isConnected) trigger.focus()
-  }, [])
-
-  const renderElementCards = (
-    items: readonly MuweaveElementSummaryV1[],
-    onPinCompare: (node: ReactNode) => void,
-    lead?: ReactNode,
-  ) => {
+  const renderElementCards = (items: readonly MuweaveElementSummaryV1[], lead?: ReactNode) => {
     if (items.length === 0) {
       return <EmptyState>{coreT('emptyElements')}</EmptyState>
     }
@@ -632,12 +583,6 @@ export function WorkbenchMainPage({
                   {el.kind}
                 </span>
                 <span className="mw-spacer" />
-                <IconButton
-                  icon="pin"
-                  size="sm"
-                  label={coreT('openCompareB')}
-                  onClick={() => pinCompare(onPinCompare, elementSubject(el))}
-                />
                 <button
                   type="button"
                   className="mw-dsh-btn"
@@ -882,7 +827,7 @@ export function WorkbenchMainPage({
     )
   }
 
-  const renderOverview = (onPinCompare: (node: ReactNode) => void) =>
+  const renderOverview = () =>
     elements.length === 0 && domainFilter === 'all' ? (
       <div className="mw-stage-overview" data-muweave-overview-mode="onboarding">
         {onboardingCard}
@@ -899,8 +844,6 @@ export function WorkbenchMainPage({
             lang={lang}
             selectedId={selectedId}
             onSelect={setSelectedId}
-            onPinCompare={(subject, trigger) => pinCompare(onPinCompare, subject, trigger)}
-            onPinVariant={(subject, trigger) => pinCompare(onPinCompare, subject, trigger)}
             onDismiss={() => setSelectedId(undefined)}
             onSync={() => void syncStage()}
           />
@@ -957,7 +900,7 @@ export function WorkbenchMainPage({
           <>
             <div className="mw-group-bar" data-element-group-bar="true">{groupToggle}</div>
             {groupBy === 'none' || elements.length === 0 ? (
-              renderElementCards(elements, onPinCompare, nextStepCard)
+              renderElementCards(elements, nextStepCard)
             ) : (
               // Re-keyed per dimension so the regrouped list fades in once.
               <div key={groupBy} className="mw-group-list" data-element-group-by={groupBy}>
@@ -967,7 +910,7 @@ export function WorkbenchMainPage({
                       <span className="mw-eyebrow">{groupTitle(group.key, group.label)}</span>
                       <span className="mw-group-count">{group.rows.length}</span>
                     </header>
-                    {renderElementCards(group.rows, onPinCompare)}
+                    {renderElementCards(group.rows)}
                   </section>
                 ))}
               </div>
@@ -977,8 +920,6 @@ export function WorkbenchMainPage({
       </div>
     )
 
-  const piItems = elements.filter((e) => e.sourceOwner === 'pi')
-  const dshItems = elements.filter((e) => e.sourceOwner === 'dsh')
   const staleCount = elements.filter((e) => e.stale).length
   const pendingItems = elements.filter((e) => e.stale || statusTone(e.status) !== 'ok')
   const nextItem = pendingItems[0]
@@ -1014,7 +955,6 @@ export function WorkbenchMainPage({
           { id: 'eikona', label: t('domainEikona') },
           { id: 'script', label: t('domainScript') },
           { id: 'drama', label: t('domainDrama') },
-          { id: 'harness', label: t('domainHarness') },
         ].map((f) => (
           <button
             key={f.id}
@@ -1030,7 +970,7 @@ export function WorkbenchMainPage({
       <hr className="mw-divider" />
       <span className="mw-eyebrow">{t('ownerReadinessTitle')}</span>
       <ul className="mw-stack" data-gap="xs">
-        {(['eikona', 'auctra', 'scaena', 'pi', 'dsh'] as const).map((owner) => (
+        {(['eikona', 'auctra', 'scaena'] as const).map((owner) => (
           <li key={owner} className="mw-spread">
             <span>{owner}</span>
             <StatusTag status={ownerStates[owner] ?? 'empty'} lang={lang} />
@@ -1216,24 +1156,12 @@ export function WorkbenchMainPage({
       </div>
     ) : null
 
-  // The live current side: the selected element, else this stage's L1 primary. Against a variant the
-  // comparable digest is the cover image, so the media basis is used (slot sha256 is image bytes).
-  const currentElement = elements.find((e) => e.elementId === selectedId) ?? pickPrimary(stageGroups[currentStage], selectedId)
-  const compareValue = {
-    rpc,
-    lang,
-    current: currentElement ? elementSubject(currentElement, compareTarget?.kind === 'variant' ? 'media' : 'element') : undefined,
-    compare: compareTarget ?? undefined,
-    onClose: closeCompare,
-    onMountedChange: setCompareShown,
-  }
-
   return (
     <WorkspaceShell
         title={t('panelTitle')}
         rpc={rpc}
         t={coreT}
-        rightInspector={compareShown ? undefined : rightInspector}
+        rightInspector={rightInspector}
         onSyncRequested={loadList}
         notice={notice}
         onDismissNotice={() => setNotice(null)}
@@ -1293,8 +1221,6 @@ export function WorkbenchMainPage({
             }
             stats={[
               { icon: 'inbox', value: elements.length, label: t('metricTotal') },
-              { icon: 'spark', value: piItems.length, label: t('tabPiArtifacts') },
-              { icon: 'panelLeft', value: dshItems.length, label: t('tabDshArtifacts') },
               { icon: 'warn', value: staleCount, label: t('metricStale') },
             ]}
             cover={<CoverCollage covers={covers} posterTitle={t('heroTitle')} posterMeta="MuWeave" />}
@@ -1304,17 +1230,7 @@ export function WorkbenchMainPage({
           {
             id: 'overview',
             label: () => t('tabOverview'),
-            render: ({ onPinCompare }) => renderOverview(onPinCompare),
-          },
-          {
-            id: 'pi-artifacts',
-            label: () => t('tabPiArtifacts'),
-            render: ({ onPinCompare }) => renderElementCards(piItems, onPinCompare),
-          },
-          {
-            id: 'dsh-artifacts',
-            label: () => t('tabDshArtifacts'),
-            render: ({ onPinCompare }) => renderElementCards(dshItems, onPinCompare),
+            render: renderOverview,
           },
           {
             id: 'bind-wizard',

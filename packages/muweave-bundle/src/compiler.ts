@@ -361,7 +361,7 @@ export function emptyBindings(): MuweaveBindingsV1 {
     scaenaEpisodeRefs: [],
     scaenaBreakdownRefs: [],
     scaenaEditSessionRefs: [],
-    piIncludeWorkspace: true,
+    piIncludeWorkspace: false,
     shotMedia: [],
   }
 }
@@ -1280,7 +1280,11 @@ export async function collectPiWorkspaceElements(workspaceDir: string): Promise<
   return { state: elements.length > 0 ? 'ready' : 'empty', elements }
 }
 
-export interface SyncBundleOptions {
+export interface MuweaveCompileOptions {
+  /** Collect Pi workspace files and supplied DSH artifacts for this sync. Defaults to false. */
+  includeHarness?: boolean
+  /** Remove materialized harness elements without touching CAS. Takes precedence over includeHarness. */
+  pruneHarness?: boolean
   workspaceDir: string
   runner?: CliRunner
   /** Optional pre-fetched official contract payloads (e.g. from DSH tool receipts or tests). */
@@ -1300,10 +1304,13 @@ export interface SyncBundleOptions {
   }
 }
 
+export type SyncBundleOptions = MuweaveCompileOptions
+
 async function ingestElementsUnlocked(
   workspaceDir: string,
   newElements: readonly MuweaveElementV1[],
   ownerStateUpdates: Partial<Record<MuweaveSourceOwner, OwnerReadinessState>> = {},
+  syncOptions?: Pick<MuweaveCompileOptions, 'includeHarness' | 'pruneHarness'>,
 ): Promise<MuweaveIndexV1> {
   const manifest = await initBundle(workspaceDir)
   const root = muweaveRoot(workspaceDir)
@@ -1322,12 +1329,13 @@ async function ingestElementsUnlocked(
     const parsedIdx = parseBundleIndex(rawIdx)
     if (parsedIdx.ok) {
       existingElements = parsedIdx.value.elements
-      existingStates = { ...existingStates, ...parsedIdx.value.ownerStates }
+      existingStates = { ...parsedIdx.value.ownerStates }
     }
   }
 
   const byId = new Map<string, MuweaveElementSummaryV1>()
   for (const item of existingElements) {
+    if (syncOptions?.pruneHarness && item.domain === 'harness') continue
     byId.set(item.elementId, item)
   }
 
@@ -1357,6 +1365,10 @@ async function ingestElementsUnlocked(
     ...existingStates,
     ...ownerStateUpdates,
   }
+  if (syncOptions?.pruneHarness) {
+    Reflect.deleteProperty(updatedStates, 'pi')
+    Reflect.deleteProperty(updatedStates, 'dsh')
+  }
 
   const nextIndex: MuweaveIndexV1 = {
     schemaVersion: MUWEAVE_INDEX_SCHEMA,
@@ -1382,7 +1394,13 @@ async function ingestElementsUnlocked(
     ...manifest,
     revision: nextRevision,
     updatedAt: now,
+    bindings: syncOptions
+      ? { ...manifest.bindings, piIncludeWorkspace: syncOptions.includeHarness === true }
+      : manifest.bindings,
   } satisfies MuweaveBundleManifestV1)
+  if (syncOptions?.pruneHarness) {
+    await rm(path.join(root, 'elements', 'harness'), { recursive: true, force: true })
+  }
   await appendSyncEvent(root, {
     type: 'bundle.synced',
     revision: nextRevision,
@@ -1452,6 +1470,8 @@ async function syncBundleUnlocked(options: SyncBundleOptions): Promise<MuweaveIn
   const bindings = (await readExistingBundleManifest(workspaceDir))?.bindings ?? emptyBindings()
   const collected: MuweaveElementV1[] = []
   const ownerStates: Partial<Record<MuweaveSourceOwner, OwnerReadinessState>> = {}
+  const pruneHarness = options.pruneHarness === true
+  const includeHarness = options.includeHarness === true && !pruneHarness
 
   // 1. Eikona collection via official CLI JSON contracts
   const eikonaPayloads: OwnerResponse[] = (options.upstreamPayloads?.eikona ?? []).map((payload) => ({ payload, exitCode: 0 }))
@@ -1542,39 +1562,37 @@ async function syncBundleUnlocked(options: SyncBundleOptions): Promise<MuweaveIn
     ownerStates.scaena = collectOwner(scaenaPayloads, (payload) => normalizeScaenaPayload(payload, bindings.shotMedia), collected)
   }
 
-  // 4. Pi workspace artifacts (.pi/goals, .pi/subagent-runs, PLAN.md)
-  if (bindings.piIncludeWorkspace) {
+  if (includeHarness) {
     const piCollected = await collectPiWorkspaceElements(workspaceDir)
     ownerStates.pi = piCollected.state
     collected.push(...piCollected.elements)
+
+    const dshArtifacts = options.upstreamPayloads?.dshArtifacts ?? []
+    for (const item of dshArtifacts) {
+      collected.push(
+        buildElement({
+          elementId: `dsh-artifact-${item.artifactId}`,
+          domain: 'harness',
+          kind: 'harness.dsh_tool_artifact',
+          title: item.title,
+          subtitle: `工具 ${item.toolName} · ${item.status}`,
+          sourceOwner: 'dsh',
+          sourceRef: `dsh://tool-artifacts/${item.artifactId}`,
+          episodeRef: item.episodeRef,
+          sceneRef: item.sceneRef,
+          status: item.status,
+          payload: {
+            artifactId: item.artifactId,
+            toolName: item.toolName,
+            summary: item.summary,
+          },
+        }),
+      )
+    }
+    if (dshArtifacts.length > 0) ownerStates.dsh = 'ready'
   }
 
-  // 5. DSH tool artifacts passed from session / plugin host
-  const dshArtifacts = options.upstreamPayloads?.dshArtifacts ?? []
-  for (const item of dshArtifacts) {
-    collected.push(
-      buildElement({
-        elementId: `dsh-artifact-${item.artifactId}`,
-        domain: 'harness',
-        kind: 'harness.dsh_tool_artifact',
-        title: item.title,
-        subtitle: `工具 ${item.toolName} · ${item.status}`,
-        sourceOwner: 'dsh',
-        sourceRef: `dsh://tool-artifacts/${item.artifactId}`,
-        episodeRef: item.episodeRef,
-        sceneRef: item.sceneRef,
-        status: item.status,
-        payload: {
-          artifactId: item.artifactId,
-          toolName: item.toolName,
-          summary: item.summary,
-        },
-      }),
-    )
-  }
-  if (dshArtifacts.length > 0) ownerStates.dsh = 'ready'
-
-  return ingestElementsUnlocked(workspaceDir, collected, ownerStates)
+  return ingestElementsUnlocked(workspaceDir, collected, ownerStates, { includeHarness, pruneHarness })
 }
 
 export async function syncBundle(options: SyncBundleOptions): Promise<MuweaveIndexV1> {

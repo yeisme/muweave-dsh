@@ -318,6 +318,7 @@ describe('@yeisme/muweave-bundle materialized workspace bundle', () => {
       const index = await syncBundle({
         workspaceDir: ws,
         runner: fakeRunner,
+        includeHarness: true,
         upstreamPayloads: {
           dshArtifacts: [
             {
@@ -375,6 +376,7 @@ describe('@yeisme/muweave-bundle materialized workspace bundle', () => {
         syncBundle({
           workspaceDir: ws,
           runner: fakeRunner,
+          includeHarness: true,
           upstreamPayloads: {
             dshArtifacts: [{ artifactId: 'p1', toolName: 't1', title: '并发工件1', status: 'completed', summary: {} }],
           },
@@ -382,6 +384,7 @@ describe('@yeisme/muweave-bundle materialized workspace bundle', () => {
         syncBundle({
           workspaceDir: ws,
           runner: fakeRunner,
+          includeHarness: true,
           upstreamPayloads: {
             dshArtifacts: [{ artifactId: 'p2', toolName: 't2', title: '并发工件2', status: 'completed', summary: {} }],
           },

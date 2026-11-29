@@ -34,15 +34,12 @@ function el(id: string, domain: string, status: string, extra: Partial<MuweaveEl
   }
 }
 
-// Mirrors the real demo bundle: 10 elements across 4 domains.
+// Mirrors the real demo bundle: 7 elements across 3 domains.
 const DEMO = [
   el('d1', 'drama', 'ready'),
   el('d2', 'drama', 'ready', { sourceRevision: '1' }),
-  el('h1', 'harness', 'completed'),
   el('e1', 'eikona', 'waiting_review'),
   el('e2', 'eikona', 'ready', { sourceRevision: 'sha256:' + 'b'.repeat(64) }),
-  el('h2', 'harness', 'active'),
-  el('h3', 'harness', 'ready'),
   el('s1', 'script', 'stale', { stale: true, sourceRevision: '1' }),
   el('s2', 'script', 'ready', { sourceRevision: '4' }),
   el('s3', 'script', 'draft', { sourceRevision: '2' }),
@@ -85,8 +82,8 @@ function job(slots: number, extra: Partial<JobRecordV1> = {}): JobRecordV1 {
 afterEach(() => cleanup())
 
 describe('stage map (desk v8 8.4)', () => {
-  it('maps the four domains and leaves sound without one', () => {
-    expect(stageOfDomain('harness')).toBe('inspiration')
+  it('maps the production domains and leaves harness and sound unmapped', () => {
+    expect(stageOfDomain('harness')).toBeUndefined()
     expect(stageOfDomain('script')).toBe('script')
     expect(stageOfDomain('eikona')).toBe('visual')
     expect(stageOfDomain('drama')).toBe('storyboard')
@@ -97,7 +94,7 @@ describe('stage map (desk v8 8.4)', () => {
 
   it('buckets the demo bundle by stage in order, sound always empty', () => {
     const g = groupByStage(DEMO)
-    expect(g.inspiration.map((e) => e.elementId)).toEqual(['h1', 'h2', 'h3'])
+    expect(g.inspiration).toEqual([])
     expect(g.script.map((e) => e.elementId)).toEqual(['s1', 's2', 's3'])
     expect(g.visual.map((e) => e.elementId)).toEqual(['e1', 'e2'])
     expect(g.storyboard.map((e) => e.elementId)).toEqual(['d1', 'd2'])
@@ -119,7 +116,7 @@ describe('stage map (desk v8 8.4)', () => {
   })
 
   it('navigates stages and labels versions without inventing history', () => {
-    expect(defaultStage(groupByStage(DEMO))).toBe('inspiration')
+    expect(defaultStage(groupByStage(DEMO))).toBe('script')
     expect(defaultStage(groupByStage([el('e', 'eikona', 'ready')]))).toBe('visual')
     expect(stepStage('inspiration', -1)).toBe('inspiration')
     expect(stepStage('storyboard', 1)).toBe('sound')
@@ -200,7 +197,7 @@ describe('StageWorkbench', () => {
 
   it('renders L1 + L3 + an honest version band, and no variant band without slots', async () => {
     const g = groupByStage(DEMO)
-    render(<StageWorkbench rpc={rpcWith({ 'job.list': { jobs: [] } })} stage="script" rows={g.script} lang="zh" onSelect={noop} onPinCompare={noop} />)
+    render(<StageWorkbench rpc={rpcWith({ 'job.list': { jobs: [] } })} stage="script" rows={g.script} lang="zh" onSelect={noop} />)
     const root = document.querySelector('[data-stage-workbench="true"]')!
     expect(root.querySelector('[data-level="L1"]')?.textContent).toContain('title s1')
     expect(root.querySelector('[data-level="L2"]')).toBeNull()
@@ -214,7 +211,7 @@ describe('StageWorkbench', () => {
 
   it('shows the variant band from real job slots when the anchor matches', async () => {
     const primary = el('e1', 'eikona', 'waiting_review', { sceneRef: 'scene:12', sourceRevision: '3' })
-    render(<StageWorkbench rpc={rpcWith({ 'job.list': { jobs: [job(3)] } })} stage="visual" rows={[primary]} lang="zh" onSelect={noop} onPinCompare={noop} />)
+    render(<StageWorkbench rpc={rpcWith({ 'job.list': { jobs: [job(3)] } })} stage="visual" rows={[primary]} lang="zh" onSelect={noop} />)
     await waitFor(() => expect(document.querySelector('[data-level="L2"]')).not.toBeNull())
     const variants = document.querySelectorAll('.mw-stage-variant')
     expect(variants).toHaveLength(3)
@@ -223,7 +220,7 @@ describe('StageWorkbench', () => {
   })
 
   it('tolerates a job.list reply without a jobs array and an empty stage', async () => {
-    render(<StageWorkbench rpc={rpcWith({ 'job.list': null })} stage="sound" rows={[]} lang="zh" onSelect={noop} onPinCompare={noop} />)
+    render(<StageWorkbench rpc={rpcWith({ 'job.list': null })} stage="sound" rows={[]} lang="zh" onSelect={noop} />)
     expect(document.querySelector('[data-stage-workbench="true"]')?.textContent).toContain('声音')
     expect(document.querySelector('[data-level="L1"]')).toBeNull()
   })

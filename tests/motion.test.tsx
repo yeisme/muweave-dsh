@@ -5,7 +5,7 @@ import * as coreClient from '../packages/dsh-muweave-core/src/client/index'
 import { usePrefersReducedMotion } from '../packages/dsh-muweave-core/src/client/motion'
 import { QUEUE_STAGGER_LIMIT, queueStagger } from '../packages/dsh-muweave-workbench/src/stage-workbench'
 
-// docs/design/motion-spec.md: four feedback motions built only from the existing tokens and keyframes.
+// docs/design/motion-spec.md: feedback motions built only from the existing tokens and keyframes.
 
 /** All declaration blocks of rules whose selector list is exactly `selector` (at-rule copies included), joined. */
 function rulesFor(selector: string): string {
@@ -51,7 +51,7 @@ describe('motion spec M4: L3 stagger cap', () => {
   })
 })
 
-describe('motion spec M1-M3: values', () => {
+describe('motion spec M1-M2: values', () => {
   it('M1 fades the stage work surface in over 180ms with ease-out', () => {
     expect(rulesFor('.mw-stage-work')).toMatch(/animation:\s*mw-fade-in 180ms var\(--mw-ease-out\) both;/)
   })
@@ -63,19 +63,10 @@ describe('motion spec M1-M3: values', () => {
     expect(line).toMatch(/box-shadow:\s*inset 0 0 0 1px var\(--mw-line-strong\);/)
   })
 
-  it('M3 slides the compare pane in from the right over 200ms and has no exit motion', () => {
-    expect(rulesFor('.mw-compare')).toMatch(/transition:\s*opacity var\(--mw-dur-base\) var\(--mw-ease\), transform var\(--mw-dur-base\) var\(--mw-ease\);/)
-    expect(MUWEAVE_CORE_CSS).toMatch(/@starting-style\s*\{\s*\.mw-compare\s*\{\s*opacity:\s*0;\s*transform:\s*translateX\(0\.5rem\);/)
-  })
-
-  // The whitelist is exact on purpose: any animation must be a deliberate addition. `mw-compare-in`
-  // was added for the compare pane because the existing keyframes all move on the Y axis, and the
-  // pane needs a horizontal entrance (see motion-spec.md M3).
   it('adds no keyframes and no duration literal beyond the two the spec names', () => {
     expect([...MUWEAVE_CORE_CSS.matchAll(/@keyframes\s+([\w-]+)/g)].map((m) => m[1])).toEqual([
       'mw-drift',
       'mw-fade-in',
-      'mw-compare-in',
       'mw-rise',
       'mw-pulse',
       'mw-pop',
