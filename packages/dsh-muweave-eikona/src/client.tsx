@@ -1,29 +1,49 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type SyntheticEvent,
+} from 'react'
 import {
   CompanionList,
   CoverCollage,
   EmptyState,
   Icon,
   IconButton,
-  Masonry,
-  MediaCard,
   MediaPreview,
   PillButton,
   RoomHero,
   SectionHead,
   Segmented,
+  SpatialCanvas,
   StatusTag,
   WorkspaceShell,
+  consumePendingFocusRef,
+  copyAgentLinks,
+  getSharedSpatialMediaQueue,
   navigateToTheaterRoom,
-  type WorkspaceNotice,
   registerMuweaveCreatorPlugin,
+  stageAgentRefsToFloatingAgent,
   stageItemToFloatingAgent,
+  usePendingFocusRef,
+  useProjectCovers,
+  type DensityGeometry,
   type DshClientContextLike,
+  type MuweaveAgentRefV1,
   type MuweaveElementSummaryV1,
   type MuweaveElementV1,
+  type MuweaveMediaBlobRefV1,
   type MuweaveRpcClient,
+  type MuweaveTone,
   type MuweaveTranslator,
-  useProjectCovers,
+  type SpatialBindDropTarget,
+  type SpatialCanvasItem,
+  type SpatialHeroDetailContext,
+  type SpatialLayoutMode,
+  type WorkspaceNotice,
 } from '@yeisme/dsh-muweave-core/client'
 
 export const name = '@yeisme/dsh-muweave-eikona'
@@ -32,6 +52,17 @@ export const inject: readonly string[] = ['slots', 'locale', 'sidebarRightTabs']
 export const EIKONA_PANEL_ID = 'muweave-eikona'
 export const EIKONA_COMPANION_ID = 'muweave-eikona/companion'
 export const EIKONA_LOCALE_NS = 'muweaveEikona'
+
+const DETAIL_FETCH_BATCH_SIZE = 16
+const WATERFALL_INITIAL_WINDOW = 60
+const SPATIAL_STORAGE_KEY = 'muweave.spatial.eikona.v1'
+const SHA256_FULL_RE = /^sha256:[0-9a-f]{64}$/i
+const SHA256_REF_RE = /^(?:sha256:)?[0-9a-f]{12,64}$/i
+const ALLOWED_SUNBURST_MODELS = new Set([
+  'openai/gpt-image-2.5-sunburst',
+  'openai/gpt-image-2.5-flare',
+  'openai/gpt-5.4-image-2',
+])
 
 const zh = {
   panelTitle: 'Eikona 视觉元件台',
@@ -49,6 +80,7 @@ const zh = {
   acceptCandidate: '采纳',
   rejectCandidate: '淘汰',
   bindMaster: '绑定为角色母版',
+  bindSceneMaster: '绑定为场景母版',
   handoffAsset: '交接并回刷 .muweave/',
   specValidMsg: '规格通过：已锁定 openai/gpt-image-2.5-sunburst 像素尺寸与高质档位',
   specTitle: 'Sunburst 付费默认规格校验',
@@ -56,6 +88,9 @@ const zh = {
   specModel: '模型',
   specSize: '像素尺寸',
   specQuality: '质量档位',
+  specPassShort: 'Sunburst 像素规格通过',
+  specWarnNoDim: '缺少像素尺寸 WxH',
+  specBadModel: '模型规格不合规',
   candidateCount: '张候选',
   overallScore: '综合分',
   noPreview: '仅元数据',
@@ -79,6 +114,26 @@ const zh = {
   gallerySearchPlaceholder: '搜索候选 ID / 提示词 / 角色…',
   galleryFilterAll: '全部状态',
   galleryNoMatch: '当前筛选条件下无视觉候选',
+  copyAgentLink: '复制 Agent 链接',
+  copyAgentUri: '仅复制 URI',
+  copiedAgentLink: '已复制 Agent 链接',
+  copyFallbackHint: '剪贴板不可用，请手动复制下方 Agent 引用：',
+  copyGuardBlocked: '脱敏守卫已拦截复制',
+  stageToAgent: '@ 注入助手',
+  stagedToAgent: '已注入悬浮助手',
+  promoteCompare2: '升格 2-up 对比',
+  promoteCompare4: '升格 4-up 对比',
+  multiCompareTitle: '多卡同步缩放对比台',
+  compareSyncZoom: '同步缩放',
+  compareClose: '关闭对比台',
+  compareRemoveCard: '移出对比',
+  targetCharacterMaster: '角色母版槽',
+  targetSceneMaster: '场景母版槽',
+  targetCompareTray: '2-up / 4-up 对比台',
+  targetAgentTray: '注入悬浮助手',
+  missingHandleBindWarn: '缺少 handle，请先执行「采纳」后再绑定为母版，或拖入镜头槽作为参考图',
+  waterfallShowAll: '展开全部 {total} 张（或切换无限画布）',
+  waterfallWindowHint: '当前瀑布流显示前 {shown}/{total} 张',
   bibleTitle: '片场连续性圣经 (Continuity Bible)',
   bibleHint: '锁定全片画幅、镜头语言、角色造型锚点与 AI 合规声明，避免跨镜头漂移。',
   bibleAspectRatio: '默认画幅',
@@ -115,7 +170,8 @@ const en: Record<keyof typeof zh, string> = {
   zoomReset: 'Fit',
   acceptCandidate: 'Accept',
   rejectCandidate: 'Reject',
-  bindMaster: 'Bind as Master',
+  bindMaster: 'Bind Character Master',
+  bindSceneMaster: 'Bind Scene Master',
   handoffAsset: 'Handoff & Refresh .muweave/',
   specValidMsg: 'Spec valid: locked to pixel WxH and high quality',
   specTitle: 'Sunburst Paid-Default Spec Check',
@@ -123,6 +179,9 @@ const en: Record<keyof typeof zh, string> = {
   specModel: 'Model',
   specSize: 'Pixel Size',
   specQuality: 'Quality',
+  specPassShort: 'Sunburst WxH valid',
+  specWarnNoDim: 'Missing pixel WxH',
+  specBadModel: 'Model spec invalid',
   candidateCount: 'candidates',
   overallScore: 'Overall',
   noPreview: 'Metadata only',
@@ -146,6 +205,26 @@ const en: Record<keyof typeof zh, string> = {
   gallerySearchPlaceholder: 'Search artifact, prompt, handle…',
   galleryFilterAll: 'All Statuses',
   galleryNoMatch: 'No candidates match this filter',
+  copyAgentLink: 'Copy link for agents',
+  copyAgentUri: 'URI only',
+  copiedAgentLink: 'Copied agent link',
+  copyFallbackHint: 'Clipboard unavailable — copy the agent reference below:',
+  copyGuardBlocked: 'Redaction guard blocked copy',
+  stageToAgent: '@ Stage to Assistant',
+  stagedToAgent: 'Staged to Floating Agent',
+  promoteCompare2: 'Compare 2-up',
+  promoteCompare4: 'Compare 4-up',
+  multiCompareTitle: 'Multi-Card Synchronized Compare',
+  compareSyncZoom: 'Sync Zoom',
+  compareClose: 'Close Compare',
+  compareRemoveCard: 'Remove',
+  targetCharacterMaster: 'Character Master',
+  targetSceneMaster: 'Scene Master',
+  targetCompareTray: '2-up / 4-up Compare',
+  targetAgentTray: 'Stage to Assistant',
+  missingHandleBindWarn: 'lacks a handle — accept first before binding as master, or drop onto a shot as reference',
+  waterfallShowAll: 'Show all {total} (or switch to Infinite)',
+  waterfallWindowHint: 'Showing {shown}/{total} in waterfall',
   bibleTitle: 'Continuity Bible',
   bibleHint: 'Lock aspect ratio, lens & lighting grammar, character anchors, and AI disclosure across shots.',
   bibleAspectRatio: 'Aspect Ratio',
@@ -179,15 +258,73 @@ export function EikonaIcon({ size = 16, active = false }: { size?: number; activ
 
 interface CandidateItem {
   artifactId: string
-  handle: string
-  uri: string
-  role: string
-  promptExcerpt: string
-  modelRef: string
+  handle?: string
+  uri?: string
+  role?: string
+  promptExcerpt?: string
+  promptSummary?: string
+  modelRef?: string
+  quality?: string
   sha256?: string
+  blobDigest?: string
+  mimeType?: string
+  mime?: string
   overallScore?: number
   width?: number
   height?: number
+  status?: string
+}
+
+interface EikonaCardData {
+  cardId: string
+  group: MuweaveElementSummaryV1
+  runId: string
+  cand: CandidateItem
+  digest?: string
+  mimeType: string
+  width?: number
+  height?: number
+  promptDisplay: string
+}
+
+interface ShotOption {
+  shotRef: string
+  sceneRef: string
+  order: number
+  episodeRef?: string
+}
+
+interface BibleAnchorDraft {
+  name: string
+  wardrobe: string
+  immutableTraits: string
+}
+
+interface BibleResponseShape {
+  visualGrammar?: {
+    aspectRatio?: string
+    lensStyle?: string
+    lightingRule?: string
+    styleDirective?: string
+  }
+  characterAnchors?: Array<{ name?: string; wardrobe?: string; immutableTraits?: string }>
+  negativeGuardrails?: string[]
+  complianceDisclosure?: string
+  revision?: string
+}
+
+interface CandidateSpecVerdict {
+  tone: MuweaveTone
+  sizeLabel: string
+  modelShort: string
+  message: string
+}
+
+const BIBLE_GET = 'project.bible.get' as string as Parameters<MuweaveRpcClient['call']>[0]
+const BIBLE_SET = 'project.bible.set' as string as Parameters<MuweaveRpcClient['call']>[0]
+
+function stopEvent(ev: SyntheticEvent): void {
+  ev.stopPropagation()
 }
 
 /** Owner scores arrive as 0–1, 0–10 or 0–100; normalise to a percentage for the meter. */
@@ -236,34 +373,129 @@ function CandidateMediaPreview({
   return <MediaPreview rpc={rpc} sha256={sha256} alt={alt} pendingLabel={t('previewPending')} emptyLabel={t('noPreview')} />
 }
 
-interface ShotOption {
-  shotRef: string
-  sceneRef: string
-  order: number
-  episodeRef?: string
+function GalleryTabPresence({ onActiveChange }: { onActiveChange: (active: boolean) => void }) {
+  useEffect(() => {
+    onActiveChange(true)
+    return () => onActiveChange(false)
+  }, [onActiveChange])
+  return null
 }
 
-interface BibleAnchorDraft {
-  name: string
-  wardrobe: string
-  immutableTraits: string
+function normalizeSafeDigest(raw?: string): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  if (!trimmed || !SHA256_REF_RE.test(trimmed)) return undefined
+  return trimmed.startsWith('sha256:') ? trimmed.toLowerCase() : `sha256:${trimmed.toLowerCase()}`
 }
 
-interface BibleResponseShape {
-  visualGrammar?: {
-    aspectRatio?: string
-    lensStyle?: string
-    lightingRule?: string
-    styleDirective?: string
+function normalizeSafeSourceRef(raw: string | undefined, fallback: string): string {
+  const candidate = typeof raw === 'string' && raw.trim() && !/\s/.test(raw.trim()) ? raw.trim() : fallback
+  return candidate
+}
+
+function buildCandidateAgentRef(
+  group: MuweaveElementSummaryV1,
+  runId: string,
+  cand: CandidateItem,
+  digest?: string,
+  width?: number,
+  height?: number,
+): MuweaveAgentRefV1 {
+  const safeDigest = normalizeSafeDigest(digest)
+  const safeTitle = cand.handle ? `${cand.artifactId} (${cand.handle})` : cand.artifactId
+  const safeRole = typeof cand.role === 'string' && cand.role.trim() && !/\s/.test(cand.role.trim()) ? cand.role.trim() : undefined
+  const safeHandle = typeof cand.handle === 'string' && cand.handle.trim() ? cand.handle.trim() : undefined
+  const safeRunId = typeof runId === 'string' && runId.trim() ? runId.trim() : undefined
+  return {
+    elementId: group.elementId,
+    owner: 'eikona',
+    sourceRef: normalizeSafeSourceRef(group.sourceRef, `eikona://runs/${safeRunId ?? group.elementId}`),
+    ...(safeDigest ? { digest: safeDigest } : {}),
+    title: safeTitle,
+    domain: 'eikona',
+    kind: 'eikona.candidate_group',
+    artifactId: cand.artifactId,
+    ...(safeRunId ? { runId: safeRunId } : {}),
+    ...(safeHandle ? { handle: safeHandle } : {}),
+    ...(safeRole ? { role: safeRole } : {}),
+    ...(typeof width === 'number' && Number.isFinite(width) && width > 0 ? { width: Math.round(width) } : {}),
+    ...(typeof height === 'number' && Number.isFinite(height) && height > 0 ? { height: Math.round(height) } : {}),
   }
-  characterAnchors?: Array<{ name?: string; wardrobe?: string; immutableTraits?: string }>
-  negativeGuardrails?: string[]
-  complianceDisclosure?: string
-  revision?: string
 }
 
-const BIBLE_GET = 'project.bible.get' as string as Parameters<MuweaveRpcClient['call']>[0]
-const BIBLE_SET = 'project.bible.set' as string as Parameters<MuweaveRpcClient['call']>[0]
+function buildMasterAgentRef(m: MuweaveElementSummaryV1, detail?: MuweaveElementV1): MuweaveAgentRefV1 {
+  const payload = (detail?.payload ?? {}) as { handle?: string; role?: string }
+  const firstBlob = detail?.mediaBlobs?.[0] ?? m.mediaBlobs?.[0]
+  const safeDigest = normalizeSafeDigest(firstBlob?.blobDigest ?? m.digest)
+  const safeHandle = typeof payload.handle === 'string' && payload.handle.trim() ? payload.handle.trim() : undefined
+  const rawRole = typeof payload.role === 'string' && payload.role.trim() ? payload.role.trim() : m.role
+  const safeRole = rawRole && !/\s/.test(rawRole) ? rawRole : undefined
+  return {
+    elementId: m.elementId,
+    owner: 'eikona',
+    sourceRef: normalizeSafeSourceRef(m.sourceRef, `eikona://assets/${m.elementId}`),
+    ...(safeDigest ? { digest: safeDigest } : {}),
+    title: m.title || m.elementId,
+    domain: 'eikona',
+    kind: m.kind,
+    ...(safeHandle ? { handle: safeHandle } : {}),
+    ...(safeRole ? { role: safeRole } : {}),
+    ...(typeof firstBlob?.width === 'number' && firstBlob.width > 0 ? { width: Math.round(firstBlob.width) } : {}),
+    ...(typeof firstBlob?.height === 'number' && firstBlob.height > 0 ? { height: Math.round(firstBlob.height) } : {}),
+  }
+}
+
+function evaluateCandidateSpec(
+  cand: CandidateItem,
+  width: number | undefined,
+  height: number | undefined,
+  t: (k: string) => string,
+): CandidateSpecVerdict {
+  const model = (cand.modelRef ?? '').trim()
+  const modelShort = model ? model.split('/').pop() ?? model : 'eikona'
+  const hasValidDims =
+    typeof width === 'number' &&
+    Number.isFinite(width) &&
+    width >= 100 &&
+    width <= 9999 &&
+    typeof height === 'number' &&
+    Number.isFinite(height) &&
+    height >= 100 &&
+    height <= 9999
+  const sizeLabel = hasValidDims ? `${Math.round(width)}×${Math.round(height)}` : '—'
+
+  if (model && (!ALLOWED_SUNBURST_MODELS.has(model) || model.includes(':'))) {
+    return { tone: 'bad', sizeLabel, modelShort, message: t('specBadModel') }
+  }
+  if (model === 'openai/gpt-image-2.5-sunburst' && cand.quality && cand.quality !== 'high') {
+    return { tone: 'bad', sizeLabel, modelShort, message: t('specBadModel') }
+  }
+  if (!hasValidDims) {
+    return { tone: 'warn', sizeLabel, modelShort, message: t('specWarnNoDim') }
+  }
+  return { tone: 'ok', sizeLabel, modelShort, message: t('specPassShort') }
+}
+
+async function fetchElementsInBatches(
+  rpc: MuweaveRpcClient,
+  summaries: readonly MuweaveElementSummaryV1[],
+  batchSize = DETAIL_FETCH_BATCH_SIZE,
+): Promise<Record<string, MuweaveElementV1>> {
+  const map: Record<string, MuweaveElementV1> = {}
+  for (let i = 0; i < summaries.length; i += batchSize) {
+    const slice = summaries.slice(i, i + batchSize)
+    const entries = await Promise.all(
+      slice.map(async (el) => {
+        const d = await rpc.call<{ element: MuweaveElementV1 }>('bundle.element.get', { elementId: el.elementId })
+        return d.ok && d.data?.element ? ([el.elementId, d.data.element] as const) : undefined
+      }),
+    )
+    for (const pair of entries) {
+      if (pair) map[pair[0]] = pair[1]
+    }
+  }
+  return map
+}
 
 export function EikonaMainPage({
   rpc,
@@ -276,9 +508,20 @@ export function EikonaMainPage({
 }) {
   const [elements, setElements] = useState<MuweaveElementSummaryV1[]>([])
   const [details, setDetails] = useState<Record<string, MuweaveElementV1>>({})
+  const [bundleMeta, setBundleMeta] = useState<{ projectId?: string; revision?: number }>({})
   const [shotOptions, setShotOptions] = useState<ShotOption[]>([])
   const [gridCols, setGridCols] = useState<2 | 4>(4)
   const [zoomed, setZoomed] = useState(false)
+  const [galleryTabActive, setGalleryTabActive] = useState(true)
+  const [galleryLayoutMode, setGalleryLayoutMode] = useState<SpatialLayoutMode>('waterfall')
+  const [waterfallShowAll, setWaterfallShowAll] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set())
+  const [focusedCardId, setFocusedCardId] = useState<string | undefined>(undefined)
+  const [compareCardIds, setCompareCardIds] = useState<string[]>([])
+  const [compareCols, setCompareCols] = useState<2 | 4>(2)
+  const [compareZoomPct, setCompareZoomPct] = useState<100 | 150 | 200>(100)
+  const [heroCopyStatus, setHeroCopyStatus] = useState<{ tone: 'ok' | 'warn' | 'bad'; text: string; fallbackText?: string } | null>(null)
+  const [copyFallbackText, setCopyFallbackText] = useState<string | null>(null)
   const [notice, setNotice] = useState<WorkspaceNotice | null>(null)
   const [specModel, setSpecModel] = useState('openai/gpt-image-2.5-sunburst')
   const [specSize, setSpecSize] = useState('1152x2048')
@@ -288,7 +531,7 @@ export function EikonaMainPage({
   const [galleryStatus, setGalleryStatus] = useState<string>('all')
   const [bindTargetByCand, setBindTargetByCand] = useState<Record<string, { shotRef: string; role: 'keyframe' | 'reference' }>>({})
   const [bindingCandId, setBindingCandId] = useState<string | null>(null)
-  const [lastBoundShot, setLastBoundShot] = useState<{ shotRef: string; artifactId: string; role: string } | null>(null)
+  const [lastBoundShot, setLastBoundShot] = useState<{ shotRef: string; artifactId: string; role: string; count?: number } | null>(null)
   const [bibleRevision, setBibleRevision] = useState<string>('')
   const [bibleAspectRatio, setBibleAspectRatio] = useState<string>('9:16')
   const [bibleLensStyle, setBibleLensStyle] = useState<string>('')
@@ -299,8 +542,18 @@ export function EikonaMainPage({
   const [bibleAnchors, setBibleAnchors] = useState<BibleAnchorDraft[]>([])
   const [bibleSaving, setBibleSaving] = useState<boolean>(false)
   const [bibleReceipt, setBibleReceipt] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
+  const loadSeqRef = useRef(0)
+  const handledFocusNonceRef = useRef(0)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   const lang = coreT('langCode')
   const covers = useProjectCovers(rpc, 3)
+  const pendingFocus = usePendingFocusRef()
 
   const applyBibleData = useCallback((bible: BibleResponseShape | undefined) => {
     if (!bible || typeof bible !== 'object') return
@@ -337,37 +590,36 @@ export function EikonaMainPage({
   }, [rpc, applyBibleData])
 
   const loadEikona = useCallback(async () => {
+    const seq = ++loadSeqRef.current
     const [res, sbRes] = await Promise.all([
-      rpc.call<{ elements: MuweaveElementSummaryV1[] }>('bundle.elements.list', { domain: 'eikona' }),
+      rpc.call<{ elements: MuweaveElementSummaryV1[]; projectId?: string; revision?: number }>('bundle.elements.list', {
+        domain: 'eikona',
+      }),
       rpc.call<{ elements: MuweaveElementSummaryV1[] }>('bundle.elements.list', { kind: 'drama.storyboard_table' }),
     ])
     await loadBible()
-    if (res.ok) {
+    if (seq !== loadSeqRef.current) return
+
+    if (res.ok && Array.isArray(res.data?.elements)) {
       setElements(res.data.elements)
-      const detailEntries = await Promise.all(
-        res.data.elements.slice(0, 12).map(async (el) => {
-          const d = await rpc.call<{ element: MuweaveElementV1 }>('bundle.element.get', { elementId: el.elementId })
-          return d.ok ? ([el.elementId, d.data.element] as const) : undefined
-        }),
-      )
-      const map: Record<string, MuweaveElementV1> = {}
-      for (const pair of detailEntries) {
-        if (pair) map[pair[0]] = pair[1]
-      }
-      setDetails(map)
+      setBundleMeta({
+        ...(typeof res.data.projectId === 'string' ? { projectId: res.data.projectId } : {}),
+        ...(typeof res.data.revision === 'number' ? { revision: res.data.revision } : {}),
+      })
+      const detailMap = await fetchElementsInBatches(rpc, res.data.elements, DETAIL_FETCH_BATCH_SIZE)
+      if (seq !== loadSeqRef.current) return
+      setDetails(detailMap)
     }
+
     if (sbRes.ok && Array.isArray(sbRes.data?.elements)) {
-      const sbDetails = await Promise.all(
-        sbRes.data.elements.slice(0, 4).map(async (sb) => {
-          const d = await rpc.call<{ element: MuweaveElementV1 }>('bundle.element.get', { elementId: sb.elementId })
-          return d.ok ? { sb, element: d.data.element } : undefined
-        }),
-      )
+      const sbDetails = await fetchElementsInBatches(rpc, sbRes.data.elements, 8)
+      if (seq !== loadSeqRef.current) return
       const opts: ShotOption[] = []
       const seen = new Set<string>()
-      for (const item of sbDetails) {
-        if (!item) continue
-        const rows = ((item.element.payload ?? {}) as { rows?: Array<{ shotRef?: string; sceneRef?: string; order?: number }> }).rows ?? []
+      for (const sb of sbRes.data.elements) {
+        const element = sbDetails[sb.elementId]
+        if (!element) continue
+        const rows = ((element.payload ?? {}) as { rows?: Array<{ shotRef?: string; sceneRef?: string; order?: number }> }).rows ?? []
         for (const row of rows) {
           if (typeof row.shotRef === 'string' && row.shotRef && !seen.has(row.shotRef)) {
             seen.add(row.shotRef)
@@ -375,18 +627,233 @@ export function EikonaMainPage({
               shotRef: row.shotRef,
               sceneRef: typeof row.sceneRef === 'string' ? row.sceneRef : '',
               order: typeof row.order === 'number' ? row.order : opts.length + 1,
-              episodeRef: item.sb.sourceRef,
+              episodeRef: sb.sourceRef,
             })
           }
         }
       }
       setShotOptions(opts)
     }
-  }, [rpc])
+  }, [rpc, loadBible])
 
   useEffect(() => {
     void loadEikona()
   }, [loadEikona])
+
+  const candidateGroups = useMemo(() => elements.filter((e) => e.kind === 'eikona.candidate_group'), [elements])
+  const masterBindings = useMemo(
+    () => elements.filter((e) => e.kind === 'eikona.master_binding' || e.kind === 'eikona.handoff'),
+    [elements],
+  )
+  const scoreCards = useMemo(() => elements.filter((e) => e.kind === 'eikona.assessment_card'), [elements])
+  const groupStatuses = useMemo(
+    () => Array.from(new Set(candidateGroups.map((g) => g.status).filter((s): s is string => Boolean(s)))),
+    [candidateGroups],
+  )
+
+  const allSpatialItems = useMemo<SpatialCanvasItem<EikonaCardData>[]>(() => {
+    const out: SpatialCanvasItem<EikonaCardData>[] = []
+    for (const group of candidateGroups) {
+      const full = details[group.elementId]
+      const payload = (full?.payload ?? {}) as { runId?: string; candidates?: CandidateItem[] }
+      const runId = payload.runId ?? group.elementId
+      const cands = Array.isArray(payload.candidates) ? payload.candidates : []
+      const blobs = full?.mediaBlobs ?? group.mediaBlobs ?? []
+      const blobByDigest = new Map<string, MuweaveMediaBlobRefV1>()
+      for (const b of blobs) {
+        if (b.blobDigest) blobByDigest.set(b.blobDigest.toLowerCase(), b)
+      }
+      cands.forEach((cand, idx) => {
+        const rawDigest = cand.sha256 || cand.blobDigest
+        const matchedBlob =
+          (rawDigest ? blobByDigest.get(rawDigest.toLowerCase()) : undefined) ??
+          (blobs.length === cands.length ? blobs[idx] : undefined)
+        const digest = rawDigest || matchedBlob?.blobDigest
+        const mimeType = cand.mimeType || cand.mime || matchedBlob?.mimeType || 'image/png'
+        const width = cand.width ?? matchedBlob?.width
+        const height = cand.height ?? matchedBlob?.height
+        const aspectRatio =
+          typeof width === 'number' && width > 0 && typeof height === 'number' && height > 0
+            ? width / height
+            : typeof matchedBlob?.aspectRatio === 'number' && matchedBlob.aspectRatio > 0
+              ? matchedBlob.aspectRatio
+              : 3 / 4
+        const cardId = `${group.elementId}::${cand.artifactId}`
+        const promptDisplay = cand.promptExcerpt ?? cand.promptSummary ?? ''
+        const agentRef = buildCandidateAgentRef(group, runId, cand, digest, width, height)
+        const subtitleParts = [
+          cand.modelRef ? cand.modelRef.split('/').pop() : '',
+          width && height ? `${Math.round(width)}×${Math.round(height)}` : '',
+          cand.role ?? '',
+          group.title,
+        ].filter(Boolean)
+        const badgeTone: MuweaveTone | undefined =
+          typeof cand.overallScore === 'number' ? scoreTone(scorePercent(cand.overallScore)) : undefined
+
+        out.push({
+          id: cardId,
+          title: cand.artifactId,
+          subtitle: subtitleParts.join(' · '),
+          aspectRatio,
+          ...(digest ? { sha256: digest } : {}),
+          mimeType,
+          ...(matchedBlob?.dominantTone ? { dominantTone: matchedBlob.dominantTone } : {}),
+          ...(idx === 0 && cands.length > 1 ? { stackCount: cands.length } : {}),
+          ...(badgeTone ? { badgeTone, badgeLabel: `${t('overallScore')}: ${cand.overallScore}` } : {}),
+          agentRef,
+          data: {
+            cardId,
+            group,
+            runId,
+            cand,
+            digest,
+            mimeType,
+            width,
+            height,
+            promptDisplay,
+          },
+        })
+      })
+    }
+    return out
+  }, [candidateGroups, details, t])
+
+  const filteredSpatialItems = useMemo(() => {
+    const q = galleryQuery.trim().toLowerCase()
+    return allSpatialItems.filter((item) => {
+      if (galleryStatus !== 'all' && item.data.group.status !== galleryStatus) return false
+      if (!q) return true
+      const { group, cand, promptDisplay } = item.data
+      return `${group.title} ${cand.artifactId} ${cand.handle ?? ''} ${promptDisplay} ${cand.role ?? ''}`
+        .toLowerCase()
+        .includes(q)
+    })
+  }, [allSpatialItems, galleryQuery, galleryStatus])
+
+  const spatialItemById = useMemo(() => {
+    const map = new Map<string, SpatialCanvasItem<EikonaCardData>>()
+    for (const it of allSpatialItems) map.set(it.id, it)
+    return map
+  }, [allSpatialItems])
+
+  // Consume reverse @ focus from Floating Agent or Workbench "Locate on Canvas"
+  useEffect(() => {
+    if (!pendingFocus) return
+    if (pendingFocus.nonce === handledFocusNonceRef.current) return
+    if (pendingFocus.roomId && pendingFocus.roomId !== EIKONA_PANEL_ID) return
+    if (allSpatialItems.length === 0) return
+
+    let targetElementId = pendingFocus.elementId
+    let targetSubRef = pendingFocus.subRef
+    if (!targetSubRef && targetElementId.includes(':')) {
+      const colonIdx = targetElementId.indexOf(':')
+      const maybeEl = targetElementId.slice(0, colonIdx)
+      const maybeSub = targetElementId.slice(colonIdx + 1)
+      if (allSpatialItems.some((it) => it.data.group.elementId === maybeEl)) {
+        targetElementId = maybeEl
+        targetSubRef = maybeSub
+      }
+    }
+
+    const matched =
+      (targetSubRef
+        ? allSpatialItems.find(
+            (it) =>
+              it.data.group.elementId === targetElementId &&
+              (it.data.cand.artifactId === targetSubRef || it.data.cand.handle === targetSubRef),
+          )
+        : undefined) ??
+      allSpatialItems.find((it) => it.data.group.elementId === targetElementId) ??
+      (targetSubRef
+        ? allSpatialItems.find((it) => it.data.cand.artifactId === targetSubRef || it.data.cand.handle === targetSubRef)
+        : undefined)
+
+    if (!matched) return
+
+    handledFocusNonceRef.current = pendingFocus.nonce
+    const visibleIdx = filteredSpatialItems.findIndex((it) => it.id === matched.id)
+    if (visibleIdx === -1) {
+      setGalleryQuery('')
+      setGalleryStatus('all')
+    }
+    if (galleryLayoutMode === 'waterfall') {
+      const targetIdx = allSpatialItems.findIndex((it) => it.id === matched.id)
+      if (targetIdx >= WATERFALL_INITIAL_WINDOW) {
+        setWaterfallShowAll(true)
+      }
+    }
+    setSelectedIds(new Set([matched.id]))
+    setFocusedCardId(undefined)
+    queueMicrotask(() => {
+      if (mountedRef.current) setFocusedCardId(matched.id)
+    })
+    consumePendingFocusRef(pendingFocus.nonce)
+  }, [allSpatialItems, filteredSpatialItems, galleryLayoutMode, pendingFocus])
+
+  const canvasItems = useMemo(() => {
+    if (galleryLayoutMode === 'infinite' || waterfallShowAll || filteredSpatialItems.length <= WATERFALL_INITIAL_WINDOW) {
+      return filteredSpatialItems
+    }
+    return filteredSpatialItems.slice(0, WATERFALL_INITIAL_WINDOW)
+  }, [filteredSpatialItems, galleryLayoutMode, waterfallShowAll])
+
+  const compareItems = useMemo(
+    () =>
+      compareCardIds
+        .map((id) => spatialItemById.get(id))
+        .filter((item): item is SpatialCanvasItem<EikonaCardData> => Boolean(item)),
+    [compareCardIds, spatialItemById],
+  )
+
+  const dropTargets = useMemo<SpatialBindDropTarget[]>(() => {
+    const targets: SpatialBindDropTarget[] = []
+    bibleAnchors.forEach((anchor, idx) => {
+      const cleanName = anchor.name.trim()
+      if (!cleanName) return
+      targets.push({
+        id: `char-anchor:${idx}`,
+        group: 'character',
+        label: cleanName,
+        subtitle: anchor.wardrobe.trim() || t('targetCharacterMaster'),
+        acceptRoles: ['character'],
+      })
+    })
+    targets.push({
+      id: 'master:character',
+      group: 'character',
+      label: t('targetCharacterMaster'),
+      acceptRoles: ['character'],
+    })
+    targets.push({
+      id: 'master:scene',
+      group: 'scene',
+      label: t('targetSceneMaster'),
+      acceptRoles: ['scene'],
+    })
+    for (const opt of shotOptions.slice(0, 8)) {
+      targets.push({
+        id: `shot:${opt.shotRef}`,
+        group: 'shot',
+        label: opt.shotRef,
+        subtitle: opt.sceneRef || opt.episodeRef,
+        acceptRoles: ['reference', 'keyframe'],
+      })
+    }
+    targets.push({
+      id: 'tray:compare',
+      group: 'compare',
+      label: t('targetCompareTray'),
+      subtitle: '2-up / 4-up',
+      maxItems: 4,
+    })
+    targets.push({
+      id: 'tray:agent',
+      group: 'agent',
+      label: t('targetAgentTray'),
+      subtitle: '@',
+    })
+    return targets
+  }, [bibleAnchors, shotOptions, t])
 
   const runControlledDecision = async (runId: string, artifactId: string, decision: 'accept' | 'reject') => {
     const idem = `eikona-${decision}-${runId}-${artifactId}`
@@ -406,20 +873,37 @@ export function EikonaMainPage({
     await loadEikona()
   }
 
-  const runControlledHandoff = async (handle: string, kind: 'bind' | 'handoff') => {
+  const runControlledHandoff = async (
+    handle: string,
+    kind: 'bind' | 'handoff',
+    role: 'character' | 'scene' = 'character',
+    targetLabel?: string,
+  ): Promise<boolean> => {
     const action = kind === 'bind' ? 'eikona.asset.bind' : 'eikona.asset.handoff'
+    const idempotencyKey =
+      role === 'character' ? `eikona-${kind}-${handle}` : `eikona-${kind}-${role}-${handle}`
     const res = await rpc.call(action, {
       handle,
-      role: 'character',
-      idempotencyKey: `eikona-${kind}-${handle}`,
+      role,
+      idempotencyKey,
     })
-    const verb = kind === 'bind' ? t('bindMaster') : t('handoffAsset')
+    const verb =
+      kind === 'bind'
+        ? targetLabel
+          ? `${t('bindMaster')} (${targetLabel})`
+          : role === 'scene'
+            ? t('bindSceneMaster')
+            : t('bindMaster')
+        : t('handoffAsset')
     setNotice(
       res.ok
         ? { tone: 'ok', text: `${handle} · ${verb} · ${t('handoffDone')}` }
         : { tone: 'bad', text: `${res.error.code}: ${res.error.message}` },
     )
-    await loadEikona()
+    if (res.ok) {
+      await loadEikona()
+    }
+    return res.ok
   }
 
   const handleSpecCheck = async () => {
@@ -437,51 +921,222 @@ export function EikonaMainPage({
     }
   }
 
-  const handleBindToShot = async (group: MuweaveElementSummaryV1, cand: CandidateItem) => {
-    const target = bindTargetByCand[cand.artifactId] ?? {
-      shotRef: shotOptions[0]?.shotRef ?? '',
-      role: 'keyframe' as const,
-    }
-    if (!target.shotRef) return
-    const opt = shotOptions.find((s) => s.shotRef === target.shotRef)
-    setBindingCandId(cand.artifactId)
+  const linkItemsToShot = async (
+    itemsToLink: readonly SpatialCanvasItem<EikonaCardData>[],
+    shotRef: string,
+    roleOverride?: 'keyframe' | 'reference',
+  ) => {
+    if (!shotRef || itemsToLink.length === 0) return
+    const opt = shotOptions.find((s) => s.shotRef === shotRef)
+    const firstCard = itemsToLink[0]!
+    setBindingCandId(firstCard.data.cand.artifactId)
+    let linkedCount = 0
+    let lastArtifactId = firstCard.data.cand.artifactId
+    let lastRole: 'keyframe' | 'reference' = roleOverride ?? (itemsToLink.length > 1 ? 'reference' : 'keyframe')
+
     try {
-      const res = await rpc.call<{ ok: true }>('shot.media.link', {
-        shotRef: target.shotRef,
-        ...(opt?.sceneRef ? { sceneRef: opt.sceneRef } : {}),
-        ...(opt?.episodeRef ? { episodeRef: opt.episodeRef } : {}),
-        role: target.role,
-        ...(cand.sha256 ? { sha256: cand.sha256 } : { elementId: group.elementId }),
-        artifactId: cand.artifactId,
-      })
-      if (!res.ok) {
-        setNotice({ tone: 'bad', text: `${res.error.code}: ${res.error.message}` })
-        return
+      for (const item of itemsToLink) {
+        const { group, cand, digest } = item.data
+        const effectiveRole: 'keyframe' | 'reference' =
+          roleOverride ?? (itemsToLink.length > 1 ? 'reference' : bindTargetByCand[cand.artifactId]?.role ?? 'keyframe')
+        const hasFullSha = Boolean(digest && SHA256_FULL_RE.test(digest))
+        const res = await rpc.call<{ ok: true }>('shot.media.link', {
+          shotRef,
+          ...(opt?.sceneRef ? { sceneRef: opt.sceneRef } : {}),
+          ...(opt?.episodeRef ? { episodeRef: opt.episodeRef } : {}),
+          role: effectiveRole,
+          ...(hasFullSha ? { sha256: digest } : { elementId: group.elementId }),
+          artifactId: cand.artifactId,
+        })
+        if (!res.ok) {
+          setNotice({ tone: 'bad', text: `${res.error.code}: ${res.error.message}` })
+          return
+        }
+        linkedCount += 1
+        lastArtifactId = cand.artifactId
+        lastRole = effectiveRole
       }
-      setLastBoundShot({ shotRef: target.shotRef, artifactId: cand.artifactId, role: target.role })
+      setLastBoundShot({ shotRef, artifactId: lastArtifactId, role: lastRole, count: linkedCount })
       setNotice({
         tone: 'ok',
-        text: `${cand.artifactId} → ${target.shotRef} (${target.role}) · ${t('boundToShotDone')}`,
+        text:
+          linkedCount > 1
+            ? `${linkedCount} ${t('candidateCount')} → ${shotRef} (${lastRole}) · ${t('boundToShotDone')}`
+            : `${lastArtifactId} → ${shotRef} (${lastRole}) · ${t('boundToShotDone')}`,
       })
     } finally {
       setBindingCandId(null)
     }
   }
 
-  const candidateGroups = elements.filter((e) => e.kind === 'eikona.candidate_group')
-  const masterBindings = elements.filter((e) => e.kind === 'eikona.master_binding' || e.kind === 'eikona.handoff')
-  const scoreCards = elements.filter((e) => e.kind === 'eikona.assessment_card')
-  const groupStatuses = useMemo(
-    () => Array.from(new Set(candidateGroups.map((g) => g.status).filter((s): s is string => Boolean(s)))),
-    [candidateGroups],
-  )
-  // Card minimum width drives the column count; zoom widens cards instead of scaling the grid.
-  const cardMin = `${(gridCols === 2 ? 18 : 11) * (zoomed ? 1.5 : 1)}rem`
+  const handleBindToShot = async (item: SpatialCanvasItem<EikonaCardData>) => {
+    const choice = bindTargetByCand[item.data.cand.artifactId] ?? {
+      shotRef: shotOptions[0]?.shotRef ?? '',
+      role: 'keyframe' as const,
+    }
+    if (!choice.shotRef) return
+    await linkItemsToShot([item], choice.shotRef, choice.role)
+  }
+
+  const handleDropBind = async (
+    droppedItems: readonly SpatialCanvasItem<EikonaCardData>[],
+    target: SpatialBindDropTarget,
+    role?: string,
+  ) => {
+    if (droppedItems.length === 0) return
+
+    if (target.group === 'character' || target.group === 'scene') {
+      const bindRole: 'character' | 'scene' = target.group === 'scene' ? 'scene' : 'character'
+      const missingHandleIds: string[] = []
+      const boundHandles: string[] = []
+      for (const item of droppedItems) {
+        const handle = item.data.cand.handle?.trim()
+        if (!handle) {
+          missingHandleIds.push(item.data.cand.artifactId)
+          continue
+        }
+        const ok = await runControlledHandoff(handle, 'bind', bindRole, target.label)
+        if (ok) boundHandles.push(handle)
+      }
+      if (missingHandleIds.length > 0 && boundHandles.length === 0) {
+        setNotice({
+          tone: 'warn',
+          text: `${missingHandleIds.join(', ')} ${t('missingHandleBindWarn')}`,
+        })
+      } else if (missingHandleIds.length > 0 && boundHandles.length > 0) {
+        setNotice({
+          tone: 'warn',
+          text: `${boundHandles.join(', ')} · ${t('handoffDone')}；${missingHandleIds.join(', ')} ${t('missingHandleBindWarn')}`,
+        })
+      }
+      return
+    }
+
+    if (target.group === 'shot') {
+      const shotRef = target.id.startsWith('shot:') ? target.id.slice(5) : target.label
+      const explicitRole =
+        droppedItems.length > 1
+          ? 'reference'
+          : role === 'keyframe'
+            ? 'keyframe'
+            : bindTargetByCand[droppedItems[0]!.data.cand.artifactId]?.role ?? 'keyframe'
+      await linkItemsToShot(droppedItems, shotRef, explicitRole)
+    }
+  }
+
+  const openMultiCompare = (picked: readonly SpatialCanvasItem<EikonaCardData>[], desiredCols?: 2 | 4) => {
+    if (picked.length === 0) return
+    const targetMax = desiredCols ?? (picked.length <= 2 ? 2 : 4)
+    const ids: string[] = []
+    const seen = new Set<string>()
+    for (const item of picked) {
+      if (ids.length >= targetMax) break
+      if (!seen.has(item.id)) {
+        seen.add(item.id)
+        ids.push(item.id)
+      }
+    }
+    // Only auto-pad with selected/sibling cards when promoting a single card (e.g. from Hero Zoom)
+    if (picked.length === 1) {
+      for (const id of selectedIds) {
+        if (ids.length >= targetMax) break
+        if (!seen.has(id) && spatialItemById.has(id)) {
+          seen.add(id)
+          ids.push(id)
+        }
+      }
+      if (ids.length < Math.min(targetMax, filteredSpatialItems.length)) {
+        const lead = picked[0]!
+        const sameGroupSiblings = filteredSpatialItems.filter(
+          (it) => it.data.group.elementId === lead.data.group.elementId && !seen.has(it.id),
+        )
+        for (const sib of sameGroupSiblings) {
+          if (ids.length >= targetMax) break
+          seen.add(sib.id)
+          ids.push(sib.id)
+        }
+        for (const other of filteredSpatialItems) {
+          if (ids.length >= targetMax) break
+          if (!seen.has(other.id)) {
+            seen.add(other.id)
+            ids.push(other.id)
+          }
+        }
+      }
+    }
+    setCompareCols(desiredCols ?? (ids.length <= 2 ? 2 : 4))
+    setCompareCardIds(ids.slice(0, 4))
+  }
+
+  const copyRefsWithFeedback = async (
+    refs: readonly MuweaveAgentRefV1[],
+    mode: 'structured' | 'uri_only' = 'structured',
+  ) => {
+    setCopyFallbackText(null)
+    const res = await copyAgentLinks(refs, {
+      mode,
+      ...(bundleMeta.projectId ? { projectId: bundleMeta.projectId } : {}),
+      ...(bundleMeta.revision !== undefined ? { revision: bundleMeta.revision } : {}),
+    })
+    if (!res.ok) {
+      setNotice({ tone: 'bad', text: `${t('copyGuardBlocked')}: ${res.reason}` })
+      return
+    }
+    if (res.fallbackRequired) {
+      setCopyFallbackText(res.text)
+      setNotice({ tone: 'warn', text: t('copyFallbackHint') })
+      return
+    }
+    setNotice({
+      tone: 'ok',
+      text: `${t('copiedAgentLink')} (${res.includedCount})`,
+    })
+  }
+
+  const stageRefsWithFeedback = (refs: readonly MuweaveAgentRefV1[]) => {
+    const staged = stageAgentRefsToFloatingAgent(refs, { lang: lang === 'en' ? 'en' : 'zh' })
+    setNotice({
+      tone: 'ok',
+      text: `${t('stagedToAgent')} (${staged.stagedCount})`,
+    })
+  }
+
   const firstGroup = candidateGroups[0]
-  const candidateTotal = candidateGroups.reduce((sum, g) => {
-    const pl = (details[g.elementId]?.payload ?? {}) as { candidates?: CandidateItem[] }
-    return sum + (pl.candidates?.length ?? 0)
-  }, 0)
+  const candidateTotal = allSpatialItems.length
+
+  const buildPinCompareNode = (item: SpatialCanvasItem<EikonaCardData>) => {
+    const { cand, digest, promptDisplay } = item.data
+    return (
+      <div className="mw-stack" data-gap="sm">
+        <CandidateMediaPreview rpc={rpc} sha256={digest} alt={cand.artifactId} t={t} />
+        <strong className="mw-dsh-code">{cand.artifactId}</strong>
+        {promptDisplay ? <p className="mw-dsh-muted">{promptDisplay}</p> : null}
+        {cand.uri ? <span className="mw-dsh-code">{cand.uri}</span> : null}
+        <div className="mw-row" data-gap="xs">
+          <button
+            type="button"
+            className="mw-dsh-btn"
+            data-size="sm"
+            data-variant="quiet"
+            onClick={() => void copyRefsWithFeedback([item.agentRef], 'structured')}
+          >
+            <Icon name="copy" />
+            <span>{t('copyAgentLink')}</span>
+          </button>
+          <button
+            type="button"
+            className="mw-dsh-btn"
+            data-size="sm"
+            data-variant="ghost"
+            onClick={() => stageRefsWithFeedback([item.agentRef])}
+          >
+            <Icon name="at" />
+            <span>{t('stageToAgent')}</span>
+          </button>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <WorkspaceShell
@@ -491,6 +1146,7 @@ export function EikonaMainPage({
       onSyncRequested={loadEikona}
       notice={notice}
       onDismissNotice={() => setNotice(null)}
+      immersiveCanvas={galleryTabActive && galleryLayoutMode === 'infinite'}
       hero={
         <RoomHero
           eyebrow={t('heroEyebrow')}
@@ -507,12 +1163,19 @@ export function EikonaMainPage({
               <PillButton
                 icon="at"
                 onClick={() =>
-                  stageItemToFloatingAgent({
-                    kind: 'element',
-                    ref: firstGroup.elementId,
-                    label: firstGroup.title,
-                    serializedLine: `[EikonaRun ref=${firstGroup.sourceRef}]`,
-                  })
+                  stageAgentRefsToFloatingAgent(
+                    [
+                      {
+                        elementId: firstGroup.elementId,
+                        owner: 'eikona',
+                        sourceRef: normalizeSafeSourceRef(firstGroup.sourceRef, `eikona://runs/${firstGroup.elementId}`),
+                        title: firstGroup.title,
+                        domain: 'eikona',
+                        kind: 'eikona.candidate_group',
+                      },
+                    ],
+                    { lang: lang === 'en' ? 'en' : 'zh' },
+                  )
                 }
               >
                 {t('referGroup')}
@@ -546,61 +1209,502 @@ export function EikonaMainPage({
           id: 'gallery',
           label: () => t('tabGallery'),
           render: ({ onPinCompare }) => {
-            if (candidateGroups.length === 0) return <EmptyState icon="image">{coreT('emptyElements')}</EmptyState>
-            const q = galleryQuery.trim().toLowerCase()
-            const filteredGroups = candidateGroups
-              .filter((g) => galleryStatus === 'all' || g.status === galleryStatus)
-              .map((group) => {
-                const full = details[group.elementId]
-                const payload = (full?.payload ?? {}) as { runId?: string; candidates?: CandidateItem[] }
-                const runId = payload.runId ?? group.elementId
-                const allCands = payload.candidates ?? []
-                const cands = q
-                  ? allCands.filter((c) =>
-                      `${group.title} ${c.artifactId} ${c.handle} ${c.promptExcerpt} ${c.role}`
-                        .toLowerCase()
-                        .includes(q),
-                    )
-                  : allCands
-                return { group, runId, cands }
-              })
-              .filter((entry) => !q || entry.cands.length > 0)
+            if (candidateGroups.length === 0) {
+              return (
+                <>
+                  <GalleryTabPresence onActiveChange={setGalleryTabActive} />
+                  <EmptyState icon="image">{coreT('emptyElements')}</EmptyState>
+                </>
+              )
+            }
+
+            const renderCardOverlay = (
+              item: SpatialCanvasItem<EikonaCardData>,
+              _ctx: { selected: boolean; density: DensityGeometry },
+            ) => {
+              const { runId, cand, width, height, promptDisplay } = item.data
+              const metaLine = [
+                cand.modelRef ? cand.modelRef.split('/').pop() : '',
+                width && height ? `${Math.round(width)}×${Math.round(height)}` : '',
+                cand.role ?? '',
+              ]
+                .filter(Boolean)
+                .join(' · ')
+
+              if (galleryLayoutMode === 'infinite') {
+                return (
+                  <div className="mw-spread">
+                    <span className="mw-dsh-muted">{metaLine || item.data.group.title}</span>
+                    {typeof cand.overallScore === 'number' ? (
+                      <span className="mw-chip" data-mono="true">
+                        {Number.isInteger(cand.overallScore) ? cand.overallScore : cand.overallScore.toFixed(1)}
+                      </span>
+                    ) : null}
+                  </div>
+                )
+              }
+
+              const bindChoice = bindTargetByCand[cand.artifactId] ?? {
+                shotRef: shotOptions[0]?.shotRef ?? '',
+                role: 'keyframe' as const,
+              }
+
+              return (
+                <div
+                  className="mw-stack"
+                  data-gap="xs"
+                  onClick={stopEvent}
+                  onPointerDown={stopEvent}
+                  onDoubleClick={stopEvent}
+                  onKeyDown={stopEvent}
+                >
+                  {metaLine ? <span className="mw-dsh-muted">{metaLine}</span> : null}
+                  {promptDisplay ? (
+                    <span className="mw-dsh-muted mw-clamp-2" title={promptDisplay}>
+                      {promptDisplay}
+                    </span>
+                  ) : null}
+                  {typeof cand.overallScore === 'number' ? (
+                    <ScoreMeter label={t('overallScore')} value={cand.overallScore} />
+                  ) : null}
+                  <div className="ek-cand-actions">
+                    <PillButton
+                      variant="primary"
+                      icon="check"
+                      onClick={() => void runControlledDecision(runId, cand.artifactId, 'accept')}
+                    >
+                      {t('acceptCandidate')}
+                    </PillButton>
+                    <PillButton onClick={() => void runControlledDecision(runId, cand.artifactId, 'reject')}>
+                      {t('rejectCandidate')}
+                    </PillButton>
+                    {cand.handle ? (
+                      <>
+                        <IconButton
+                          icon="star"
+                          size="sm"
+                          label={t('bindMaster')}
+                          onClick={() => void runControlledHandoff(cand.handle!, 'bind', 'character')}
+                        />
+                        <IconButton
+                          icon="handoff"
+                          size="sm"
+                          label={t('handoffAsset')}
+                          onClick={() => void runControlledHandoff(cand.handle!, 'handoff', 'character')}
+                        />
+                      </>
+                    ) : null}
+                    <IconButton
+                      icon="pin"
+                      size="sm"
+                      label={coreT('openCompareB')}
+                      onClick={() => onPinCompare(buildPinCompareNode(item))}
+                    />
+                    <IconButton
+                      icon="copy"
+                      size="sm"
+                      label={t('copyAgentLink')}
+                      onClick={() => void copyRefsWithFeedback([item.agentRef], 'structured')}
+                    />
+                    <IconButton
+                      icon="at"
+                      size="sm"
+                      label={coreT('insertRefChip')}
+                      onClick={() => stageRefsWithFeedback([item.agentRef])}
+                    />
+                  </div>
+                  {shotOptions.length > 0 ? (
+                    <div className="ek-bind-shot" data-eikona-bind-shot={cand.artifactId}>
+                      <select
+                        className="mw-input"
+                        aria-label={`${t('bindShotSelect')} (${cand.artifactId})`}
+                        data-bind-shot-select={cand.artifactId}
+                        value={bindChoice.shotRef}
+                        onChange={(ev) =>
+                          setBindTargetByCand((prev) => ({
+                            ...prev,
+                            [cand.artifactId]: { ...bindChoice, shotRef: ev.target.value },
+                          }))
+                        }
+                      >
+                        {shotOptions.map((opt) => (
+                          <option key={opt.shotRef} value={opt.shotRef}>
+                            {opt.shotRef}
+                            {opt.sceneRef ? ` · ${opt.sceneRef}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        className="mw-input"
+                        aria-label={`${t('bindRoleSelect')} (${cand.artifactId})`}
+                        data-bind-role-select={cand.artifactId}
+                        value={bindChoice.role}
+                        onChange={(ev) =>
+                          setBindTargetByCand((prev) => ({
+                            ...prev,
+                            [cand.artifactId]: {
+                              ...bindChoice,
+                              role: ev.target.value === 'reference' ? 'reference' : 'keyframe',
+                            },
+                          }))
+                        }
+                      >
+                        <option value="keyframe">{t('roleKeyframe')}</option>
+                        <option value="reference">{t('roleReference')}</option>
+                      </select>
+                      <button
+                        type="button"
+                        className="mw-dsh-btn"
+                        data-size="sm"
+                        data-variant="quiet"
+                        data-bind-shot-submit={cand.artifactId}
+                        disabled={bindingCandId === cand.artifactId || !bindChoice.shotRef}
+                        onClick={() => void handleBindToShot(item)}
+                      >
+                        {t('bindToShot')}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              )
+            }
+
+            const renderHeroDetail = (item: SpatialCanvasItem<EikonaCardData>, ctx: SpatialHeroDetailContext) => {
+              const { group, runId, cand, width, height, promptDisplay } = item.data
+              const spec = evaluateCandidateSpec(cand, width, height, t)
+              const bindChoice = bindTargetByCand[cand.artifactId] ?? {
+                shotRef: shotOptions[0]?.shotRef ?? '',
+                role: 'keyframe' as const,
+              }
+              return (
+                <div className="mw-stack" data-gap="md" data-eikona-hero-detail={cand.artifactId}>
+                  <div className="mw-row" data-gap="xs">
+                    <span className="mw-chip" data-mono="true" data-hero-dimensions={spec.sizeLabel}>
+                      {spec.sizeLabel}
+                    </span>
+                    <span className="mw-chip" data-mono="true">
+                      {spec.modelShort}
+                    </span>
+                    <span className="mw-status" data-tone={spec.tone} data-hero-spec-status={spec.tone}>
+                      <span className="mw-dot" />
+                      {spec.message}
+                    </span>
+                    <StatusTag status={group.status} lang={lang} />
+                  </div>
+
+                  {promptDisplay ? <p className="mw-dsh-muted">{promptDisplay}</p> : null}
+
+                  {typeof cand.overallScore === 'number' ? (
+                    <ScoreMeter label={t('overallScore')} value={cand.overallScore} />
+                  ) : null}
+
+                  <div className="ek-cand-actions">
+                    <button
+                      type="button"
+                      className="mw-dsh-btn"
+                      data-variant="primary"
+                      data-size="sm"
+                      data-hero-accept="true"
+                      onClick={() => void runControlledDecision(runId, cand.artifactId, 'accept')}
+                    >
+                      <Icon name="check" />
+                      <span>{t('acceptCandidate')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="mw-dsh-btn"
+                      data-size="sm"
+                      data-hero-reject="true"
+                      onClick={() => void runControlledDecision(runId, cand.artifactId, 'reject')}
+                    >
+                      <span>{t('rejectCandidate')}</span>
+                    </button>
+                  </div>
+
+                  <div className="mw-row" data-gap="xs">
+                    <button
+                      type="button"
+                      className="mw-dsh-btn"
+                      data-variant="quiet"
+                      data-size="sm"
+                      data-hero-bind-master="character"
+                      onClick={() => {
+                        if (!cand.handle) {
+                          setNotice({ tone: 'warn', text: `${cand.artifactId} ${t('missingHandleBindWarn')}` })
+                          return
+                        }
+                        void runControlledHandoff(cand.handle, 'bind', 'character')
+                      }}
+                    >
+                      <Icon name="star" />
+                      <span>{t('bindMaster')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="mw-dsh-btn"
+                      data-variant="ghost"
+                      data-size="sm"
+                      data-hero-bind-master="scene"
+                      onClick={() => {
+                        if (!cand.handle) {
+                          setNotice({ tone: 'warn', text: `${cand.artifactId} ${t('missingHandleBindWarn')}` })
+                          return
+                        }
+                        void runControlledHandoff(cand.handle, 'bind', 'scene')
+                      }}
+                    >
+                      <Icon name="image" />
+                      <span>{t('bindSceneMaster')}</span>
+                    </button>
+                    {cand.handle ? (
+                      <button
+                        type="button"
+                        className="mw-dsh-btn"
+                        data-variant="ghost"
+                        data-size="sm"
+                        data-hero-handoff="true"
+                        onClick={() => void runControlledHandoff(cand.handle!, 'handoff', 'character')}
+                      >
+                        <Icon name="handoff" />
+                        <span>{t('handoffAsset')}</span>
+                      </button>
+                    ) : null}
+                  </div>
+
+                  {shotOptions.length > 0 ? (
+                    <div className="ek-bind-shot" data-hero-bind-shot="true">
+                      <select
+                        className="mw-input"
+                        aria-label={`${t('bindShotSelect')} (${cand.artifactId})`}
+                        value={bindChoice.shotRef}
+                        onChange={(ev) =>
+                          setBindTargetByCand((prev) => ({
+                            ...prev,
+                            [cand.artifactId]: { ...bindChoice, shotRef: ev.target.value },
+                          }))
+                        }
+                      >
+                        {shotOptions.map((opt) => (
+                          <option key={opt.shotRef} value={opt.shotRef}>
+                            {opt.shotRef}
+                            {opt.sceneRef ? ` · ${opt.sceneRef}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        className="mw-input"
+                        aria-label={`${t('bindRoleSelect')} (${cand.artifactId})`}
+                        value={bindChoice.role}
+                        onChange={(ev) =>
+                          setBindTargetByCand((prev) => ({
+                            ...prev,
+                            [cand.artifactId]: {
+                              ...bindChoice,
+                              role: ev.target.value === 'reference' ? 'reference' : 'keyframe',
+                            },
+                          }))
+                        }
+                      >
+                        <option value="keyframe">{t('roleKeyframe')}</option>
+                        <option value="reference">{t('roleReference')}</option>
+                      </select>
+                      <button
+                        type="button"
+                        className="mw-dsh-btn"
+                        data-size="sm"
+                        data-variant="quiet"
+                        data-hero-bind-shot-submit="true"
+                        disabled={bindingCandId === cand.artifactId || !bindChoice.shotRef}
+                        onClick={() => void handleBindToShot(item)}
+                      >
+                        {t('bindToShot')}
+                      </button>
+                    </div>
+                  ) : null}
+
+                  <div className="mw-row" data-gap="xs">
+                    <button
+                      type="button"
+                      className="mw-dsh-btn"
+                      data-size="sm"
+                      data-variant="quiet"
+                      data-hero-promote-compare="2"
+                      onClick={() => {
+                        openMultiCompare([item], 2)
+                        ctx.close()
+                      }}
+                    >
+                      <Icon name="splitH" />
+                      <span>{t('promoteCompare2')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="mw-dsh-btn"
+                      data-size="sm"
+                      data-variant="ghost"
+                      data-hero-promote-compare="4"
+                      onClick={() => {
+                        openMultiCompare([item], 4)
+                        ctx.close()
+                      }}
+                    >
+                      <Icon name="splitV" />
+                      <span>{t('promoteCompare4')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="mw-dsh-btn"
+                      data-size="sm"
+                      data-variant="ghost"
+                      data-hero-pin-compare="true"
+                      onClick={() => {
+                        onPinCompare(buildPinCompareNode(item))
+                        ctx.close()
+                      }}
+                    >
+                      <Icon name="pin" />
+                      <span>{coreT('openCompareB')}</span>
+                    </button>
+                  </div>
+
+                  <div className="mw-row" data-gap="xs">
+                    <button
+                      type="button"
+                      className="mw-dsh-btn"
+                      data-size="sm"
+                      data-hero-copy-agent-link="structured"
+                      onClick={() => {
+                        void copyAgentLinks([item.agentRef], {
+                          mode: 'structured',
+                          ...(bundleMeta.projectId ? { projectId: bundleMeta.projectId } : {}),
+                          ...(bundleMeta.revision !== undefined ? { revision: bundleMeta.revision } : {}),
+                        }).then((res) => {
+                          if (!res.ok) {
+                            setHeroCopyStatus({ tone: 'bad', text: `${t('copyGuardBlocked')}: ${res.reason}` })
+                          } else if (res.fallbackRequired) {
+                            setHeroCopyStatus({ tone: 'warn', text: t('copyFallbackHint'), fallbackText: res.text })
+                          } else {
+                            setHeroCopyStatus({ tone: 'ok', text: `${t('copiedAgentLink')} (${res.includedCount})` })
+                          }
+                        })
+                      }}
+                    >
+                      <Icon name="copy" />
+                      <span>{t('copyAgentLink')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="mw-dsh-btn"
+                      data-variant="ghost"
+                      data-size="sm"
+                      data-hero-copy-agent-link="uri_only"
+                      onClick={() => {
+                        void copyAgentLinks([item.agentRef], {
+                          mode: 'uri_only',
+                          ...(bundleMeta.projectId ? { projectId: bundleMeta.projectId } : {}),
+                          ...(bundleMeta.revision !== undefined ? { revision: bundleMeta.revision } : {}),
+                        }).then((res) => {
+                          if (!res.ok) {
+                            setHeroCopyStatus({ tone: 'bad', text: `${t('copyGuardBlocked')}: ${res.reason}` })
+                          } else if (res.fallbackRequired) {
+                            setHeroCopyStatus({ tone: 'warn', text: t('copyFallbackHint'), fallbackText: res.text })
+                          } else {
+                            setHeroCopyStatus({ tone: 'ok', text: `${t('copiedAgentLink')} (${res.includedCount})` })
+                          }
+                        })
+                      }}
+                    >
+                      <Icon name="link" />
+                      <span>{t('copyAgentUri')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="mw-dsh-btn"
+                      data-variant="ghost"
+                      data-size="sm"
+                      data-hero-stage-agent="true"
+                      onClick={() => {
+                        ctx.stageToAgent()
+                        setHeroCopyStatus({ tone: 'ok', text: t('stagedToAgent') })
+                      }}
+                    >
+                      <Icon name="at" />
+                      <span>{t('stageToAgent')}</span>
+                    </button>
+                  </div>
+
+                  {heroCopyStatus ? (
+                    <div className="mw-stack" data-gap="xs" data-hero-copy-status={heroCopyStatus.tone}>
+                      <span className="mw-status" data-tone={heroCopyStatus.tone} role="status">
+                        <span className="mw-dot" />
+                        {heroCopyStatus.text}
+                      </span>
+                      {heroCopyStatus.fallbackText ? (
+                        <textarea
+                          className="mw-sc-copy-textarea"
+                          data-hero-copy-fallback="true"
+                          readOnly
+                          rows={3}
+                          value={heroCopyStatus.fallbackText}
+                          aria-label={t('copyAgentLink')}
+                          onFocus={(ev) => ev.currentTarget.select()}
+                        />
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              )
+            }
+
+            const filterControls = (
+              <div className="mw-row" data-gap="xs" data-eikona-gallery-filter="true">
+                <input
+                  type="search"
+                  className="mw-input"
+                  aria-label={t('gallerySearchPlaceholder')}
+                  placeholder={t('gallerySearchPlaceholder')}
+                  data-eikona-search="true"
+                  value={galleryQuery}
+                  onChange={(ev) => setGalleryQuery(ev.target.value)}
+                />
+                <select
+                  className="mw-input"
+                  aria-label={t('galleryFilterAll')}
+                  data-eikona-status-filter="true"
+                  value={galleryStatus}
+                  onChange={(ev) => setGalleryStatus(ev.target.value)}
+                >
+                  <option value="all">{t('galleryFilterAll')}</option>
+                  {groupStatuses.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+                <span className="mw-chip" data-mono="true" data-eikona-candidate-total={filteredSpatialItems.length}>
+                  {`${filteredSpatialItems.length} ${t('candidateCount')}`}
+                </span>
+              </div>
+            )
+
+            const waterfallEffectiveCols = zoomed ? 2 : gridCols
 
             return (
-              <div className="mw-stack" data-gap="lg">
-                <div className="dr-filter-bar mw-spread" data-eikona-gallery-filter="true">
-                  <div className="mw-row" data-gap="xs">
-                    <input
-                      type="search"
-                      className="mw-input"
-                      aria-label={t('gallerySearchPlaceholder')}
-                      placeholder={t('gallerySearchPlaceholder')}
-                      data-eikona-search="true"
-                      value={galleryQuery}
-                      onChange={(ev) => setGalleryQuery(ev.target.value)}
-                    />
-                    <select
-                      className="mw-input"
-                      aria-label={t('galleryFilterAll')}
-                      data-eikona-status-filter="true"
-                      value={galleryStatus}
-                      onChange={(ev) => setGalleryStatus(ev.target.value)}
-                    >
-                      <option value="all">{t('galleryFilterAll')}</option>
-                      {groupStatuses.map((st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
+              <div
+                className={galleryLayoutMode === 'infinite' ? 'mw-sc-root' : 'mw-stack'}
+                data-gap={galleryLayoutMode === 'infinite' ? undefined : 'md'}
+                data-eikona-compare-grid={String(gridCols)}
+                data-eikona-gallery-mode={galleryLayoutMode}
+              >
+                <GalleryTabPresence onActiveChange={setGalleryTabActive} />
                 {lastBoundShot ? (
                   <div className="mw-dsh-card mw-spread" data-flat="true" data-eikona-bind-receipt="true" role="status">
                     <span className="mw-dsh-muted">
-                      {lastBoundShot.artifactId} → <code className="mw-dsh-code">{lastBoundShot.shotRef}</code> (
-                      {lastBoundShot.role}) · {t('boundToShotDone')}
+                      {lastBoundShot.count && lastBoundShot.count > 1
+                        ? `${lastBoundShot.count} ${t('candidateCount')} (${lastBoundShot.artifactId})`
+                        : lastBoundShot.artifactId}{' '}
+                      → <code className="mw-dsh-code">{lastBoundShot.shotRef}</code> ({lastBoundShot.role}) ·{' '}
+                      {t('boundToShotDone')}
                     </span>
                     <button
                       type="button"
@@ -615,159 +1719,214 @@ export function EikonaMainPage({
                   </div>
                 ) : null}
 
-                {filteredGroups.length === 0 ? (
-                  <EmptyState icon="image">{t('galleryNoMatch')}</EmptyState>
-                ) : (
-                  filteredGroups.map(({ group, runId, cands }) => (
-                    <section key={group.elementId} className="mw-stack">
-                      <SectionHead
-                        title={group.title}
-                        meta={`${cands.length} ${t('candidateCount')}`}
-                        actions={<StatusTag status={group.status} lang={lang} />}
+                {copyFallbackText ? (
+                  <div className="mw-sc-copy-feedback" data-copy-kind="fallback" role="dialog" aria-label={t('copyAgentLink')}>
+                    <div className="mw-spread">
+                      <span>{t('copyFallbackHint')}</span>
+                      <IconButton
+                        icon="close"
+                        size="sm"
+                        label={coreT('dismissNotice')}
+                        onClick={() => setCopyFallbackText(null)}
                       />
-                      <Masonry min={cardMin} data-eikona-compare-grid={String(gridCols)}>
-                        {cands.map((cand) => {
-                          const bindChoice = bindTargetByCand[cand.artifactId] ?? {
-                            shotRef: shotOptions[0]?.shotRef ?? '',
-                            role: 'keyframe' as const,
-                          }
-                          return (
-                            <MediaCard
-                              key={cand.artifactId}
-                              ratio={cand.width && cand.height ? `${cand.width} / ${cand.height}` : '3 / 4'}
-                              media={<CandidateMediaPreview rpc={rpc} sha256={cand.sha256} alt={cand.artifactId} t={t} />}
-                              title={cand.artifactId}
-                              meta={[cand.modelRef.split('/').pop(), cand.width && cand.height ? `${cand.width}×${cand.height}` : '', cand.role]
-                                .filter(Boolean)
-                                .join(' · ')}
-                              actions={
-                                <>
-                                  {cand.handle ? (
-                                    <>
-                                      <IconButton
-                                        icon="star"
-                                        size="sm"
-                                        label={t('bindMaster')}
-                                        onClick={() => void runControlledHandoff(cand.handle, 'bind')}
-                                      />
-                                      <IconButton
-                                        icon="handoff"
-                                        size="sm"
-                                        label={t('handoffAsset')}
-                                        onClick={() => void runControlledHandoff(cand.handle, 'handoff')}
-                                      />
-                                    </>
-                                  ) : null}
-                                  <IconButton
-                                    icon="pin"
-                                    size="sm"
-                                    label={coreT('openCompareB')}
-                                    onClick={() =>
-                                      onPinCompare(
-                                        <div className="mw-stack" data-gap="sm">
-                                          <CandidateMediaPreview rpc={rpc} sha256={cand.sha256} alt={cand.artifactId} t={t} />
-                                          <strong className="mw-dsh-code">{cand.artifactId}</strong>
-                                          <p className="mw-dsh-muted">{cand.promptExcerpt}</p>
-                                          <span className="mw-dsh-code">{cand.uri}</span>
-                                        </div>,
-                                      )
-                                    }
-                                  />
-                                  <IconButton
-                                    icon="at"
-                                    size="sm"
-                                    label={coreT('insertRefChip')}
-                                    onClick={() =>
-                                      stageItemToFloatingAgent({
-                                        kind: 'element',
-                                        ref: `${group.elementId}:${cand.artifactId}`,
-                                        label: `${group.title}/${cand.artifactId}`,
-                                        serializedLine: `[EikonaArtifact run=${runId} artifact=${cand.artifactId} uri=${cand.uri}]`,
-                                      })
-                                    }
-                                  />
-                                </>
-                              }
-                            >
-                              {cand.promptExcerpt ? (
-                                <span className="mw-dsh-muted mw-clamp-2" title={cand.promptExcerpt}>
-                                  {cand.promptExcerpt}
-                                </span>
+                    </div>
+                    <textarea
+                      className="mw-sc-copy-textarea"
+                      readOnly
+                      rows={3}
+                      value={copyFallbackText}
+                      aria-label={t('copyAgentLink')}
+                      onFocus={(ev) => ev.currentTarget.select()}
+                    />
+                  </div>
+                ) : null}
+
+                {compareItems.length > 0 ? (
+                  <section
+                    className="mw-dsh-card mw-stack"
+                    data-gap="sm"
+                    data-eikona-multi-compare="true"
+                    data-compare-layout={String(compareCols)}
+                    data-compare-zoom={String(compareZoomPct)}
+                    aria-label={t('multiCompareTitle')}
+                  >
+                    <div className="mw-spread">
+                      <div className="mw-row" data-gap="xs">
+                        <strong className="mw-title">{t('multiCompareTitle')}</strong>
+                        <span className="mw-chip" data-mono="true">
+                          {`${compareItems.length} ${t('candidateCount')}`}
+                        </span>
+                      </div>
+                      <div className="mw-row" data-gap="xs">
+                        <Segmented<'2' | '4'>
+                          label={t('gridLabel')}
+                          value={String(compareCols) as '2' | '4'}
+                          onChange={(v) => setCompareCols(v === '2' ? 2 : 4)}
+                          options={[
+                            { value: '2', label: t('compare2Up') },
+                            { value: '4', label: t('compare4Up') },
+                          ]}
+                        />
+                        <button
+                          type="button"
+                          className="mw-dsh-btn"
+                          data-size="sm"
+                          data-variant="ghost"
+                          data-compare-zoom-btn="true"
+                          onClick={() => setCompareZoomPct((z) => (z === 100 ? 150 : z === 150 ? 200 : 100))}
+                        >
+                          <Icon name={compareZoomPct === 100 ? 'zoomIn' : 'zoomOut'} />
+                          <span>{`${t('compareSyncZoom')} ${compareZoomPct}%`}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="mw-dsh-btn"
+                          data-size="sm"
+                          data-variant="quiet"
+                          data-compare-copy-links="true"
+                          onClick={() => void copyRefsWithFeedback(compareItems.map((it) => it.agentRef), 'structured')}
+                        >
+                          <Icon name="copy" />
+                          <span>{t('copyAgentLink')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="mw-dsh-btn"
+                          data-size="sm"
+                          data-variant="ghost"
+                          data-compare-stage-agent="true"
+                          onClick={() => stageRefsWithFeedback(compareItems.map((it) => it.agentRef))}
+                        >
+                          <Icon name="at" />
+                          <span>{t('stageToAgent')}</span>
+                        </button>
+                        <IconButton
+                          icon="close"
+                          size="sm"
+                          label={t('compareClose')}
+                          data-compare-close="true"
+                          onClick={() => setCompareCardIds([])}
+                        />
+                      </div>
+                    </div>
+
+                    <div
+                      className="mw-sc-waterfall"
+                      data-columns={String(compareCols)}
+                      style={{
+                        gridTemplateColumns:
+                          compareCols === 2 ? 'repeat(2, minmax(0, 1fr))' : 'repeat(4, minmax(0, 1fr))',
+                      }}
+                    >
+                      {compareItems.map((item) => {
+                        const { runId, cand, digest, width, height } = item.data
+                        const spec = evaluateCandidateSpec(cand, width, height, t)
+                        return (
+                          <article
+                            key={item.id}
+                            className="mw-dsh-card mw-stack"
+                            data-gap="xs"
+                            data-eikona-compare-card={cand.artifactId}
+                          >
+                            <CandidateMediaPreview rpc={rpc} sha256={digest} alt={cand.artifactId} t={t} />
+                            <div className="mw-spread">
+                              <strong className="mw-dsh-code">{cand.artifactId}</strong>
+                              <span className="mw-chip" data-mono="true">
+                                {spec.sizeLabel}
+                              </span>
+                            </div>
+                            {typeof cand.overallScore === 'number' ? (
+                              <ScoreMeter label={t('overallScore')} value={cand.overallScore} />
+                            ) : null}
+                            <div className="ek-cand-actions">
+                              <PillButton
+                                variant="primary"
+                                icon="check"
+                                onClick={() => void runControlledDecision(runId, cand.artifactId, 'accept')}
+                              >
+                                {t('acceptCandidate')}
+                              </PillButton>
+                              <PillButton onClick={() => void runControlledDecision(runId, cand.artifactId, 'reject')}>
+                                {t('rejectCandidate')}
+                              </PillButton>
+                              {cand.handle ? (
+                                <IconButton
+                                  icon="star"
+                                  size="sm"
+                                  label={t('bindMaster')}
+                                  onClick={() => void runControlledHandoff(cand.handle!, 'bind', 'character')}
+                                />
                               ) : null}
-                              {typeof cand.overallScore === 'number' ? (
-                                <ScoreMeter label={t('overallScore')} value={cand.overallScore} />
-                              ) : null}
-                              <div className="ek-cand-actions">
-                                <PillButton
-                                  variant="primary"
-                                  icon="check"
-                                  onClick={() => void runControlledDecision(runId, cand.artifactId, 'accept')}
-                                >
-                                  {t('acceptCandidate')}
-                                </PillButton>
-                                <PillButton onClick={() => void runControlledDecision(runId, cand.artifactId, 'reject')}>
-                                  {t('rejectCandidate')}
-                                </PillButton>
-                              </div>
-                              {shotOptions.length > 0 ? (
-                                <div className="ek-bind-shot" data-eikona-bind-shot={cand.artifactId}>
-                                  <select
-                                    className="mw-input"
-                                    aria-label={`${t('bindShotSelect')} (${cand.artifactId})`}
-                                    data-bind-shot-select={cand.artifactId}
-                                    value={bindChoice.shotRef}
-                                    onChange={(ev) =>
-                                      setBindTargetByCand((prev) => ({
-                                        ...prev,
-                                        [cand.artifactId]: { ...bindChoice, shotRef: ev.target.value },
-                                      }))
-                                    }
-                                  >
-                                    {shotOptions.map((opt) => (
-                                      <option key={opt.shotRef} value={opt.shotRef}>
-                                        {opt.shotRef}
-                                        {opt.sceneRef ? ` · ${opt.sceneRef}` : ''}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <select
-                                    className="mw-input"
-                                    aria-label={`${t('bindRoleSelect')} (${cand.artifactId})`}
-                                    data-bind-role-select={cand.artifactId}
-                                    value={bindChoice.role}
-                                    onChange={(ev) =>
-                                      setBindTargetByCand((prev) => ({
-                                        ...prev,
-                                        [cand.artifactId]: {
-                                          ...bindChoice,
-                                          role: ev.target.value === 'reference' ? 'reference' : 'keyframe',
-                                        },
-                                      }))
-                                    }
-                                  >
-                                    <option value="keyframe">{t('roleKeyframe')}</option>
-                                    <option value="reference">{t('roleReference')}</option>
-                                  </select>
-                                  <button
-                                    type="button"
-                                    className="mw-dsh-btn"
-                                    data-size="sm"
-                                    data-variant="quiet"
-                                    data-bind-shot-submit={cand.artifactId}
-                                    disabled={bindingCandId === cand.artifactId || !bindChoice.shotRef}
-                                    onClick={() => void handleBindToShot(group, cand)}
-                                  >
-                                    {t('bindToShot')}
-                                  </button>
-                                </div>
-                              ) : null}
-                            </MediaCard>
-                          )
-                        })}
-                      </Masonry>
-                    </section>
-                  ))
-                )}
+                              <IconButton
+                                icon="pin"
+                                size="sm"
+                                label={coreT('openCompareB')}
+                                onClick={() => onPinCompare(buildPinCompareNode(item))}
+                              />
+                              <IconButton
+                                icon="close"
+                                size="sm"
+                                label={t('compareRemoveCard')}
+                                onClick={() => setCompareCardIds((prev) => prev.filter((id) => id !== item.id))}
+                              />
+                            </div>
+                          </article>
+                        )
+                      })}
+                    </div>
+                  </section>
+                ) : null}
+
+                <SpatialCanvas<EikonaCardData>
+                  items={canvasItems}
+                  rpc={rpc}
+                  t={coreT}
+                  storageKey={SPATIAL_STORAGE_KEY}
+                  mode={galleryLayoutMode}
+                  onModeChange={setGalleryLayoutMode}
+                  selectedIds={selectedIds}
+                  onSelectionChange={setSelectedIds}
+                  focusItemId={focusedCardId}
+                  projectId={bundleMeta.projectId}
+                  revision={bundleMeta.revision}
+                  waterfallColumns={waterfallEffectiveCols}
+                  dropTargets={dropTargets}
+                  onDropBind={handleDropBind}
+                  onStageToAgent={(picked) => stageRefsWithFeedback(picked.map((p) => p.agentRef))}
+                  onOpenCompare={(picked) => openMultiCompare(picked)}
+                  onOpenHero={(item) => {
+                    setHeroCopyStatus(null)
+                    if (item.sha256) {
+                      void getSharedSpatialMediaQueue(rpc).requestUrl(item.sha256, item.mimeType ?? 'image/png')
+                    }
+                  }}
+                  renderCardOverlay={renderCardOverlay}
+                  renderHeroDetail={renderHeroDetail}
+                  extraToolbarActions={filterControls}
+                  emptyLabel={t('galleryNoMatch')}
+                />
+
+                {galleryLayoutMode === 'waterfall' &&
+                !waterfallShowAll &&
+                filteredSpatialItems.length > WATERFALL_INITIAL_WINDOW ? (
+                  <div className="mw-dsh-card mw-spread" data-flat="true">
+                    <span className="mw-dsh-muted">
+                      {t('waterfallWindowHint')
+                        .replace('{shown}', String(canvasItems.length))
+                        .replace('{total}', String(filteredSpatialItems.length))}
+                    </span>
+                    <button
+                      type="button"
+                      className="mw-dsh-btn"
+                      data-size="sm"
+                      data-variant="quiet"
+                      data-eikona-waterfall-show-all="true"
+                      onClick={() => setWaterfallShowAll(true)}
+                    >
+                      {t('waterfallShowAll').replace('{total}', String(filteredSpatialItems.length))}
+                    </button>
+                  </div>
+                ) : null}
               </div>
             )
           },
@@ -1036,16 +2195,43 @@ export function EikonaMainPage({
                   <EmptyState icon="star">{coreT('emptyElements')}</EmptyState>
                 ) : (
                   <div className="mw-grid-auto" style={{ '--mw-card-min': '16rem' } as CSSProperties}>
-                    {masterBindings.map((m) => (
-                      <article key={m.elementId} className="mw-dsh-card">
-                        <div className="mw-spread">
-                          <span className="mw-title">{m.title}</span>
-                          <StatusTag status={m.status} lang={lang} />
-                        </div>
-                        {m.subtitle ? <span className="mw-dsh-muted">{m.subtitle}</span> : null}
-                        <code className="mw-dsh-code mw-dsh-muted">{m.sourceRef}</code>
-                      </article>
-                    ))}
+                    {masterBindings.map((m) => {
+                      const masterRef = buildMasterAgentRef(m, details[m.elementId])
+                      return (
+                        <article key={m.elementId} className="mw-dsh-card mw-stack" data-gap="xs" data-master-card={m.elementId}>
+                          <div className="mw-spread">
+                            <span className="mw-title">{m.title}</span>
+                            <StatusTag status={m.status} lang={lang} />
+                          </div>
+                          {m.subtitle ? <span className="mw-dsh-muted">{m.subtitle}</span> : null}
+                          <code className="mw-dsh-code mw-dsh-muted">{m.sourceRef}</code>
+                          <div className="mw-row" data-gap="xs">
+                            <button
+                              type="button"
+                              className="mw-dsh-btn"
+                              data-size="sm"
+                              data-variant="quiet"
+                              data-master-copy-agent-link={m.elementId}
+                              onClick={() => void copyRefsWithFeedback([masterRef], 'structured')}
+                            >
+                              <Icon name="copy" />
+                              <span>{t('copyAgentLink')}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="mw-dsh-btn"
+                              data-size="sm"
+                              data-variant="ghost"
+                              data-master-stage-agent={m.elementId}
+                              onClick={() => stageRefsWithFeedback([masterRef])}
+                            >
+                              <Icon name="at" />
+                              <span>{t('stageToAgent')}</span>
+                            </button>
+                          </div>
+                        </article>
+                      )
+                    })}
                   </div>
                 )}
               </div>

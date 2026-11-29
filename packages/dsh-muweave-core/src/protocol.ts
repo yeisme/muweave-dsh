@@ -3,14 +3,19 @@
  * Zero Node.js imports — shared between host half and client half.
  */
 import type {
+  AgentRefsClipboardResult,
+  MuweaveAgentRefV1,
   MuweaveDomain,
   MuweaveElementFilter,
   MuweaveElementKind,
   MuweaveElementSummaryV1,
   MuweaveElementV1,
   MuweaveIndexV1,
+  MuweaveMediaBlobRefV1,
+  MuweaveOklchToneV1,
   MuweaveSourceOwner,
   OwnerReadinessState,
+  ParsedAgentRefUriV1,
 } from '@yeisme/muweave-bundle/consumer'
 import { findPlaintextCredential } from '@yeisme/muweave-bundle/consumer'
 import { CAPABILITY_RPC_ACTIONS } from './capability-protocol'
@@ -128,7 +133,9 @@ export const RPC_ACTIONS = [
   'bundle.sync',
   'bundle.elements.list',
   'bundle.element.get',
+  'bundle.refs.resolve',
   'media.token.issue',
+  'media.token.issue_batch',
   'eikona.spec.validate',
   'eikona.feedback.decide',
   'eikona.asset.bind',
@@ -870,14 +877,89 @@ export interface ShotReviewBatchResultV1 {
   failedCount: number
 }
 
+export interface MediaTokenGrantV1 {
+  token: string
+  url: string
+  expiresInMs: number
+}
+
+export interface MediaTokenBatchItemInputV1 {
+  blobDigest: string
+  mimeType?: string
+}
+
+export interface MediaTokenBatchResultV1 {
+  grants: Record<string, MediaTokenGrantV1>
+  missing: string[]
+}
+
+export interface ResolvedAgentRefSubItemV1 {
+  kind: 'eikona_candidate' | 'eikona_handoff' | 'drama_asset' | 'drama_shot' | 'element'
+  artifactId?: string
+  runId?: string
+  handle?: string
+  assetRef?: string
+  shotRef?: string
+  sceneRef?: string
+  role?: string
+  status?: string
+  sha256?: string
+  width?: number
+  height?: number
+  aspectRatio?: number
+  overallScore?: number
+  modelRef?: string
+  versionRef?: string
+  parsedVersion?: number
+}
+
+export interface ResolvedAgentRefV1 {
+  rawUri: string
+  elementId: string
+  domain: MuweaveDomain
+  kind: MuweaveElementKind
+  title: string
+  subtitle?: string
+  owner: MuweaveSourceOwner
+  sourceRef: string
+  sourceRevision?: string
+  status: string
+  stale?: boolean
+  digest: string
+  mediaBlobs?: MuweaveMediaBlobRefV1[]
+  subItem?: ResolvedAgentRefSubItemV1
+  linkedShots?: string[]
+  fourAxes?: {
+    scaenaAdmission: string
+    subjectFreeze: string
+    productionAcceptance: string
+    currentUsability: string
+  }
+}
+
+export interface UnresolvedAgentRefV1 {
+  rawUri: string
+  reason: string
+}
+
+export interface BundleRefsResolveResultV1 {
+  resolved: ResolvedAgentRefV1[]
+  unresolved: UnresolvedAgentRefV1[]
+}
+
 export type {
+  AgentRefsClipboardResult,
+  MuweaveAgentRefV1,
   MuweaveDomain,
   MuweaveElementFilter,
   MuweaveElementKind,
   MuweaveElementSummaryV1,
   MuweaveElementV1,
   MuweaveIndexV1,
+  MuweaveMediaBlobRefV1,
+  MuweaveOklchToneV1,
   MuweaveSourceOwner,
   OwnerReadinessState,
+  ParsedAgentRefUriV1,
 }
 export * from './capability-protocol'

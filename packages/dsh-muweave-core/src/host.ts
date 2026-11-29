@@ -10,8 +10,10 @@ import {
   casBlobPath,
   defaultCliRunner,
   filterElements,
+  findPlaintextCredential,
   isSha256Digest,
   muweaveRoot,
+  parseAgentRefUris,
   putCasBlob,
   readBundleIndexFromDisk,
   readBundleManifestFromDisk,
@@ -24,6 +26,7 @@ import {
   validateEikonaGenerationSpec,
   type BindingTargetKind,
   type CliRunner,
+  type MuweaveElementV1,
 } from '@yeisme/muweave-bundle'
 import {
   MUWEAVE_MEDIA_PATH,
@@ -33,17 +36,23 @@ import {
   stampHost,
   validateIncomingRpcBody,
   type AllowlistedCliCardDefV1,
+  type BundleRefsResolveResultV1,
   type DiagnosisFindingV1,
   type DiagnosisReportV1,
+  type MediaTokenBatchResultV1,
+  type MediaTokenGrantV1,
   type MuweaveDomain,
   type MuweaveElementKind,
   type MuweaveSourceOwner,
   type OperationRecordView,
+  type ResolvedAgentRefSubItemV1,
+  type ResolvedAgentRefV1,
   type RpcEnvelope,
   type TemplateCatalogEntryV1,
   type TimingProjectionSnapshotV1,
   type TimingSpanProjectionV1,
   type TimingSpanStatus,
+  type UnresolvedAgentRefV1,
   type WorkspaceSummaryView,
 } from './protocol'
 import { CapabilityService } from './capabilities/service'
@@ -233,6 +242,39 @@ const BINDING_TARGETS = new Set<BindingTargetKind>([
   'auctra-scene', 'scaena-episode', 'scaena-breakdown', 'scaena-edit-session',
 ])
 const MEDIA_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'audio/wav', 'audio/mpeg', 'audio/ogg', 'video/mp4', 'video/webm'])
+const MEDIA_BATCH_MAX_ITEMS = 64
+const REFS_RESOLVE_MAX_ITEMS = 64
+const FORBIDDEN_URI_TOKEN_RE = /(?:\/api\/muweave-dsh\/media\b|[?&]token=|\btoken=[A-Za-z0-9._~-]{4,})/i
+
+function sanitizeUnresolvedUri(raw: string): string {
+  if (!raw.trim()) return '[empty-uri]'
+  if (findPlaintextCredential(raw) || FORBIDDEN_URI_TOKEN_RE.test(raw)) return '[redacted-uri]'
+  const stripped = stripHostPaths(raw).slice(0, 200)
+  if (findPlaintextCredential(stripped) || FORBIDDEN_URI_TOKEN_RE.test(stripped)) return '[redacted-uri]'
+  return stripped || '[empty-uri]'
+}
+
+function matchesSha256Prefix(full: string | undefined, query: string | undefined): boolean {
+  if (!full || !query) return false
+  const normFull = full.replace(/^sha256:/i, '').toLowerCase()
+  const normQuery = query.replace(/^sha256:/i, '').toLowerCase()
+  if (!normQuery || normQuery.length < 12) return false
+  return normFull === normQuery || normFull.startsWith(normQuery)
+}
+
+function sanitizeMediaBlobsForRef(blobs: MuweaveElementV1['mediaBlobs']): MuweaveElementV1['mediaBlobs'] {
+  if (!Array.isArray(blobs) || blobs.length === 0) return undefined
+  return blobs.map((b) => ({
+    blobDigest: b.blobDigest,
+    mimeType: b.mimeType,
+    role: b.role,
+    ...(typeof b.width === 'number' ? { width: b.width } : {}),
+    ...(typeof b.height === 'number' ? { height: b.height } : {}),
+    ...(typeof b.aspectRatio === 'number' ? { aspectRatio: b.aspectRatio } : {}),
+    ...(b.dominantTone ? { dominantTone: { l: b.dominantTone.l, c: b.dominantTone.c, h: b.dominantTone.h } } : {}),
+    ...(b.label ? { label: stripHostPaths(b.label) } : {}),
+  }))
+}
 const OPERATION_STATUSES = new Set([
   'queued', 'running', 'waiting_approval', 'waiting_for_human', 'completed', 'failed',
   'cancelled', 'timeout', 'unknown', 'reconcile_required',
@@ -1078,6 +1120,293 @@ export class CreatorHostService {
         return rpcOk(this.generation, { element })
       }
 
+      case 'bundle.refs.resolve': {
+        const ws = this.resolveWorkspace(payload.workspaceId)
+        if (payload.uris !== undefined && (!Array.isArray(payload.uris) || payload.uris.some((u) => typeof u !== 'string'))) {
+          return rpcFail(this.generation, 'muweave/invalid_payload', 'uris must be an array of strings', { retryable: false })
+        }
+        if (payload.text !== undefined && typeof payload.text !== 'string') {
+          return rpcFail(this.generation, 'muweave/invalid_payload', 'text must be a string', { retryable: false })
+        }
+        const rawUris = (payload.uris as string[] | undefined) ?? []
+        const rawText = (payload.text as string | undefined) ?? ''
+
+        const unresolved: UnresolvedAgentRefV1[] = []
+        const seenRawUris = new Set<string>()
+        const orderedItems: Array<
+          | { kind: 'invalid'; entry: UnresolvedAgentRefV1 }
+          | { kind: 'parsed'; parsed: ReturnType<typeof parseAgentRefUris>[number] }
+        > = []
+
+        for (const item of rawUris) {
+          const parsedList = parseAgentRefUris(item)
+          if (parsedList.length === 0) {
+            orderedItems.push({ kind: 'invalid', entry: { rawUri: sanitizeUnresolvedUri(item), reason: 'invalid_or_unsafe_uri' } })
+            continue
+          }
+          for (const parsed of parsedList) {
+            if (!seenRawUris.has(parsed.rawUri)) {
+              seenRawUris.add(parsed.rawUri)
+              orderedItems.push({ kind: 'parsed', parsed })
+            }
+          }
+        }
+        if (rawText) {
+          for (const parsed of parseAgentRefUris(rawText)) {
+            if (!seenRawUris.has(parsed.rawUri)) {
+              seenRawUris.add(parsed.rawUri)
+              orderedItems.push({ kind: 'parsed', parsed })
+            }
+          }
+        }
+
+        if (orderedItems.length > REFS_RESOLVE_MAX_ITEMS) {
+          return rpcFail(
+            this.generation,
+            'muweave/batch_limit_exceeded',
+            `bundle.refs.resolve accepts at most ${REFS_RESOLVE_MAX_ITEMS} references per request`,
+            { retryable: false },
+          )
+        }
+
+        const resolved: ResolvedAgentRefV1[] = []
+        const hasAnyParsed = orderedItems.some((item) => item.kind === 'parsed')
+        if (!hasAnyParsed) {
+          for (const item of orderedItems) {
+            if (item.kind === 'invalid') unresolved.push(item.entry)
+          }
+          const result: BundleRefsResolveResultV1 = { resolved, unresolved }
+          return rpcOk(this.generation, result)
+        }
+
+        let shotMedia: Array<{ shotRef: string; sha256?: string; elementId?: string; artifactId?: string }> = []
+        try {
+          const manifest = await readBundleManifestFromDisk(ws.dir)
+          shotMedia = manifest.bindings.shotMedia ?? []
+        } catch (err) {
+          if (err instanceof BundleValidationError && err.code === 'bundle_not_initialized') {
+            for (const item of orderedItems) {
+              if (item.kind === 'invalid') unresolved.push(item.entry)
+              else unresolved.push({ rawUri: item.parsed.rawUri, reason: 'bundle_not_initialized' })
+            }
+            const result: BundleRefsResolveResultV1 = { resolved, unresolved }
+            return rpcOk(this.generation, result)
+          }
+          throw err
+        }
+
+        const elementCache = new Map<string, MuweaveElementV1 | null>()
+        const loadElement = async (elementId: string): Promise<MuweaveElementV1 | null> => {
+          if (elementCache.has(elementId)) return elementCache.get(elementId)!
+          try {
+            const el = await readElementFromDisk(ws.dir, elementId)
+            elementCache.set(elementId, el)
+            return el
+          } catch {
+            elementCache.set(elementId, null)
+            return null
+          }
+        }
+
+        for (const item of orderedItems) {
+          if (item.kind === 'invalid') {
+            unresolved.push(item.entry)
+            continue
+          }
+          const parsed = item.parsed
+          const el = await loadElement(parsed.elementId)
+          if (!el) {
+            unresolved.push({ rawUri: parsed.rawUri, reason: 'element_not_found' })
+            continue
+          }
+
+          let subItem: ResolvedAgentRefSubItemV1 | undefined
+          let fourAxes: ResolvedAgentRefV1['fourAxes']
+          const linkedShotSet = new Set<string>()
+          const elPayload = (el.payload ?? {}) as Record<string, unknown>
+          let missingSubItem = false
+
+          if (el.kind === 'eikona.candidate_group') {
+            const candidates = Array.isArray(elPayload.candidates) ? (elPayload.candidates as Array<Record<string, unknown>>) : []
+            const hasSubSelector = Boolean(parsed.artifactId || parsed.handle || parsed.sha256)
+            if (hasSubSelector) {
+              const matched = candidates.find((c) => {
+                if (parsed.artifactId && String(c.artifactId ?? '') !== parsed.artifactId) return false
+                if (parsed.handle && String(c.handle ?? '') !== parsed.handle) return false
+                if (parsed.sha256 && !matchesSha256Prefix(typeof c.sha256 === 'string' ? c.sha256 : undefined, parsed.sha256)) return false
+                return true
+              })
+              if (matched) {
+                const w = typeof matched.width === 'number' && Number.isFinite(matched.width) && matched.width > 0 ? matched.width : undefined
+                const h = typeof matched.height === 'number' && Number.isFinite(matched.height) && matched.height > 0 ? matched.height : undefined
+                const ratio = w && h ? Math.round(Math.min(10, Math.max(0.1, w / h)) * 10_000) / 10_000 : undefined
+                const candSha = typeof matched.sha256 === 'string' && isSha256Digest(matched.sha256) ? matched.sha256 : undefined
+                const candArtifactId = typeof matched.artifactId === 'string' && matched.artifactId ? matched.artifactId : undefined
+                subItem = {
+                  kind: 'eikona_candidate',
+                  ...(candArtifactId ? { artifactId: candArtifactId } : {}),
+                  ...(typeof elPayload.runId === 'string' && elPayload.runId ? { runId: elPayload.runId } : parsed.runId ? { runId: parsed.runId } : {}),
+                  ...(typeof matched.handle === 'string' && matched.handle ? { handle: matched.handle } : {}),
+                  ...(typeof matched.role === 'string' && matched.role ? { role: matched.role } : {}),
+                  ...(candSha ? { sha256: candSha } : {}),
+                  ...(w ? { width: w } : {}),
+                  ...(h ? { height: h } : {}),
+                  ...(ratio !== undefined ? { aspectRatio: ratio } : {}),
+                  ...(typeof matched.overallScore === 'number' && Number.isFinite(matched.overallScore) ? { overallScore: matched.overallScore } : {}),
+                  ...(typeof matched.modelRef === 'string' && matched.modelRef ? { modelRef: matched.modelRef } : {}),
+                }
+                for (const m of shotMedia) {
+                  if (
+                    (candSha && m.sha256 === candSha) ||
+                    (m.elementId === el.elementId && (!m.artifactId || !candArtifactId || m.artifactId === candArtifactId))
+                  ) {
+                    linkedShotSet.add(m.shotRef)
+                  }
+                }
+              } else if (parsed.artifactId || parsed.handle || !matchesSha256Prefix(el.digest, parsed.sha256)) {
+                missingSubItem = true
+              }
+            }
+            if (!subItem && !missingSubItem) {
+              for (const m of shotMedia) {
+                if (m.elementId === el.elementId || (m.sha256 && (el.mediaBlobs ?? []).some((b) => b.blobDigest === m.sha256))) {
+                  linkedShotSet.add(m.shotRef)
+                }
+              }
+            }
+          } else if (el.kind === 'eikona.handoff') {
+            const hdl = typeof elPayload.handle === 'string' && elPayload.handle ? elPayload.handle : undefined
+            const artId = typeof elPayload.artifactId === 'string' && elPayload.artifactId ? elPayload.artifactId : undefined
+            if (parsed.handle && hdl && parsed.handle !== hdl) {
+              missingSubItem = true
+            } else if (parsed.artifactId && artId && parsed.artifactId !== artId) {
+              missingSubItem = true
+            } else if (hdl || artId) {
+              const sha = el.mediaBlobs?.[0]?.blobDigest
+              subItem = {
+                kind: 'eikona_handoff',
+                ...(artId ? { artifactId: artId } : {}),
+                ...(typeof elPayload.runId === 'string' && elPayload.runId ? { runId: elPayload.runId } : {}),
+                ...(hdl ? { handle: hdl } : {}),
+                ...(el.role ? { role: el.role } : {}),
+                ...(typeof elPayload.replacementStatus === 'string' ? { status: elPayload.replacementStatus } : {}),
+                ...(sha ? { sha256: sha } : {}),
+              }
+            }
+            for (const m of shotMedia) {
+              if (m.elementId === el.elementId || (m.sha256 && (el.mediaBlobs ?? []).some((b) => b.blobDigest === m.sha256))) {
+                linkedShotSet.add(m.shotRef)
+              }
+            }
+          } else if (el.kind === 'drama.asset_readiness') {
+            const assets = Array.isArray(elPayload.assets) ? (elPayload.assets as Array<Record<string, unknown>>) : []
+            if (parsed.assetRef) {
+              const matched = assets.find((a) => String(a.assetRef ?? '') === parsed.assetRef)
+              if (!matched) {
+                missingSubItem = true
+              } else {
+                const axes = (matched.axes ?? {}) as Record<string, unknown>
+                fourAxes = {
+                  scaenaAdmission: String(axes.scaenaAdmission ?? 'pending'),
+                  subjectFreeze: String(axes.subjectFreeze ?? 'unfrozen'),
+                  productionAcceptance: String(axes.productionAcceptance ?? 'pending'),
+                  currentUsability: String(axes.currentUsability ?? 'blocked'),
+                }
+                subItem = {
+                  kind: 'drama_asset',
+                  assetRef: String(matched.assetRef),
+                  ...(typeof matched.role === 'string' && matched.role ? { role: matched.role } : {}),
+                  ...(typeof matched.status === 'string' && matched.status ? { status: matched.status } : {}),
+                  ...(typeof matched.versionRef === 'string' && matched.versionRef ? { versionRef: matched.versionRef } : {}),
+                  ...(typeof matched.parsedVersion === 'number' && Number.isFinite(matched.parsedVersion) ? { parsedVersion: matched.parsedVersion } : {}),
+                }
+                for (const m of shotMedia) {
+                  if (m.elementId === el.elementId && (!m.artifactId || m.artifactId === parsed.assetRef)) {
+                    linkedShotSet.add(m.shotRef)
+                  }
+                }
+              }
+            }
+          } else if (el.kind === 'drama.storyboard_table') {
+            const rows = Array.isArray(elPayload.rows) ? (elPayload.rows as Array<Record<string, unknown>>) : []
+            if (parsed.shotRef) {
+              const matched = rows.find((r) => {
+                if (String(r.shotRef ?? '') !== parsed.shotRef) return false
+                if (parsed.sceneRef && String(r.sceneRef ?? '') !== parsed.sceneRef) return false
+                return true
+              })
+              if (!matched) {
+                missingSubItem = true
+              } else {
+                const sRef = String(matched.shotRef)
+                subItem = {
+                  kind: 'drama_shot',
+                  shotRef: sRef,
+                  ...(typeof matched.sceneRef === 'string' && matched.sceneRef ? { sceneRef: matched.sceneRef } : {}),
+                  status: el.status,
+                }
+                linkedShotSet.add(sRef)
+              }
+            } else if (parsed.sceneRef) {
+              const sceneRows = rows.filter((r) => String(r.sceneRef ?? '') === parsed.sceneRef)
+              if (sceneRows.length === 0) {
+                missingSubItem = true
+              } else {
+                subItem = { kind: 'element', sceneRef: parsed.sceneRef }
+                for (const r of sceneRows) {
+                  if (typeof r.shotRef === 'string' && r.shotRef) linkedShotSet.add(r.shotRef)
+                }
+              }
+            } else {
+              for (const sRef of el.shotRefs ?? []) linkedShotSet.add(sRef)
+            }
+          } else {
+            for (const sRef of el.shotRefs ?? []) linkedShotSet.add(sRef)
+            for (const m of shotMedia) {
+              if (m.elementId === el.elementId || (m.sha256 && (el.mediaBlobs ?? []).some((b) => b.blobDigest === m.sha256))) {
+                linkedShotSet.add(m.shotRef)
+              }
+            }
+          }
+
+          if (missingSubItem) {
+            unresolved.push({ rawUri: parsed.rawUri, reason: 'sub_item_not_found' })
+            continue
+          }
+
+          const linkedShots = [...linkedShotSet]
+          const cleanMediaBlobs = sanitizeMediaBlobsForRef(el.mediaBlobs)
+          const rawResolved: ResolvedAgentRefV1 = {
+            rawUri: parsed.rawUri,
+            elementId: el.elementId,
+            domain: el.domain,
+            kind: el.kind,
+            title: el.title,
+            ...(el.subtitle ? { subtitle: el.subtitle } : {}),
+            owner: el.sourceOwner,
+            sourceRef: el.sourceRef,
+            ...(el.sourceRevision ? { sourceRevision: el.sourceRevision } : {}),
+            status: el.status,
+            ...(el.stale ? { stale: true } : {}),
+            digest: el.digest,
+            ...(cleanMediaBlobs ? { mediaBlobs: cleanMediaBlobs } : {}),
+            ...(subItem ? { subItem } : {}),
+            ...(linkedShots.length > 0 ? { linkedShots } : {}),
+            ...(fourAxes ? { fourAxes } : {}),
+          }
+
+          const stripped = stripHostPaths(rawResolved)
+          if (findPlaintextCredential(stripped)) {
+            unresolved.push({ rawUri: '[redacted-uri]', reason: 'redacted_unsafe_payload' })
+            continue
+          }
+          resolved.push(stripped)
+        }
+
+        const result: BundleRefsResolveResultV1 = { resolved, unresolved }
+        return rpcOk(this.generation, result)
+      }
+
       case 'media.token.issue': {
         const ws = this.resolveWorkspace(payload.workspaceId)
         const blobDigest = String(payload.blobDigest ?? '')
@@ -1095,6 +1424,52 @@ export class CreatorHostService {
           url: `${MUWEAVE_MEDIA_PATH}?token=${encodeURIComponent(token)}`,
           expiresInMs: this.mediaTtlMs,
         })
+      }
+
+      case 'media.token.issue_batch': {
+        const ws = this.resolveWorkspace(payload.workspaceId)
+        if (!Array.isArray(payload.items)) {
+          return rpcFail(this.generation, 'muweave/invalid_payload', 'items must be an array', { retryable: false })
+        }
+        if (payload.items.length > MEDIA_BATCH_MAX_ITEMS) {
+          return rpcFail(
+            this.generation,
+            'muweave/batch_limit_exceeded',
+            `media.token.issue_batch accepts at most ${MEDIA_BATCH_MAX_ITEMS} items per request`,
+            { retryable: false },
+          )
+        }
+        const grants: Record<string, MediaTokenGrantV1> = {}
+        const missingSet = new Set<string>()
+        const root = muweaveRoot(ws.dir)
+
+        for (const rawItem of payload.items) {
+          if (typeof rawItem !== 'object' || rawItem === null || Array.isArray(rawItem)) {
+            return rpcFail(this.generation, 'muweave/invalid_payload', 'Each batch item must be an object with blobDigest', { retryable: false })
+          }
+          const rec = rawItem as Record<string, unknown>
+          const blobDigest = typeof rec.blobDigest === 'string' ? rec.blobDigest : ''
+          const mimeType = typeof rec.mimeType === 'string' ? rec.mimeType : 'image/png'
+          if (!MEDIA_MIME_TYPES.has(mimeType)) {
+            return rpcFail(this.generation, 'muweave/unsupported_media_type', 'Media MIME type is not allowlisted', { retryable: false })
+          }
+          if (!isSha256Digest(blobDigest)) {
+            return rpcFail(this.generation, 'muweave/invalid_digest', 'blobDigest must be a valid 64-hex sha256:<hex> digest', { retryable: false })
+          }
+          if (grants[blobDigest] || missingSet.has(blobDigest)) continue
+          if (!existsSync(casBlobPath(root, blobDigest))) {
+            missingSet.add(blobDigest)
+            continue
+          }
+          const token = this.issueMediaToken(ws.id, blobDigest, mimeType)
+          grants[blobDigest] = {
+            token,
+            url: `${MUWEAVE_MEDIA_PATH}?token=${encodeURIComponent(token)}`,
+            expiresInMs: this.mediaTtlMs,
+          }
+        }
+        const result: MediaTokenBatchResultV1 = { grants, missing: [...missingSet] }
+        return rpcOk(this.generation, result)
       }
 
       case 'eikona.spec.validate': {

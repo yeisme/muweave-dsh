@@ -1,14 +1,18 @@
 import type { ComponentType } from 'react'
+import { parseAgentRefUris } from '@yeisme/muweave-bundle/consumer'
 import type { TheaterRoomGroup } from '../protocol'
 import { inferTheaterRoomGroup } from './theater/module-manager'
 import {
   FloatingAgentOverlay,
+  clearFloatingAgentStaged,
   getFloatingAgentSnapshot,
   publishKnownElementsForTriggers,
   registerMuweavePanelId,
   removeStagedItemFromFloatingAgent,
   stageItemToFloatingAgent,
+  stageItemsToFloatingAgent,
   type FloatingAgentMode,
+  type StageItemsResult,
 } from './floating-agent'
 import {
   MUWEAVE_DICTIONARIES,
@@ -31,10 +35,15 @@ import { DramaSessionView } from './session-view'
 import {
   THEATER_COMPANION_ID,
   THEATER_PANEL_ID,
+  consumePendingFocusRef,
+  getPendingFocusRef,
   joinTheaterSeat,
+  publishPendingFocusRef,
   registerTheaterRoom,
   roomIdForDomain,
   setActiveTheaterRoom,
+  usePendingFocusRef,
+  type TheaterPendingFocusRef,
 } from './theater/registry'
 import { TheaterCompanion, TheaterHeaderAction, TheaterPage, useTheaterRooms } from './theater/TheaterPage'
 import { WorkspaceShell, type CreatorPaneSpec, type CreatorStageTabSpec, type StageSplitMode } from './workspace-shell'
@@ -170,14 +179,39 @@ function sessionIdFromStartResult(res: unknown): string | undefined {
   return undefined
 }
 
-/** Open the theater, optionally at the room owning the element behind a trigger ref. */
-export function openTheater(layout: DshClientContextLike['layout'], target?: { roomId?: string; ref?: string }): void {
+/** Open the theater, optionally at the room owning the element behind a trigger or agent ref. */
+export function openTheater(
+  layout: DshClientContextLike['layout'],
+  target?: { roomId?: string; ref?: string; elementId?: string; subRef?: string },
+): void {
   let roomId = target?.roomId
-  if (!roomId && target?.ref) {
-    const elementId = elementIdFromRef(target.ref)
+  let elementId = target?.elementId
+  let subRef = target?.subRef
+
+  if (target?.ref) {
+    const parsed = parseAgentRefUris(target.ref)[0]
+    if (parsed) {
+      elementId = elementId ?? parsed.elementId
+      subRef = subRef ?? parsed.artifactId ?? parsed.assetRef ?? parsed.shotRef ?? parsed.handle
+    } else if (!elementId) {
+      elementId = elementIdFromRef(target.ref)
+    }
+  }
+
+  if (!roomId && elementId) {
     const el = getFloatingAgentSnapshot().knownElements.find((e) => e.elementId === elementId)
     roomId = roomIdForDomain(el?.domain)
   }
+
+  if (elementId) {
+    publishPendingFocusRef({
+      ...(roomId ? { roomId } : {}),
+      elementId,
+      ...(subRef ? { subRef } : {}),
+      ...(target?.ref ? { rawRef: target.ref } : {}),
+    })
+  }
+
   if (roomId) setActiveTheaterRoom(roomId)
   layout?.selectPanel(THEATER_PANEL_ID)
 }
@@ -515,21 +549,25 @@ export {
   MUWEAVE_LOCALE_NS,
   ProgressStrip,
   WorkspaceShell,
+  clearFloatingAgentStaged,
   createFallbackTranslator,
   createMuweaveElementAtSource,
   createMuweaveRpcClient,
   createMuweaveSlashSource,
+  getFloatingAgentSnapshot,
   getSharedMuweaveRpcClient,
   mountMuweaveCoreStyles,
   publishKnownElementsForTriggers,
   removeStagedItemFromFloatingAgent,
   stageItemToFloatingAgent,
+  stageItemsToFloatingAgent,
   type CreatorPaneSpec,
   type CreatorStageTabSpec,
   type FloatingAgentMode,
   type MuweaveDictKey,
   type MuweaveRpcClient,
   type MuweaveTranslator,
+  type StageItemsResult,
   type StageSplitMode,
 }
 export { ALLOWLISTED_CLI_CARDS_BROWSER, BUILTIN_CREATOR_TEMPLATES } from '../host-safe-catalog'
@@ -576,18 +614,24 @@ export {
   THEATER_MODULES_VIEW_ID,
   THEATER_PANEL_ID,
   THEATER_ROOM_STORAGE_KEY,
+  consumePendingFocusRef,
   getActiveTheaterRoomId,
+  getPendingFocusRef,
   getTheaterRoomBadges,
   getTheaterRooms,
   navigateToTheaterRoom,
+  publishPendingFocusRef,
   publishTheaterRoomBadges,
   setActiveTheaterRoom,
   theaterSeatOwner,
+  usePendingFocusRef,
   useTheaterRoomBadges,
+  type TheaterPendingFocusRef,
   type TheaterRoom,
   type TheaterRoomBadge,
   type TheaterRoomBadgeTone,
 } from './theater/registry'
+export * from './spatial-canvas'
 export {
   MODULE_PRESETS,
   THEATER_TABS_STORAGE_KEY,

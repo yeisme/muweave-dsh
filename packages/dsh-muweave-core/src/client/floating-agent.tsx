@@ -1,8 +1,25 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
+import { parseAgentRefUris } from '@yeisme/muweave-bundle/consumer'
 import type { MuweaveElementSummaryV1 } from '../protocol'
 import type { MuweaveTranslator } from './i18n'
-import { getActiveTheaterRoomId, subscribeTheater } from './theater/registry'
+import { elementIdFromRef } from './session-log'
+import {
+  getActiveTheaterRoomId,
+  publishPendingFocusRef,
+  roomIdForDomain,
+  setActiveTheaterRoom,
+  subscribeTheater,
+} from './theater/registry'
 import { Icon, IconButton } from './ui'
+
+export const FLOATING_AGENT_INDIVIDUAL_CHIP_LIMIT = 8
+export const FLOATING_AGENT_MAX_STAGED_BYTES = 32 * 1024
+
+export interface StageItemsResult {
+  stagedCount: number
+  grouped: boolean
+  truncatedCount: number
+}
 
 export type FloatingAgentMode = 'pill' | 'bar' | 'panel'
 
@@ -121,6 +138,97 @@ export function stageItemToFloatingAgent(item: Omit<StagedComposerItem, 'id'>): 
   notifyListeners()
 }
 
+function utf8ByteLength(text: string): number {
+  if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(text).byteLength
+  return text.length * 2
+}
+
+/**
+ * Stages 1+ references into the Floating Agent composer while strictly obeying the 32 KiB
+ * per-send byte budget:
+ * - `<= 8` unique items: appends individual deduplicated `@` chips.
+ * - `> 8` unique items: folds into a single grouped manifest chip bounded to `maxBytes` (32 KiB).
+ */
+export function stageItemsToFloatingAgent(
+  items: readonly Omit<StagedComposerItem, 'id'>[],
+  options: { groupLabel?: string; maxBytes?: number } = {},
+): StageItemsResult {
+  const maxBytes = options.maxBytes ?? FLOATING_AGENT_MAX_STAGED_BYTES
+  const unique: Array<Omit<StagedComposerItem, 'id'>> = []
+  const seen = new Set<string>()
+  for (const item of items) {
+    const key = `${item.kind}:${item.ref}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    unique.push(item)
+  }
+  if (unique.length === 0) return { stagedCount: 0, grouped: false, truncatedCount: 0 }
+
+  const h = getHolder()
+  const nextMode = h.state.mode === 'pill' ? 'bar' : h.state.mode
+
+  if (unique.length <= FLOATING_AGENT_INDIVIDUAL_CHIP_LIMIT) {
+    const existingIds = new Set(h.state.staged.map((s) => s.id))
+    let usedBytes = h.state.staged.reduce((acc, s) => acc + utf8ByteLength(s.serializedLine) + 1, 0)
+    const added: StagedComposerItem[] = []
+    let truncatedCount = 0
+
+    for (const item of unique) {
+      const id = `${item.kind}:${item.ref}`
+      if (existingIds.has(id)) continue
+      const size = utf8ByteLength(item.serializedLine) + 1
+      if (usedBytes + size > maxBytes) {
+        truncatedCount += 1
+        continue
+      }
+      usedBytes += size
+      existingIds.add(id)
+      added.push({ ...item, id })
+    }
+
+    h.state = { ...h.state, staged: [...h.state.staged, ...added], mode: nextMode }
+    notifyListeners()
+    return { stagedCount: added.length, grouped: false, truncatedCount }
+  }
+
+  // > 8 items: fold into one grouped manifest chip bounded to maxBytes
+  const header = `# MuWeave Staged References (${unique.length} items)`
+  const lines: string[] = [header]
+  let usedBytes = utf8ByteLength(header)
+  let included = 0
+  let truncatedCount = 0
+  const reserveFooter = 64
+
+  for (const item of unique) {
+    const bullet = `- ${item.serializedLine}`
+    const cost = utf8ByteLength(bullet) + 1
+    if (usedBytes + cost + reserveFooter > maxBytes) {
+      truncatedCount += 1
+      continue
+    }
+    usedBytes += cost
+    lines.push(bullet)
+    included += 1
+  }
+  if (truncatedCount > 0) {
+    lines.push(`... (+${truncatedCount} truncated to stay within 32 KiB budget)`)
+  }
+
+  const groupRef = `muweave://group/${unique.length}/${encodeURIComponent(unique[0]!.ref.slice(0, 48))}`
+  const groupChip: StagedComposerItem = {
+    id: `element:${groupRef}`,
+    kind: 'element',
+    ref: groupRef,
+    label: options.groupLabel ?? `${unique.length} 项参考图`,
+    serializedLine: lines.join('\n'),
+  }
+
+  const filtered = h.state.staged.filter((s) => s.id !== groupChip.id)
+  h.state = { ...h.state, staged: [...filtered, groupChip], mode: nextMode }
+  notifyListeners()
+  return { stagedCount: included, grouped: true, truncatedCount }
+}
+
 export function removeStagedItemFromFloatingAgent(id: string): void {
   const h = getHolder()
   const nextStaged = h.state.staged.filter((s) => s.id !== id)
@@ -153,6 +261,7 @@ const ROOM_QUICK_CHIPS: Record<string, readonly QuickPromptChip[]> = {
     { id: 'script-breakdown', labelZh: '按本场拆解 9:16 分镜', labelEn: 'Break down 9:16 shots', promptZh: '请按当前剧本场次拆解 9:16 竖屏分镜表，注明景别、运镜与建议时长。', promptEn: 'Break down the current script scene into a 9:16 vertical storyboard with timing.' },
   ],
   'muweave-eikona': [
+    { id: 'eikona-style-census', labelZh: '对比选中参考图画风一致性', labelEn: 'Compare visual style consistency', promptZh: '请对比当前选中的参考图，分析画风、色板断层与角色造型一致性，并给出建议保留的母版候选。', promptEn: 'Compare selected reference images for visual style, palette drift, and character consistency.' },
     { id: 'eikona-turnaround', labelZh: '角色三视图配方', labelEn: 'Character turnaround', promptZh: '请为当前主角生成一致性角色三视图提示词配方（正面/侧面/背面）。', promptEn: 'Draft a consistent 3-view character turnaround prompt recipe.' },
     { id: 'eikona-sunburst', labelZh: '核对 Sunburst 规格', labelEn: 'Check Sunburst spec', promptZh: '请核对当前视觉候选的 Sunburst 像素尺寸（WxH）与画幅比例是否合规。', promptEn: 'Verify Sunburst WxH pixel dimensions and aspect ratios for current candidates.' },
   ],
@@ -239,9 +348,38 @@ export function FloatingAgentOverlay({
   const isEn = t('langCode') === 'en'
   const quickChips = (activeRoomId ? ROOM_QUICK_CHIPS[activeRoomId] : undefined) ?? DEFAULT_QUICK_CHIPS
 
+  const handleFocusStagedChip = (item: StagedComposerItem) => {
+    if (item.kind !== 'element') return
+    const parsedUris = parseAgentRefUris(item.ref)
+    const firstUri = parsedUris[0]
+    const elementId = firstUri?.elementId ?? elementIdFromRef(item.ref)
+    if (!elementId || item.ref.startsWith('muweave://group/')) return
+    const subRef = firstUri?.artifactId ?? firstUri?.assetRef ?? firstUri?.shotRef ?? firstUri?.handle
+    const known = snap.knownElements.find((e) => e.elementId === elementId)
+    const targetRoomId = roomIdForDomain(known?.domain)
+    publishPendingFocusRef({
+      ...(targetRoomId ? { roomId: targetRoomId } : {}),
+      elementId,
+      ...(subRef ? { subRef } : {}),
+      rawRef: item.ref,
+    })
+    if (targetRoomId) setActiveTheaterRoom(targetRoomId)
+  }
+
   const stagedChips = snap.staged.map((item) => (
     <span key={item.id} className="mw-chip" data-staged-chip={item.kind} title={item.serializedLine}>
-      <span>{`@${item.label}`}</span>
+      {item.kind === 'element' && !item.ref.startsWith('muweave://group/') ? (
+        <button
+          type="button"
+          className="mw-chip-focus"
+          data-focus-staged-chip={item.id}
+          onClick={() => handleFocusStagedChip(item)}
+        >
+          {`@${item.label}`}
+        </button>
+      ) : (
+        <span>{`@${item.label}`}</span>
+      )}
       <button
         type="button"
         className="mw-chip-remove"

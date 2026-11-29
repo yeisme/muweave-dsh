@@ -34,6 +34,15 @@
 
 当前代码共 **10 个独立 DSH 插件包**、**12 个房间**（11 个插件房间 + 1 个内置模块台 `muweave-modules`）与 **29 个插件 stage tab**（原 21 个 + v9 新增 8 个）。
 
+## v10 空间参考画布页内视图模式（不改变房间与 stage tab 计数）
+
+v10 在 `@yeisme/dsh-muweave-core/client/spatial-canvas/` 下沉了可复用空间参考墙引擎，作为**既有 stage tab 内的视图模式切换**（可通过 `Shift+I` 或页内分段控件切换），**不新增插件包、不新增房间、不新增 stage tab**，严格保持 **10 插件 / 12 房间 / 29 stage tab** 与 `Alt+1..9` 快捷键不变：
+
+- `muweave-eikona` → 既有 `gallery` tab 内支持 `瀑布流 (2-up / 4-up) | 无限画布` 视图模式、单滑块密度马赛克、`<55%` Canvas2D Overview LOD、未裁切 Hero Zoom 与拖拽绑定 Dock。
+- `muweave-drama` → 既有 `assets` tab（`assets-view`）内将视图模式扩展为 `cards | table | infinite`（默认仍为 `cards`），提供四轴资产就绪空间墙与 Hero Zoom 直达 `ShotInspector`。
+- `muweave-workbench` → 既有 `overview` tab 内提供「Copy link for agents」、可选空间概览切换及向目标房间空间画布的反向聚焦跳转（`pendingFocusRef` + `⌘0` / `Ctrl+0`）。
+- 独立工作室房间 `muweave-canvas`（节点-连线世界观/分镜关系图与 Mermaid 导出）与 `muweave-assets`（跨集中央资产库与双向引用矩阵）职责与行为保持不变。
+
 ## 维护规则
 
 - 新增 room 或 stage tab 时，同一提交必须更新本表、对应插件源码证据和 owner OpenSpec 任务。

@@ -3,6 +3,7 @@ import {
   CompanionList,
   CoverCollage,
   EmptyState,
+  Icon,
   IconButton,
   Masonry,
   MediaCard,
@@ -15,24 +16,35 @@ import {
   Segmented,
   ShotGenerateButton,
   ShotMedia,
+  SpatialCanvas,
   StatusTag,
   WorkspaceShell,
+  buildStagedAgentItems,
+  consumePendingFocusRef,
+  copyAgentLinks,
   keyframeDigest,
   navigateToTheaterRoom,
   openGeneration,
+  publishPendingFocusRef,
+  stageAgentRefsToFloatingAgent,
   useGenerationStore,
+  usePendingFocusRef,
   shotDescription,
   shotReadinessSummary,
   statusLabel,
   statusTone,
   useProjectCovers,
   type LinkedMediaRef,
+  type MuweaveAgentRefV1,
   type ShotReviewRecordV1,
   type ShotReviewStatus,
+  type SpatialBindDropTarget,
+  type SpatialCanvasItem,
+  type SpatialHeroDetailContext,
+  type SpatialLayoutMode,
   type WorkspaceNotice,
   publishKnownElementsForTriggers,
   registerMuweaveCreatorPlugin,
-  stageItemToFloatingAgent,
   type DshClientContextLike,
   type MuweaveElementSummaryV1,
   type MuweaveElementV1,
@@ -152,6 +164,17 @@ const zh = {
   onboardingActionSync: '一键同步 .muweave/',
   onboardingActionBind: '打开绑定引用向导',
   onboardingActionDrama: '前往分镜生产台',
+  copyAgentLink: '复制 Agent 链接',
+  copyAgentUriOnly: '仅复制 URI',
+  agentLinkCopied: '已复制 Agent 链接',
+  agentLinkUriCopied: '已复制 Agent URI',
+  agentLinkFallback: '剪贴板不可用，请手动复制下方 Agent 链接',
+  agentLinkBlocked: '脱敏守卫已拦截复制',
+  locateOnCanvas: '在画布中定位',
+  spatialWallToggle: '空间墙视图',
+  spatialWallMasonry: '返回卡片流',
+  stagedToAgent: '已注入悬浮 Agent',
+  alreadyStagedToAgent: '该引用已在悬浮 Agent 待发列表中',
 }
 
 const en: Record<keyof typeof zh, string> = {
@@ -237,6 +260,52 @@ const en: Record<keyof typeof zh, string> = {
   onboardingActionSync: 'Sync .muweave/',
   onboardingActionBind: 'Open Bind Wizard',
   onboardingActionDrama: 'Go to Drama Room',
+  copyAgentLink: 'Copy link for agents',
+  copyAgentUriOnly: 'URI only',
+  agentLinkCopied: 'Copied agent link',
+  agentLinkUriCopied: 'Copied agent URI',
+  agentLinkFallback: 'Clipboard unavailable — copy the agent link below',
+  agentLinkBlocked: 'Redaction guard blocked copy',
+  locateOnCanvas: 'Locate on Canvas',
+  spatialWallToggle: 'Spatial Wall',
+  spatialWallMasonry: 'Back to Masonry',
+  stagedToAgent: 'Staged to Floating Agent',
+  alreadyStagedToAgent: 'Already staged in Floating Agent',
+}
+
+const VALID_SHA256_RE = /^(?:sha256:)?[0-9a-f]{12,64}$/i
+
+export function elementToAgentRef(el: MuweaveElementSummaryV1): MuweaveAgentRefV1 {
+  const firstMedia = el.mediaBlobs?.[0]
+  const safeDigest =
+    typeof el.digest === 'string' && VALID_SHA256_RE.test(el.digest.trim())
+      ? el.digest.trim()
+      : undefined
+  return {
+    elementId: el.elementId,
+    owner: el.sourceOwner,
+    sourceRef: el.sourceRef,
+    ...(safeDigest ? { digest: safeDigest } : {}),
+    title: el.title,
+    domain: el.domain,
+    kind: el.kind,
+    ...(el.sceneRef ? { sceneRef: el.sceneRef } : {}),
+    ...(firstMedia?.width && firstMedia?.height ? { width: firstMedia.width, height: firstMedia.height } : {}),
+  }
+}
+
+function targetCanvasRoomForElement(
+  el: Pick<MuweaveElementSummaryV1, 'domain'>,
+): 'muweave-eikona' | 'muweave-drama' | undefined {
+  if (el.domain === 'eikona') return 'muweave-eikona'
+  if (el.domain === 'drama') return 'muweave-drama'
+  return undefined
+}
+
+function resolveWbText(t: (k: string) => string, key: string, zhFallback: string, enFallback: string, isEn: boolean): string {
+  const translated = t(key)
+  if (translated && translated !== key) return translated
+  return isEn ? enFallback : zhFallback
 }
 
 export function WorkbenchIcon({ size = 16, active = false }: { size?: number; active?: boolean }) {
@@ -296,6 +365,14 @@ export function WorkbenchMainPage({
   const [compareShown, setCompareShown] = useState(false)
   /** Where focus returns when the compare pane closes. */
   const compareTriggerRef = useRef<HTMLElement | null>(null)
+  /** Optional spatial wall toggle inside Overview `all` mode (masonry remains default). */
+  const [spatialWallOpen, setSpatialWallOpen] = useState(false)
+  const [spatialMode, setSpatialMode] = useState<SpatialLayoutMode>('infinite')
+  const [spatialSelectedIds, setSpatialSelectedIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [copyFallbackText, setCopyFallbackText] = useState<string | null>(null)
+  const fallbackCopyRef = useRef<HTMLTextAreaElement | null>(null)
+  const pendingFocus = usePendingFocusRef()
+  const isEn = lang === 'en'
 
   const loadList = useCallback(async () => {
     const res = await rpc.call<{
@@ -363,6 +440,99 @@ export function WorkbenchMainPage({
       cancelled = true
     }
   }, [rpc, selectedId])
+
+  useEffect(() => {
+    if (!pendingFocus || pendingFocus.roomId !== WORKBENCH_PANEL_ID) return
+    if (!elements.some((el) => el.elementId === pendingFocus.elementId)) return
+    setSelectedId(pendingFocus.elementId)
+    consumePendingFocusRef(pendingFocus.nonce)
+  }, [elements, pendingFocus])
+
+  useEffect(() => {
+    if (copyFallbackText) {
+      fallbackCopyRef.current?.focus()
+      fallbackCopyRef.current?.select()
+    }
+  }, [copyFallbackText])
+
+  const handleCopyAgentLinks = useCallback(
+    async (refs: readonly MuweaveAgentRefV1[], mode: 'structured' | 'uri_only' = 'structured') => {
+      const res = await copyAgentLinks(refs, {
+        mode,
+        ...(activeProject?.id ? { projectId: activeProject.id } : {}),
+      })
+      if (!res.ok) {
+        setNotice({
+          tone: 'bad',
+          text: `${resolveWbText(t, 'agentLinkBlocked', '脱敏守卫已拦截复制', 'Redaction guard blocked copy', isEn)}: ${res.reason}`,
+        })
+        return
+      }
+      if (res.fallbackRequired) {
+        setCopyFallbackText(res.text)
+        setNotice({
+          tone: 'info',
+          text: resolveWbText(
+            t,
+            'agentLinkFallback',
+            '剪贴板不可用，请手动复制下方 Agent 链接',
+            'Clipboard unavailable — copy the agent link below',
+            isEn,
+          ),
+        })
+        return
+      }
+      setCopyFallbackText(null)
+      setNotice({
+        tone: 'ok',
+        text:
+          mode === 'uri_only'
+            ? resolveWbText(t, 'agentLinkUriCopied', '已复制 Agent URI', 'Copied agent URI', isEn)
+            : resolveWbText(t, 'agentLinkCopied', '已复制 Agent 链接', 'Copied agent link', isEn),
+      })
+    },
+    [activeProject?.id, isEn, t],
+  )
+
+  const handleStageElement = useCallback(
+    (el: MuweaveElementSummaryV1) => {
+      const ref = elementToAgentRef(el)
+      const built = buildStagedAgentItems([ref])
+      if (built.length === 0) {
+        setNotice({
+          tone: 'bad',
+          text: resolveWbText(t, 'agentLinkBlocked', '脱敏守卫已拦截复制', 'Redaction guard blocked copy', isEn),
+        })
+        return
+      }
+      const staged = stageAgentRefsToFloatingAgent([ref], { lang: isEn ? 'en' : 'zh' })
+      if (staged.stagedCount === 0) {
+        setNotice({
+          tone: 'neutral',
+          text: `${resolveWbText(
+            t,
+            'alreadyStagedToAgent',
+            '该引用已在悬浮 Agent 待发列表中',
+            'Already staged in Floating Agent',
+            isEn,
+          )}: ${el.title}`,
+        })
+        return
+      }
+      setNotice({
+        tone: 'info',
+        text: `${resolveWbText(t, 'stagedToAgent', '已注入悬浮 Agent', 'Staged to Floating Agent', isEn)}: ${el.title}`,
+      })
+    },
+    [isEn, t],
+  )
+
+  const handleLocateOnCanvas = useCallback((el: Pick<MuweaveElementSummaryV1, 'domain' | 'elementId'>) => {
+    const targetRoom = targetCanvasRoomForElement(el)
+    if (!targetRoom) return
+    publishPendingFocusRef({ roomId: targetRoom, elementId: el.elementId })
+    navigateToTheaterRoom(targetRoom)
+  }, [])
 
   const handleBindSubmit = async () => {
     if (!bindRef.trim()) return
@@ -468,19 +638,38 @@ export function WorkbenchMainPage({
                   label={coreT('openCompareB')}
                   onClick={() => pinCompare(onPinCompare, elementSubject(el))}
                 />
-                <IconButton
-                  icon="at"
-                  size="sm"
-                  label={coreT('insertRefChip')}
-                  onClick={() =>
-                    stageItemToFloatingAgent({
-                      kind: 'element',
-                      ref: el.elementId,
-                      label: el.title,
-                      serializedLine: `[MuWeaveElement id=${el.elementId} owner=${el.sourceOwner} ref=${el.sourceRef} digest=${el.digest.slice(0, 19)}]`,
-                    })
-                  }
-                />
+                <button
+                  type="button"
+                  className="mw-dsh-btn"
+                  data-icon="true"
+                  data-variant="ghost"
+                  data-size="sm"
+                  data-workbench-copy-link={el.elementId}
+                  aria-label={resolveWbText(t, 'copyAgentLink', '复制 Agent 链接', 'Copy link for agents', isEn)}
+                  title={resolveWbText(t, 'copyAgentLink', '复制 Agent 链接', 'Copy link for agents', isEn)}
+                  onClick={(ev) => {
+                    ev.stopPropagation()
+                    void handleCopyAgentLinks([elementToAgentRef(el)], 'structured')
+                  }}
+                >
+                  <Icon name="copy" />
+                </button>
+                <button
+                  type="button"
+                  className="mw-dsh-btn"
+                  data-icon="true"
+                  data-variant="ghost"
+                  data-size="sm"
+                  data-workbench-stage-agent={el.elementId}
+                  aria-label={coreT('insertRefChip')}
+                  title={coreT('insertRefChip')}
+                  onClick={(ev) => {
+                    ev.stopPropagation()
+                    handleStageElement(el)
+                  }}
+                >
+                  <Icon name="at" />
+                </button>
               </div>
             </article>
           )
@@ -571,6 +760,128 @@ export function WorkbenchMainPage({
     </section>
   )
 
+  const spatialItems = useMemo<SpatialCanvasItem<MuweaveElementSummaryV1>[]>(
+    () =>
+      elements.map((el) => {
+        const firstMedia = el.mediaBlobs?.[0]
+        const aspectRatio =
+          firstMedia?.aspectRatio ??
+          (firstMedia?.width && firstMedia?.height ? firstMedia.width / firstMedia.height : 0.75)
+        return {
+          id: el.elementId,
+          title: el.title,
+          subtitle: `${el.sourceOwner} · ${el.kind}`,
+          aspectRatio,
+          ...(firstMedia?.blobDigest ? { sha256: firstMedia.blobDigest } : {}),
+          ...(firstMedia?.mimeType ? { mimeType: firstMedia.mimeType } : {}),
+          ...(firstMedia?.dominantTone ? { dominantTone: firstMedia.dominantTone } : {}),
+          badgeTone: el.stale ? 'warn' : statusTone(el.status),
+          badgeLabel: el.stale ? statusLabel('stale', lang) : statusLabel(el.status, lang),
+          agentRef: elementToAgentRef(el),
+          data: el,
+        }
+      }),
+    [elements, lang],
+  )
+
+  const spatialDropTargets = useMemo<SpatialBindDropTarget[]>(
+    () => [
+      {
+        id: 'workbench-agent-stage',
+        group: 'agent',
+        label: coreT('insertRefChip'),
+        subtitle: isEn ? 'Stage selected elements' : '注入所选元件引用',
+      },
+    ],
+    [coreT, isEn],
+  )
+
+  const renderSpatialHeroDetail = (
+    item: SpatialCanvasItem<MuweaveElementSummaryV1>,
+    ctx: SpatialHeroDetailContext,
+  ) => {
+    const el = item.data
+    const targetRoom = targetCanvasRoomForElement(el)
+    return (
+      <div className="mw-stack" data-gap="md" data-workbench-hero-element={el.elementId}>
+        <div className="mw-spread">
+          <div className="mw-row" data-gap="xs">
+            <span className="mw-chip">{el.sourceOwner}</span>
+            <span className="mw-chip" data-mono="true">
+              {el.kind}
+            </span>
+          </div>
+          <StatusTag status={el.stale ? 'stale' : el.status} lang={lang} />
+        </div>
+        <p className="mw-dsh-code mw-dsh-muted">{el.sourceRef}</p>
+        <div className="mw-row" data-gap="xs">
+          <button
+            type="button"
+            className="mw-dsh-btn"
+            data-size="sm"
+            data-hero-action="copy-agent-link"
+            onClick={() => void ctx.copyAgentLink('structured')}
+          >
+            <Icon name="copy" />
+            <span>{resolveWbText(t, 'copyAgentLink', '复制 Agent 链接', 'Copy link for agents', isEn)}</span>
+          </button>
+          <button
+            type="button"
+            className="mw-dsh-btn"
+            data-variant="ghost"
+            data-size="sm"
+            data-hero-action="copy-uri-only"
+            onClick={() => void ctx.copyAgentLink('uri_only')}
+          >
+            <Icon name="link" />
+            <span>{resolveWbText(t, 'copyAgentUriOnly', '仅复制 URI', 'URI only', isEn)}</span>
+          </button>
+          <button
+            type="button"
+            className="mw-dsh-btn"
+            data-variant="ghost"
+            data-size="sm"
+            data-hero-action="stage-agent"
+            onClick={() => ctx.stageToAgent()}
+          >
+            <Icon name="at" />
+            <span>{coreT('insertRefChip')}</span>
+          </button>
+        </div>
+        <div className="mw-row" data-gap="xs">
+          <button
+            type="button"
+            className="mw-dsh-btn"
+            data-variant="quiet"
+            data-size="sm"
+            onClick={() => {
+              setSelectedId(el.elementId)
+              ctx.close()
+            }}
+          >
+            {t('openElement')}
+          </button>
+          {targetRoom ? (
+            <button
+              type="button"
+              className="mw-dsh-btn"
+              data-variant="quiet"
+              data-size="sm"
+              data-workbench-locate-canvas={targetRoom}
+              onClick={() => {
+                handleLocateOnCanvas(el)
+                ctx.close()
+              }}
+            >
+              <Icon name="external" />
+              <span>{resolveWbText(t, 'locateOnCanvas', '在画布中定位', 'Locate on Canvas', isEn)}</span>
+            </button>
+          ) : null}
+        </div>
+      </div>
+    )
+  }
+
   const renderOverview = (onPinCompare: (node: ReactNode) => void) =>
     elements.length === 0 && domainFilter === 'all' ? (
       <div className="mw-stage-overview" data-muweave-overview-mode="onboarding">
@@ -597,23 +908,71 @@ export function WorkbenchMainPage({
       </div>
     ) : (
       <div className="mw-stage-overview" data-muweave-overview-mode="all">
-        <div className="mw-stage-toolbar">{overviewToggle}</div>
-        <div className="mw-group-bar" data-element-group-bar="true">{groupToggle}</div>
-        {groupBy === 'none' || elements.length === 0 ? (
-          renderElementCards(elements, onPinCompare, nextStepCard)
-        ) : (
-          // Re-keyed per dimension so the regrouped list fades in once.
-          <div key={groupBy} className="mw-group-list" data-element-group-by={groupBy}>
-            {groupElements(elements, groupBy).map((group) => (
-              <section key={group.key} className="mw-group" data-element-group={group.key}>
-                <header className="mw-group-head">
-                  <span className="mw-eyebrow">{groupTitle(group.key, group.label)}</span>
-                  <span className="mw-group-count">{group.rows.length}</span>
-                </header>
-                {renderElementCards(group.rows, onPinCompare)}
-              </section>
-            ))}
+        <div className="mw-stage-toolbar mw-spread">
+          {overviewToggle}
+          <button
+            type="button"
+            className="mw-dsh-btn"
+            data-variant="ghost"
+            data-size="sm"
+            data-workbench-spatial-toggle="true"
+            aria-pressed={spatialWallOpen}
+            onClick={() => setSpatialWallOpen((v) => !v)}
+          >
+            <Icon name="theater" />
+            <span>
+              {spatialWallOpen
+                ? resolveWbText(t, 'spatialWallMasonry', '返回卡片流', 'Back to Masonry', isEn)
+                : resolveWbText(t, 'spatialWallToggle', '空间墙视图', 'Spatial Wall', isEn)}
+            </span>
+          </button>
+        </div>
+        {spatialWallOpen ? (
+          <div className="mw-stack" data-gap="sm" data-workbench-spatial-wall="true">
+            <SpatialCanvas
+              items={spatialItems}
+              rpc={rpc}
+              t={coreT}
+              storageKey="muweave.spatial.workbench.v1"
+              mode={spatialMode}
+              onModeChange={setSpatialMode}
+              selectedIds={spatialSelectedIds}
+              onSelectionChange={(next) => {
+                setSpatialSelectedIds(next)
+                const first = Array.from(next)[0]
+                if (first) setSelectedId(first)
+              }}
+              projectId={activeProject?.id}
+              dropTargets={spatialDropTargets}
+              renderCardOverlay={(item) => (
+                <div className="mw-spread" data-workbench-spatial-card={item.data.elementId}>
+                  <span className="mw-chip">{item.data.sourceOwner}</span>
+                  <StatusTag status={item.data.stale ? 'stale' : item.data.status} lang={lang} />
+                </div>
+              )}
+              renderHeroDetail={renderSpatialHeroDetail}
+            />
           </div>
+        ) : (
+          <>
+            <div className="mw-group-bar" data-element-group-bar="true">{groupToggle}</div>
+            {groupBy === 'none' || elements.length === 0 ? (
+              renderElementCards(elements, onPinCompare, nextStepCard)
+            ) : (
+              // Re-keyed per dimension so the regrouped list fades in once.
+              <div key={groupBy} className="mw-group-list" data-element-group-by={groupBy}>
+                {groupElements(elements, groupBy).map((group) => (
+                  <section key={group.key} className="mw-group" data-element-group={group.key}>
+                    <header className="mw-group-head">
+                      <span className="mw-eyebrow">{groupTitle(group.key, group.label)}</span>
+                      <span className="mw-group-count">{group.rows.length}</span>
+                    </header>
+                    {renderElementCards(group.rows, onPinCompare)}
+                  </section>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </div>
     )
@@ -757,6 +1116,8 @@ export function WorkbenchMainPage({
     </div>
   )
 
+  const inspectorTargetRoom = selectedDetail ? targetCanvasRoomForElement(selectedDetail) : undefined
+
   const rightInspector = selectedDetail ? (
     <div className="mw-stack">
       <SectionHead
@@ -764,6 +1125,56 @@ export function WorkbenchMainPage({
         actions={<IconButton icon="close" size="sm" label={t('closeInspector')} onClick={() => setSelectedId(undefined)} />}
       />
       <span className="mw-title">{selectedDetail.title}</span>
+      <div className="mw-row" data-gap="xs" data-workbench-inspector-actions="true">
+        <button
+          type="button"
+          className="mw-dsh-btn"
+          data-size="sm"
+          data-variant="quiet"
+          data-workbench-inspector-copy="structured"
+          onClick={() => void handleCopyAgentLinks([elementToAgentRef(selectedDetail)], 'structured')}
+        >
+          <Icon name="copy" />
+          <span>{resolveWbText(t, 'copyAgentLink', '复制 Agent 链接', 'Copy link for agents', isEn)}</span>
+        </button>
+        <button
+          type="button"
+          className="mw-dsh-btn"
+          data-size="sm"
+          data-variant="ghost"
+          data-workbench-inspector-copy="uri_only"
+          onClick={() => void handleCopyAgentLinks([elementToAgentRef(selectedDetail)], 'uri_only')}
+        >
+          <Icon name="link" />
+          <span>{resolveWbText(t, 'copyAgentUriOnly', '仅复制 URI', 'URI only', isEn)}</span>
+        </button>
+        <button
+          type="button"
+          className="mw-dsh-btn"
+          data-icon="true"
+          data-size="sm"
+          data-variant="ghost"
+          data-workbench-inspector-stage="true"
+          aria-label={coreT('insertRefChip')}
+          title={coreT('insertRefChip')}
+          onClick={() => handleStageElement(selectedDetail)}
+        >
+          <Icon name="at" />
+        </button>
+        {inspectorTargetRoom ? (
+          <button
+            type="button"
+            className="mw-dsh-btn"
+            data-size="sm"
+            data-variant="quiet"
+            data-workbench-locate-canvas={inspectorTargetRoom}
+            onClick={() => handleLocateOnCanvas(selectedDetail)}
+          >
+            <Icon name="external" />
+            <span>{resolveWbText(t, 'locateOnCanvas', '在画布中定位', 'Locate on Canvas', isEn)}</span>
+          </button>
+        ) : null}
+      </div>
       <dl className="mw-dl">
         <dt>{t('fieldId')}</dt>
         <dd className="mw-dsh-code">{selectedDetail.elementId}</dd>
@@ -831,6 +1242,42 @@ export function WorkbenchMainPage({
           <>
             <ProjectPanel rpc={rpc} t={coreT} activeProjectId={activeProject?.id} onActivate={setActiveProject} claimRequest={claimRequest} />
             {projectNotice}
+            {copyFallbackText ? (
+              <div
+                className="mw-sc-copy-feedback"
+                data-copy-kind="fallback"
+                data-workbench-copy-fallback="true"
+                role="dialog"
+                aria-label={resolveWbText(t, 'copyAgentLink', '复制 Agent 链接', 'Copy link for agents', isEn)}
+              >
+                <div className="mw-spread">
+                  <span>
+                    {resolveWbText(
+                      t,
+                      'agentLinkFallback',
+                      '剪贴板不可用，请手动复制下方 Agent 链接',
+                      'Clipboard unavailable — copy the agent link below',
+                      isEn,
+                    )}
+                  </span>
+                  <IconButton
+                    icon="close"
+                    size="sm"
+                    label={coreT('dismissNotice')}
+                    onClick={() => setCopyFallbackText(null)}
+                  />
+                </div>
+                <textarea
+                  ref={fallbackCopyRef}
+                  className="mw-sc-copy-textarea"
+                  readOnly
+                  rows={3}
+                  value={copyFallbackText}
+                  aria-label={resolveWbText(t, 'copyAgentLink', '复制 Agent 链接', 'Copy link for agents', isEn)}
+                  onFocus={(ev) => ev.currentTarget.select()}
+                />
+              </div>
+            ) : null}
           </>
         }
         hero={

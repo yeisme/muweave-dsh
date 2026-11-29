@@ -94,6 +94,42 @@ export function parseBundleManifest(raw: unknown): ParseResult<MuweaveBundleMani
   return { ok: true, value: value as unknown as MuweaveBundleManifestV1 }
 }
 
+function validateMediaBlobs(rawBlobs: unknown): ParseResult<void> {
+  if (rawBlobs === undefined) return { ok: true, value: undefined }
+  if (!Array.isArray(rawBlobs)) {
+    return { ok: false, code: 'contract_mismatch', reason: 'Element summary mediaBlobs must be an array' }
+  }
+  for (const blob of rawBlobs) {
+    if (!isPlainObject(blob)) {
+      return { ok: false, code: 'contract_mismatch', reason: 'Element mediaBlob entry must be an object' }
+    }
+    if (blob.aspectRatio !== undefined) {
+      if (
+        typeof blob.aspectRatio !== 'number' ||
+        !Number.isFinite(blob.aspectRatio) ||
+        blob.aspectRatio < 0.1 ||
+        blob.aspectRatio > 10
+      ) {
+        return { ok: false, code: 'contract_mismatch', reason: 'Element mediaBlob aspectRatio must be a finite number in [0.1, 10]' }
+      }
+    }
+    if (blob.dominantTone !== undefined) {
+      if (!isPlainObject(blob.dominantTone)) {
+        return { ok: false, code: 'contract_mismatch', reason: 'Element mediaBlob dominantTone must be an object { l, c, h }' }
+      }
+      const { l, c, h } = blob.dominantTone
+      if (
+        typeof l !== 'number' || !Number.isFinite(l) || l < 0 || l > 1 ||
+        typeof c !== 'number' || !Number.isFinite(c) || c < 0 || c > 0.4 ||
+        typeof h !== 'number' || !Number.isFinite(h) || h < 0 || h >= 360
+      ) {
+        return { ok: false, code: 'contract_mismatch', reason: 'Element mediaBlob dominantTone must have l in [0,1], c in [0,0.4], h in [0,360)' }
+      }
+    }
+  }
+  return { ok: true, value: undefined }
+}
+
 export function parseElementSummary(raw: unknown): ParseResult<MuweaveElementSummaryV1> {
   if (!isPlainObject(raw)) {
     return { ok: false, code: 'contract_mismatch', reason: 'Element summary must be an object' }
@@ -110,6 +146,8 @@ export function parseElementSummary(raw: unknown): ParseResult<MuweaveElementSum
   ) {
     return { ok: false, code: 'contract_mismatch', reason: 'Element summary missing required identity or sha256 digest' }
   }
+  const blobsCheck = validateMediaBlobs(raw.mediaBlobs)
+  if (!blobsCheck.ok) return blobsCheck
   if (findPlaintextCredential(raw) || containsHostPath(raw)) {
     return { ok: false, code: 'unsafe_payload', reason: 'Element summary contains credentials or host paths' }
   }
@@ -295,3 +333,4 @@ export function createMuweaveBundleConsumer(transport: MuweaveBundleReadTranspor
 }
 
 export * from './schema'
+export * from './agent-ref'

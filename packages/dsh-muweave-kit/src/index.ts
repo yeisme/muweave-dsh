@@ -34,6 +34,7 @@ export const MUWEAVE_RUNTIME_SKILLS: readonly KitRuntimeSkillDef[] = [
       '2. `.muweave/` is a CLI-authored materialized bundle (`muweave-bundle sync`). Never hand-edit `.muweave/*.json`, `.eikona/**`, `.auctra/**`, or `.scaena/**`.',
       '3. Check workspace markers (`muweave-bundle doctor --json`) before invoking owner CLIs.',
       '4. For paid generation use only `muweave_capability_catalog` -> `muweave_capability_estimate` -> `muweave_job_request` -> `muweave_job_status`. The job waits for the user to approve in the 生成台 UI; never run owner generate commands (`eikona generate`, `sonora ... generate`) through bash and never claim a job was approved.',
+      '5. When the user pastes `[MuWeaveRef uri=muweave://element/...]` lines or `muweave://element/...` URIs, resolve them directly via `muweave_ref_resolve` to inspect sanitized metadata, linked shots, and 4-axis readiness instead of asking the user to export local folders.',
     ].join('\n'),
   },
   {
@@ -48,6 +49,7 @@ export const MUWEAVE_RUNTIME_SKILLS: readonly KitRuntimeSkillDef[] = [
       '- Always pass `--quality high` and pixel `--size WxH` (e.g. `1152x2048 --aspect 9:16`). Never pass `--size 2k` or bare model names.',
       '- To generate images, estimate with `muweave_capability_estimate` (`eikona.image.generate`) then `muweave_job_request`; tell the user "等待用户在生成台批准". Do not call `eikona generate` from bash.',
       '- After `eikona review packet` or `eikona assets handoff`, run `muweave-bundle sync --json` to refresh `.muweave/`.',
+      '- When the user shares `[MuWeaveRef uri=muweave://element/...]` candidate or master links from the spatial reference wall, call `muweave_ref_resolve` to recover canonical `sourceRef`, `sha256`, dimensions, and shot bindings without requesting local file exports.',
     ].join('\n'),
   },
   {
@@ -72,6 +74,7 @@ export const MUWEAVE_RUNTIME_SKILLS: readonly KitRuntimeSkillDef[] = [
       '',
       '- Verify `.scaena/project.json` exists before running `scaena` commands so empty directories are never initialized.',
       '- Use `scaena storyboard table show <ref> --view summary --json --no-remote` and `--sort=ref_asc` on `asset list`.',
+      '- When given `[MuWeaveRef uri=muweave://element/...]` asset or shot links, call `muweave_ref_resolve` first to inspect 4-axis readiness (`scaenaAdmission`/`subjectFreeze`/`productionAcceptance`/`currentUsability`) and linked shots directly from `.muweave/`.',
     ].join('\n'),
   },
   {
@@ -497,6 +500,39 @@ export function apply(ctx: DshHostContextLike, config: MuweaveKitConfig = {}): v
         ok: true,
         reports: (diagRes.data as { reports?: unknown[] }).reports ?? [],
         ...(migRes.ok ? { migrationReport: migRes.data } : {}),
+      }
+    })
+
+    reg('muweave_ref_resolve', {
+      description: 'Resolve one or more muweave://element/... URIs or [MuWeaveRef ...] lines into sanitized .muweave/ metadata, matched sub-items, linked shots, and 4-axis readiness. Read-only; never reads owner SQLite or exposes host paths/raw prompts.',
+      parameters: {
+        type: 'object',
+        properties: {
+          uris: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'List of muweave://element/... URIs to resolve (max 64)',
+          },
+          text: {
+            type: 'string',
+            description: 'Raw text or Markdown containing [MuWeaveRef ...] lines or muweave://element/... URIs',
+          },
+        },
+        additionalProperties: false,
+      },
+      output: { schema: { type: 'object' }, render: jsonOut },
+    }, async (args: { uris?: string[]; text?: string }) => {
+      const res = await service.handleRpcAction('bundle.refs.resolve', {
+        ...(Array.isArray(args.uris) ? { uris: args.uris } : {}),
+        ...(typeof args.text === 'string' ? { text: args.text } : {}),
+      })
+      if (!res.ok) return fail(res as never)
+      const data = res.data as { resolved?: unknown[]; unresolved?: unknown[] }
+      return {
+        ok: true,
+        resolved: data.resolved ?? [],
+        unresolved: data.unresolved ?? [],
+        total: (data.resolved ?? []).length,
       }
     })
   })

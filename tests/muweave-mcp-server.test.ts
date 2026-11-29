@@ -48,11 +48,43 @@ describe('MuWeave MCP Server (local stdio + remote Streamable HTTP)', () => {
       const ping = await server.handleJsonRpc({ jsonrpc: '2.0', id: 3, method: 'ping' })
       expect(ping?.result).toEqual({})
 
-      // tools/list: 22 tools, NEVER exposes job.approve
+      // tools/list: 23 tools, NEVER exposes job.approve
       const toolsRes = await server.handleJsonRpc({ jsonrpc: '2.0', id: 4, method: 'tools/list' })
       const tools = (toolsRes?.result as { tools: Array<{ name: string }> }).tools
-      expect(tools).toHaveLength(22)
+      expect(tools).toHaveLength(23)
+      expect(tools.some((t) => t.name === 'muweave_ref_resolve')).toBe(true)
       expect(tools.some((t) => /approve/i.test(t.name))).toBe(false)
+
+      // tools/call: muweave_ref_resolve resolves agent references without exposing raw promptExcerpt or host paths
+      const refResolveCall = await server.handleJsonRpc({
+        jsonrpc: '2.0',
+        id: 401,
+        method: 'tools/call',
+        params: {
+          name: 'muweave_ref_resolve',
+          arguments: {
+            text: '[MuWeaveRef uri=muweave://element/eikona-candidates-run_rain_watch_01?artifact=art_lin_shen_01&run=run_rain_watch_01 owner=eikona ref=eikona://runs/run_rain_watch_01] 林深定妆\nmuweave://element/drama-assets-readiness?asset=asset:scene_darkroom',
+          },
+        },
+      })
+      const refResolveText = (refResolveCall?.result as { content: Array<{ text: string }> }).content[0]!.text
+      const refResolveParsed = JSON.parse(refResolveText) as {
+        resolved: Array<{ elementId: string; subItem?: Record<string, unknown>; fourAxes?: Record<string, string>; linkedShots?: string[] }>
+        unresolved: unknown[]
+      }
+      expect(refResolveParsed.unresolved).toEqual([])
+      expect(refResolveParsed.resolved).toHaveLength(2)
+      expect(refResolveParsed.resolved[0]).toMatchObject({
+        elementId: 'eikona-candidates-run_rain_watch_01',
+        subItem: { kind: 'eikona_candidate', artifactId: 'art_lin_shen_01' },
+      })
+      expect(refResolveParsed.resolved[1]).toMatchObject({
+        elementId: 'drama-assets-readiness',
+        fourAxes: { currentUsability: 'blocked' },
+      })
+      expect(refResolveText).not.toContain('promptExcerpt')
+      expect(containsHostPath(refResolveText)).toBe(false)
+      expect(findPlaintextCredential(refResolveText)).toBeUndefined()
 
       // tools/call: muweave_drama_shots_list + muweave_drama_review_set + muweave_drama_export + muweave_project_diagnose
       const shotsCall = await server.handleJsonRpc({
@@ -115,6 +147,59 @@ describe('MuWeave MCP Server (local stdio + remote Streamable HTTP)', () => {
         expect(text.length).toBeGreaterThan(0)
         expect(containsHostPath(text)).toBe(false)
         expect(findPlaintextCredential(text)).toBeUndefined()
+      }
+
+      // resources/templates/list & dynamic muweave://element/... resource read
+      const tplList = await server.handleJsonRpc({ jsonrpc: '2.0', id: 901, method: 'resources/templates/list' })
+      const templates = (tplList?.result as { resourceTemplates: Array<{ uriTemplate: string }> }).resourceTemplates
+      expect(templates).toEqual(
+        expect.arrayContaining([expect.objectContaining({ uriTemplate: 'muweave://element/{elementId}' })]),
+      )
+
+      const dynUri = 'muweave://element/eikona-candidates-run_rain_watch_01?artifact=art_lin_shen_01&run=run_rain_watch_01'
+      const dynRead = await server.handleJsonRpc({
+        jsonrpc: '2.0',
+        id: 902,
+        method: 'resources/read',
+        params: { uri: dynUri },
+      })
+      const dynText = (dynRead?.result as { contents: Array<{ text: string; uri: string }> }).contents[0]!.text
+      expect(JSON.parse(dynText)).toMatchObject({
+        rawUri: dynUri,
+        elementId: 'eikona-candidates-run_rain_watch_01',
+        subItem: { kind: 'eikona_candidate', artifactId: 'art_lin_shen_01' },
+      })
+      expect(dynText).not.toContain('promptExcerpt')
+      expect(containsHostPath(dynText)).toBe(false)
+      expect(findPlaintextCredential(dynText)).toBeUndefined()
+
+      const missingDyn = await server.handleJsonRpc({
+        jsonrpc: '2.0',
+        id: 903,
+        method: 'resources/read',
+        params: { uri: 'muweave://element/does-not-exist' },
+      })
+      expect(missingDyn?.error?.code).toBe(-32002)
+
+      // Unsafe dynamic URIs must be redacted even in JSON-RPC -32002 error messages
+      for (const unsafeUri of [
+        'muweave://element/bad?token=secret12345678',
+        'muweave://element/bad?handle=/Users/alice/secret.png',
+        'muweave://element/bad?run=sk-1234567890abcdefghijklmnop',
+      ]) {
+        const unsafeRes = await server.handleJsonRpc({
+          jsonrpc: '2.0',
+          id: `unsafe_${unsafeUri.length}`,
+          method: 'resources/read',
+          params: { uri: unsafeUri },
+        })
+        expect(unsafeRes?.error?.code).toBe(-32002)
+        const errMsg = unsafeRes?.error?.message ?? ''
+        expect(errMsg).not.toContain('secret12345678')
+        expect(errMsg).not.toContain('/Users/alice')
+        expect(errMsg).not.toContain('sk-1234567890')
+        expect(containsHostPath(errMsg)).toBe(false)
+        expect(findPlaintextCredential(errMsg)).toBeUndefined()
       }
 
       // prompts/list & prompts/get (all 3)

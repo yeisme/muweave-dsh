@@ -16,12 +16,14 @@ import {
   StatusTag,
   ToneDot,
   WorkspaceShell,
+  consumePendingFocusRef,
   publishTheaterRoomBadges,
   registerMuweaveCreatorPlugin,
   shotDescription,
   shotReadinessSummary,
   stageItemToFloatingAgent,
   statusTone,
+  usePendingFocusRef,
   useProjectCovers,
   type CutTransitionKind,
   type DshClientContextLike,
@@ -37,7 +39,7 @@ import {
   type ShotReviewStatus,
   type WorkspaceNotice,
 } from '@yeisme/dsh-muweave-core/client'
-import { AssetsView } from './assets-view'
+import { AssetsView, dramaAssetItemId, type AssetsViewMode } from './assets-view'
 import {
   REVIEW_STATUSES,
   ShotInspector,
@@ -215,6 +217,21 @@ const zh = {
   importFeedbackSkippedLocked: '跳过锁定',
   importFeedbackInvalid: '无效项',
   importFeedbackParseError: '反馈 JSON 格式无效，请提供包含 items 数组的 JSON 文件',
+  viewInfinite: '无限画布',
+  copyAgentLink: '复制 Agent 链接',
+  copyAgentUriOnly: '仅复制 URI',
+  agentLinkCopied: '已复制 Agent 链接',
+  agentLinkFallback: '剪贴板不可用，请手动复制下方引用',
+  agentLinkBlocked: '脱敏守卫已拦截复制',
+  assetBindSuccess: '已将资产主图绑定至镜头',
+  assetStagedNotice: '已将资产与受影响镜头注入悬浮 Agent',
+  selectBlockedAssets: '选中阻塞项',
+  fourAxesTitle: '四轴生产就绪度',
+  assetReadyLabel: '就绪',
+  assetBlockedLabel: '阻塞中',
+  noImpactedShots: '当前未命中受影响分镜',
+  masterPreviewMissing: '尚未关联母版主图',
+  stageToAgentShort: '@ 注入助手',
 }
 
 const en: Record<keyof typeof zh, string> = {
@@ -373,10 +390,49 @@ const en: Record<keyof typeof zh, string> = {
   importFeedbackSkippedLocked: 'skipped locked',
   importFeedbackInvalid: 'invalid',
   importFeedbackParseError: 'Invalid feedback JSON: expected an array or { items: [...] }',
+  viewInfinite: 'Infinite',
+  copyAgentLink: 'Copy link for agents',
+  copyAgentUriOnly: 'URI only',
+  agentLinkCopied: 'Copied agent link(s)',
+  agentLinkFallback: 'Clipboard unavailable — copy reference below',
+  agentLinkBlocked: 'Redaction guard blocked copy',
+  assetBindSuccess: 'Bound asset master to shot',
+  assetStagedNotice: 'Staged asset(s) & impacted shots to Floating Agent',
+  selectBlockedAssets: 'Select Blocked',
+  fourAxesTitle: '4-Axis Production Readiness',
+  assetReadyLabel: 'Ready',
+  assetBlockedLabel: 'Blocked',
+  noImpactedShots: 'No impacted shots matched',
+  masterPreviewMissing: 'No master visual linked yet',
+  stageToAgentShort: '@ Stage',
 }
 
 type ViewMode = 'cards' | 'table'
 type MissingMediaFilter = 'all' | 'missing_visual' | 'missing_audio' | 'missing_video'
+
+function extractRawRefQueryParam(rawRef: string | undefined, key: string): string | undefined {
+  if (!rawRef) return undefined
+  const qIdx = rawRef.indexOf('?')
+  if (qIdx < 0) return undefined
+  const hashIdx = rawRef.indexOf('#', qIdx)
+  const query = hashIdx >= 0 ? rawRef.slice(qIdx + 1, hashIdx) : rawRef.slice(qIdx + 1)
+  try {
+    const val = new URLSearchParams(query).get(key)?.trim()
+    return val || undefined
+  } catch {
+    return undefined
+  }
+}
+
+function clickDramaStageTab(tabId: string): void {
+  if (typeof document === 'undefined') return
+  const tab =
+    document.querySelector<HTMLButtonElement>(`[data-muweave-workspace-root="true"] #mw-tab-${tabId}`) ??
+    document.getElementById(`mw-tab-${tabId}`)
+  if (tab instanceof HTMLButtonElement) {
+    tab.click()
+  }
+}
 
 function RoleReadinessDots({
   linked,
@@ -444,6 +500,11 @@ export function DramaMainPage({
   const [qcReport, setQcReport] = useState<EpisodeQcReportV1 | null>(null)
   const [qcLoading, setQcLoading] = useState(false)
   const [qcExpanded, setQcExpanded] = useState(true)
+  const [projectId, setProjectId] = useState<string | undefined>(undefined)
+  const [assetsView, setAssetsView] = useState<AssetsViewMode>('cards')
+  const [assetsTabActive, setAssetsTabActive] = useState(false)
+  const [focusAssetItemId, setFocusAssetItemId] = useState<string | undefined>(undefined)
+  const pendingFocus = usePendingFocusRef()
 
   const loadReviews = useCallback(async () => {
     const revRes = await rpc.call<{ reviews?: ShotReviewRecordV1[] }>('drama.shot.review.list', {})
@@ -458,13 +519,16 @@ export function DramaMainPage({
 
   const loadAll = useCallback(async () => {
     const [dRes, sRes, eRes, revRes] = await Promise.all([
-      rpc.call<{ elements: MuweaveElementSummaryV1[] }>('bundle.elements.list', { domain: 'drama' }),
+      rpc.call<{ projectId?: string; elements: MuweaveElementSummaryV1[] }>('bundle.elements.list', { domain: 'drama' }),
       rpc.call<{ elements: MuweaveElementSummaryV1[] }>('bundle.elements.list', { kind: 'script.scene_card' }),
       rpc.call<{ elements: MuweaveElementSummaryV1[] }>('bundle.elements.list', { domain: 'eikona' }),
       rpc.call<{ reviews?: ShotReviewRecordV1[] }>('drama.shot.review.list', {}),
     ])
     const combined: MuweaveElementSummaryV1[] = []
     if (dRes.ok) {
+      if (typeof dRes.data.projectId === 'string' && dRes.data.projectId) {
+        setProjectId(dRes.data.projectId)
+      }
       setDramaElements(dRes.data.elements)
       combined.push(...dRes.data.elements)
     }
@@ -991,6 +1055,91 @@ export function DramaMainPage({
     setNotice({ tone: 'info', text: `${t('batchStagedNotice')} (${refs.length})` })
   }, [selectedShotRefs, shotEntries, t])
 
+  // Reverse focus from @ chips or Workbench "Locate on Canvas"
+  useEffect(() => {
+    if (!pendingFocus) return
+    if (pendingFocus.roomId && pendingFocus.roomId !== DRAMA_PANEL_ID) return
+    if (dramaElements.length === 0) return
+
+    const rawShot = extractRawRefQueryParam(pendingFocus.rawRef, 'shot')
+    const rawAsset = extractRawRefQueryParam(pendingFocus.rawRef, 'asset')
+    const subRef = pendingFocus.subRef
+
+    // 1. Check for Drama asset table / assetRef match
+    const directAssetTable = assetTables.find((at) => at.elementId === pendingFocus.elementId)
+    const targetAssetRef = rawAsset ?? (directAssetTable ? subRef : subRef?.startsWith('asset:') ? subRef : undefined)
+
+    if (directAssetTable || targetAssetRef) {
+      const candidateTables = directAssetTable ? [directAssetTable] : assetTables
+      if (candidateTables.length === 0) return
+      // Wait for element details before consuming so assetRef lookup is accurate
+      const loadedTables = candidateTables.filter((at) => Boolean(details[at.elementId]))
+      if (loadedTables.length === 0) return
+
+      let matchedTable: MuweaveElementSummaryV1 | undefined
+      let matchedAsset: AssetRow | undefined
+      for (const tbl of loadedTables) {
+        const rows = ((details[tbl.elementId]?.payload ?? {}) as { assets?: AssetRow[] }).assets ?? []
+        if (targetAssetRef) {
+          const exact = rows.find((a) => a.assetRef === targetAssetRef)
+          if (exact) {
+            matchedTable = tbl
+            matchedAsset = exact
+            break
+          }
+        } else if (rows.length > 0) {
+          matchedTable = tbl
+          matchedAsset =
+            rows.find((a) => !Object.values(a.axes).every((raw) => statusTone(raw) === 'ok')) ?? rows[0]
+          break
+        }
+      }
+
+      if (matchedTable && matchedAsset) {
+        const nextFocusId = dramaAssetItemId(matchedTable.elementId, matchedAsset.assetRef)
+        clickDramaStageTab('assets')
+        setAssetsView('infinite')
+        setFocusAssetItemId(undefined)
+        queueMicrotask(() => setFocusAssetItemId(nextFocusId))
+        consumePendingFocusRef(pendingFocus.nonce)
+        return
+      }
+      if (directAssetTable) {
+        clickDramaStageTab('assets')
+        setAssetsView('infinite')
+        consumePendingFocusRef(pendingFocus.nonce)
+        return
+      }
+    }
+
+    // 2. Check for storyboard / shotRef match
+    const directBoard = storyboards.find((sb) => sb.elementId === pendingFocus.elementId)
+    const candidateShotRef = rawShot ?? subRef
+    const matchedShot = candidateShotRef
+      ? shotRows.find((r) => r.shotRef === candidateShotRef)
+      : undefined
+
+    if (directBoard && !details[directBoard.elementId]) {
+      return
+    }
+
+    if (matchedShot) {
+      clickDramaStageTab('storyboard')
+      setSelectedShotRef(matchedShot.shotRef)
+      consumePendingFocusRef(pendingFocus.nonce)
+      return
+    }
+
+    if (directBoard) {
+      const boardRows = ((details[directBoard.elementId]?.payload ?? {}) as { rows?: StoryboardRow[] }).rows ?? []
+      clickDramaStageTab('storyboard')
+      if (boardRows[0]) {
+        setSelectedShotRef(boardRows[0].shotRef)
+      }
+      consumePendingFocusRef(pendingFocus.nonce)
+    }
+  }, [assetTables, details, dramaElements.length, pendingFocus, shotRows, storyboards])
+
   const viewSwitch = (
     <Segmented<ViewMode>
       label={coreT('viewModeLabel')}
@@ -1000,6 +1149,27 @@ export function DramaMainPage({
         { value: 'table', label: coreT('viewTable') },
       ]}
       onChange={setView}
+    />
+  )
+
+  const infiniteLabelRaw = t('viewInfinite')
+  const infiniteLabel =
+    infiniteLabelRaw && infiniteLabelRaw !== 'viewInfinite'
+      ? infiniteLabelRaw
+      : lang === 'en'
+        ? 'Infinite'
+        : '无限画布'
+
+  const assetsViewSwitch = (
+    <Segmented<AssetsViewMode>
+      label={coreT('viewModeLabel')}
+      value={assetsView}
+      options={[
+        { value: 'cards', label: coreT('viewCards') },
+        { value: 'table', label: coreT('viewTable') },
+        { value: 'infinite', label: infiniteLabel },
+      ]}
+      onChange={setAssetsView}
     />
   )
 
@@ -1109,6 +1279,7 @@ export function DramaMainPage({
       title={t('panelTitle')}
       rpc={rpc}
       t={coreT}
+      immersiveCanvas={assetsTabActive && assetsView === 'infinite'}
       notice={notice}
       onDismissNotice={() => setNotice(null)}
       onSyncRequested={async () => {
@@ -1654,9 +1825,16 @@ export function DramaMainPage({
               details={details}
               shotRows={shotRows}
               masterBindings={masterBindings}
-              view={view}
-              viewSwitch={viewSwitch}
+              view={assetsView}
+              viewSwitch={assetsViewSwitch}
+              onViewChange={setAssetsView}
               onInspectShot={setSelectedShotRef}
+              onMediaChanged={loadAll}
+              onNotice={setNotice}
+              onMountedChange={setAssetsTabActive}
+              focusItemId={focusAssetItemId}
+              episodeRef={activeCutEpisode}
+              projectId={projectId}
               t={t}
               coreT={coreT}
             />

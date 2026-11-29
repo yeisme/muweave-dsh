@@ -1,5 +1,7 @@
 import {
+  MUWEAVE_AGENT_REF_SCHEME,
   findPlaintextCredential,
+  parseAgentRefUris,
   stripHostPaths,
   type MuweaveElementSummaryV1,
   type MuweaveElementV1,
@@ -38,6 +40,13 @@ export interface McpToolDefinition {
 
 export interface McpResourceDefinition {
   uri: string
+  name: string
+  description: string
+  mimeType: string
+}
+
+export interface McpResourceTemplateDefinition {
+  uriTemplate: string
   name: string
   description: string
   mimeType: string
@@ -107,6 +116,15 @@ export function createRemoteMcpBridge(options: {
       return (await res.json()) as RpcEnvelope<unknown>
     },
   }
+}
+
+const FORBIDDEN_URI_TOKEN_RE = /(?:\/api\/muweave-dsh\/media\b|[?&]token=|\btoken=[A-Za-z0-9._~-]{4,})/i
+
+function sanitizeResourceUriForError(uri: string): string {
+  if (!uri.trim()) return '[empty-uri]'
+  if (findPlaintextCredential(uri) || FORBIDDEN_URI_TOKEN_RE.test(uri)) return '[redacted-uri]'
+  const stripped = stripHostPaths(uri).slice(0, 200)
+  return findPlaintextCredential(stripped) || FORBIDDEN_URI_TOKEN_RE.test(stripped) ? '[redacted-uri]' : stripped
 }
 
 function sanitizeOutput<T>(value: T): T {
@@ -450,6 +468,27 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
       },
     },
   },
+  {
+    name: 'muweave_ref_resolve',
+    description: 'Resolve one or more muweave://element/... URIs or [MuWeaveRef ...] lines into sanitized .muweave/ metadata, matched sub-items, linked shots, and 4-axis readiness (read-only, zero owner SQLite reads).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workspaceId: { type: 'string' },
+        uris: { type: 'array', items: { type: 'string' } },
+        text: { type: 'string' },
+      },
+    },
+  },
+]
+
+export const MCP_RESOURCE_TEMPLATES: readonly McpResourceTemplateDefinition[] = [
+  {
+    uriTemplate: 'muweave://element/{elementId}',
+    name: 'Materialized MuWeave Element',
+    description: 'Read a sanitized materialized .muweave/ element or sub-item reference by elementId (optional query params: artifact, run, handle, asset, shot, scene, sha256).',
+    mimeType: 'application/json',
+  },
 ]
 
 export const MCP_RESOURCES: readonly McpResourceDefinition[] = [
@@ -568,6 +607,7 @@ export interface MuweaveMcpServer {
   handleJsonRpc(rawMessage: unknown): Promise<JsonRpcResponse | null>
   listTools(): readonly McpToolDefinition[]
   listResources(): readonly McpResourceDefinition[]
+  listResourceTemplates(): readonly McpResourceTemplateDefinition[]
   listPrompts(): readonly McpPromptDefinition[]
   dispose(): void
 }
@@ -851,6 +891,15 @@ export function createMuweaveMcpServer(options: CreateMuweaveMcpServerOptions = 
         return toolJsonResult(res.ok ? res.data : { error: res.error }, !res.ok)
       }
 
+      case 'muweave_ref_resolve': {
+        const res = await bridge.call('bundle.refs.resolve', {
+          ...(typeof args.workspaceId === 'string' ? { workspaceId: args.workspaceId } : {}),
+          ...(Array.isArray(args.uris) ? { uris: args.uris } : {}),
+          ...(typeof args.text === 'string' ? { text: args.text } : {}),
+        })
+        return toolJsonResult(res.ok ? res.data : { error: res.error }, !res.ok)
+      }
+
       default:
         return null
     }
@@ -942,8 +991,21 @@ export function createMuweaveMcpServer(options: CreateMuweaveMcpServerOptions = 
         const body = sanitizeOutput(res.ok ? res.data : { error: res.error })
         return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(body, null, 2) }] }
       }
-      default:
+      default: {
+        if (uri.startsWith(MUWEAVE_AGENT_REF_SCHEME)) {
+          const parsed = parseAgentRefUris(uri)
+          if (parsed.length !== 1 || parsed[0]!.rawUri !== uri) {
+            return null
+          }
+          const res = await bridge.call('bundle.refs.resolve', { uris: [uri] })
+          if (!res.ok) return null
+          const resolvedList = (res.data as { resolved?: unknown[] }).resolved ?? []
+          if (resolvedList.length === 0) return null
+          const body = sanitizeOutput(resolvedList[0])
+          return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(body, null, 2) }] }
+        }
         return null
+      }
     }
   }
 
@@ -1060,11 +1122,13 @@ export function createMuweaveMcpServer(options: CreateMuweaveMcpServerOptions = 
         }
         case 'resources/list':
           return { jsonrpc: '2.0', id, result: { resources: MCP_RESOURCES } }
+        case 'resources/templates/list':
+          return { jsonrpc: '2.0', id, result: { resourceTemplates: MCP_RESOURCE_TEMPLATES } }
         case 'resources/read': {
           const uri = typeof params.uri === 'string' ? params.uri : ''
           const result = await readResource(uri)
           if (!result) {
-            return { jsonrpc: '2.0', id, error: { code: -32002, message: `Unknown resource: ${uri}` } }
+            return { jsonrpc: '2.0', id, error: { code: -32002, message: `Unknown resource: ${sanitizeResourceUriForError(uri)}` } }
           }
           return { jsonrpc: '2.0', id, result }
         }
@@ -1094,6 +1158,7 @@ export function createMuweaveMcpServer(options: CreateMuweaveMcpServerOptions = 
     handleJsonRpc,
     listTools: () => MCP_TOOLS,
     listResources: () => MCP_RESOURCES,
+    listResourceTemplates: () => MCP_RESOURCE_TEMPLATES,
     listPrompts: () => MCP_PROMPTS,
     dispose: () => bridge.dispose?.(),
   }

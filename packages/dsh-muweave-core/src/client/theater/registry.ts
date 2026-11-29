@@ -59,6 +59,14 @@ export interface TheaterRoomBadge {
   tone?: TheaterRoomBadgeTone
 }
 
+export interface TheaterPendingFocusRef {
+  roomId?: string
+  elementId: string
+  subRef?: string
+  rawRef?: string
+  nonce: number
+}
+
 interface TheaterHolder {
   v: 1
   nextId: number
@@ -66,6 +74,8 @@ interface TheaterHolder {
   roomsSnapshot: readonly TheaterRoom[]
   activeRoomId: string | null
   badges: Readonly<Record<string, TheaterRoomBadge>>
+  pendingFocusRef?: TheaterPendingFocusRef
+  focusNonce: number
   queues: Map<string, SeatQueue>
   listeners: Set<() => void>
   chrome: Context<TheaterChrome | null>
@@ -93,6 +103,8 @@ function holder(): TheaterHolder {
       roomsSnapshot: [],
       activeRoomId: readStoredRoom(),
       badges: {},
+      pendingFocusRef: undefined,
+      focusNonce: 0,
       queues: new Map(),
       listeners: new Set(),
       chrome: createContext<TheaterChrome | null>(null),
@@ -197,6 +209,44 @@ export function publishTheaterRoomBadges(
 
 export function useTheaterRoomBadges(): Readonly<Record<string, TheaterRoomBadge>> {
   return useSyncExternalStore(subscribeTheater, getTheaterRoomBadges, getTheaterRoomBadges)
+}
+
+export function getPendingFocusRef(): TheaterPendingFocusRef | undefined {
+  return holder().pendingFocusRef
+}
+
+/** Publish a target element/card focus request so the destination room's spatial canvas flies to it. */
+export function publishPendingFocusRef(ref: {
+  roomId?: string
+  elementId: string
+  subRef?: string
+  rawRef?: string
+}): TheaterPendingFocusRef {
+  const h = holder()
+  h.focusNonce = (h.focusNonce ?? 0) + 1
+  const next: TheaterPendingFocusRef = {
+    ...(ref.roomId ? { roomId: ref.roomId } : {}),
+    elementId: ref.elementId,
+    ...(ref.subRef ? { subRef: ref.subRef } : {}),
+    ...(ref.rawRef ? { rawRef: ref.rawRef } : {}),
+    nonce: h.focusNonce,
+  }
+  h.pendingFocusRef = next
+  notify()
+  return next
+}
+
+/** Clear the pending focus request once a room has consumed it (optionally guarded by nonce). */
+export function consumePendingFocusRef(nonce?: number): void {
+  const h = holder()
+  if (!h.pendingFocusRef) return
+  if (nonce !== undefined && h.pendingFocusRef.nonce !== nonce) return
+  h.pendingFocusRef = undefined
+  notify()
+}
+
+export function usePendingFocusRef(): TheaterPendingFocusRef | undefined {
+  return useSyncExternalStore(subscribeTheater, getPendingFocusRef, getPendingFocusRef)
 }
 
 export function roomIdForDomain(domain: string | undefined): string | undefined {

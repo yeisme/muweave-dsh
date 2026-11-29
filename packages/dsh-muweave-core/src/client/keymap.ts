@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react'
 
-export type KeymapScope = 'global' | 'calendar' | 'palette' | 'stage'
+export type KeymapScope = 'global' | 'calendar' | 'palette' | 'stage' | 'spatial'
 
 export interface KeyBinding {
   id: string
@@ -38,6 +38,9 @@ export const MUWEAVE_KEYMAP: readonly KeyBinding[] = [
   { id: 'stage-region-next', keys: ['Tab'], scope: 'stage', labelZh: '下一区块', labelEn: 'Next region' },
   { id: 'stage-region-prev', keys: ['shift+Tab'], scope: 'stage', labelZh: '上一区块', labelEn: 'Previous region' },
   { id: 'stage-dismiss', keys: ['Escape'], scope: 'stage', labelZh: '退出对比 / 关闭详情', labelEn: 'Close compare / inspector' },
+  // Spatial reference canvas v10 accelerators (Alt+1..9 room switching and Desk v8 stage scope remain untouched).
+  { id: 'spatial-reset', keys: ['mod+0'], scope: 'spatial', labelZh: '定位选中项 / 回到画布中心', labelEn: 'Focus selection / reset canvas' },
+  { id: 'spatial-toggle-infinite', keys: ['shift+i'], scope: 'spatial', labelZh: '切换无限画布', labelEn: 'Toggle infinite canvas' },
 ] as const
 
 export const keymap = MUWEAVE_KEYMAP
@@ -104,7 +107,7 @@ export function matchKey(event: KeyboardEvent, binding: KeyBinding): boolean {
 }
 
 export function groupBindings(bindings: readonly KeyBinding[]): Record<KeymapScope, KeyBinding[]> {
-  const grouped: Record<KeymapScope, KeyBinding[]> = { global: [], calendar: [], palette: [], stage: [] }
+  const grouped: Record<KeymapScope, KeyBinding[]> = { global: [], calendar: [], palette: [], stage: [], spatial: [] }
   for (const binding of bindings) grouped[binding.scope].push(binding)
   return grouped
 }

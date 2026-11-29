@@ -61,6 +61,8 @@ export interface WorkspaceShellProps {
   hero?: ReactNode
   /** Stage(s) whose capabilities the 「生成」 desk lists; defaults from the active theater room. */
   stage?: CapabilityStage | readonly CapabilityStage[]
+  /** When true (e.g. Infinite spatial canvas), collapses RoomHero and maximizes full-viewport stage height. */
+  immersiveCanvas?: boolean
 }
 
 /** Rooms that lead with one stage; rooms not listed (总览, 工具箱) show every capability. */
@@ -103,6 +105,7 @@ export function WorkspaceShell({
   projectBar,
   hero,
   stage,
+  immersiveCanvas = false,
 }: WorkspaceShellProps) {
   const rootRef = useRef<HTMLDivElement | null>(null)
   const viewBtnRef = useRef<HTMLDivElement | null>(null)
@@ -382,7 +385,13 @@ export function WorkspaceShell({
   }, [stageTabs, currentTab?.id, hasLeft, t])
 
   return (
-    <div ref={rootRef} className="mw-dsh-root" tabIndex={-1} data-muweave-workspace-root="true">
+    <div
+      ref={rootRef}
+      className="mw-dsh-root"
+      tabIndex={-1}
+      data-muweave-workspace-root="true"
+      data-immersive-canvas={immersiveCanvas ? 'true' : undefined}
+    >
       <AmbientBackdrop />
       <header className="mw-dsh-topbar">
         {chrome ? (
@@ -390,7 +399,7 @@ export function WorkspaceShell({
             <h1 className="mw-sr-only">{title}</h1>
             {chrome.switcher}
             {/* The room hero carries the subtitle here; repeating it would push the toolbar to a second row. */}
-            {subtitle && !hero ? <p className="mw-dsh-subtitle">{subtitle}</p> : null}
+            {subtitle && (!hero || immersiveCanvas) ? <p className="mw-dsh-subtitle">{subtitle}</p> : null}
           </div>
         ) : (
           <div className="mw-dsh-title-group">
@@ -440,7 +449,7 @@ export function WorkspaceShell({
         <main className="mw-dsh-col" data-muweave-pane="stage">
           <div className="mw-dsh-stage-scroll">
             {projectBar ? <div className="mw-stage-projectbar">{projectBar}</div> : null}
-            {hero}
+            {immersiveCanvas ? null : hero}
             <div className="mw-dsh-stagebar">
               {stageTabs.length > 1 ? (
                 <div className="mw-dsh-tablist" role="tablist" aria-label={title}>

@@ -122,6 +122,10 @@ describe('@yeisme/dsh-muweave-kit PTC preset parity, scoped runtime skills, and 
 
     expect(registeredSkills).toEqual(MUWEAVE_RUNTIME_SKILLS.map((s) => s.name))
     expect(registeredSkills).toContain('muweave-cli-mcp-assist')
+    for (const skillName of ['muweave-drama-router', 'muweave-eikona-visual', 'muweave-storyboard-breakdown']) {
+      const skill = MUWEAVE_RUNTIME_SKILLS.find((s) => s.name === skillName)
+      expect(skill?.content).toContain('muweave_ref_resolve')
+    }
     for (const s of registeredSkills) {
       expect(s).toMatch(/^[a-z0-9-]+$/)
     }
@@ -143,6 +147,7 @@ describe('@yeisme/dsh-muweave-kit PTC preset parity, scoped runtime skills, and 
       'muweave_drama_review_set',
       'muweave_drama_export',
       'muweave_project_diagnose',
+      'muweave_ref_resolve',
     ])
     expect(registeredTools.some((n) => /approve/i.test(n))).toBe(false)
   })
@@ -207,6 +212,20 @@ describe('@yeisme/dsh-muweave-kit PTC preset parity, scoped runtime skills, and 
       expect(st.jobs[0].status).toBe('waiting_approval')
       expect(calls.some((c) => c.includes('--approve-cost') || c.includes('--background'))).toBe(false)
       expect(tools.has('muweave_job_approve')).toBe(false)
+
+      // muweave_ref_resolve PTC tool resolves sanitized .muweave/ references
+      const { seedDemoWorkspace } = await import('@yeisme/dsh-muweave-core')
+      await seedDemoWorkspace(ws, { pluginDataDir: path.join(root, 'data'), force: true })
+      const resolved = await tools.get('muweave_ref_resolve')!.execute({
+        text: '[MuWeaveRef uri=muweave://element/eikona-candidates-run_rain_watch_01?artifact=art_lin_shen_01&run=run_rain_watch_01 owner=eikona ref=eikona://runs/run_rain_watch_01] 林深定妆',
+      })
+      expect(resolved.ok).toBe(true)
+      expect(resolved.total).toBe(1)
+      expect(resolved.resolved[0]).toMatchObject({
+        elementId: 'eikona-candidates-run_rain_watch_01',
+        subItem: { kind: 'eikona_candidate', artifactId: 'art_lin_shen_01' },
+      })
+      expect(JSON.stringify(resolved)).not.toContain('promptExcerpt')
     } finally {
       ;(g.__YEISME_MUWEAVE_DSH_HOST_BUS__ as { service?: { dispose(): void } } | undefined)?.service?.dispose()
       g.__YEISME_MUWEAVE_DSH_HOST_BUS__ = saved
