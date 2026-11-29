@@ -1,7 +1,8 @@
-import { build } from 'esbuild'
+import { build, transform } from 'esbuild'
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 import { PLUGINS, aliasMap } from './workspace-manifest.mjs'
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -32,6 +33,30 @@ export const DSH_BROWSER_SEED_EXTERNALS = [
 const NODE_EXTERNALS = [
   '@deepseek-ai/*',
 ]
+
+const minifyStyleTemplates = {
+  name: 'minify-style-templates',
+  setup(builder) {
+    builder.onLoad({ filter: /(?:^|[\/])(?:styles[^\/]*|[^\/]+\.css)\.ts$/ }, async ({ path: sourcePath }) => {
+      const source = await readFile(sourcePath, 'utf8')
+      const file = ts.createSourceFile(sourcePath, source, ts.ScriptTarget.Latest)
+      let contents = ''
+      let offset = 0
+      // Other templates can be selectors or interpolated runtime strings.
+      for (const statement of file.statements) {
+        if (!ts.isVariableStatement(statement)) continue
+        for (const { name, initializer } of statement.declarationList.declarations) {
+          if (!ts.isIdentifier(name) || !/(?:CSS|Css)$/.test(name.text)) continue
+          if (!initializer || !ts.isNoSubstitutionTemplateLiteral(initializer)) continue
+          const { code } = await transform(initializer.text, { loader: 'css', minifyWhitespace: true })
+          contents += source.slice(offset, initializer.getStart(file)) + JSON.stringify(code.trim())
+          offset = initializer.end
+        }
+      }
+      return { contents: contents + source.slice(offset), loader: 'ts', resolveDir: path.dirname(sourcePath) }
+    })
+  },
+}
 
 async function buildBundlePackage() {
   const outDir = path.join(pkgsDir, 'muweave-bundle/lib')
@@ -136,6 +161,7 @@ async function buildDshPlugin(plugin) {
 
   // 2. Lazy-CJS browser client bundle wrapped in window.__ModuleLoader__.load(...)
   const clientBuild = await build({
+    absWorkingDir: rootDir,
     entryPoints: [path.join(pkgRoot, 'src/client.tsx')],
     bundle: true,
     platform: 'browser',
@@ -144,17 +170,34 @@ async function buildDshPlugin(plugin) {
     target: 'es2022',
     alias: aliases,
     external: DSH_BROWSER_SEED_EXTERNALS,
+    minifyWhitespace: true,
+    minifySyntax: true,
+    metafile: true,
+    plugins: [minifyStyleTemplates],
     write: false,
   })
 
   const rawCjs = clientBuild.outputFiles[0].text
   const wrapped = `window.__ModuleLoader__.load({id:${JSON.stringify(plugin.id)},factory:(require)=>{var module={exports:{}};var exports=module.exports;\n${rawCjs}\nreturn module.exports;}});\n`
   await writeFile(path.join(outDir, 'client.js'), wrapped, 'utf8')
+  const [{ inputs }] = Object.values(clientBuild.metafile.outputs)
+  return {
+    id: plugin.id,
+    clientBytes: Buffer.byteLength(wrapped),
+    topInputs: Object.entries(inputs)
+      .map(([input, { bytesInOutput }]) => ({ input, bytesInOutput }))
+      .sort((left, right) => right.bytesInOutput - left.bytesInOutput || left.input.localeCompare(right.input))
+      .slice(0, 20),
+  }
 }
 
 await buildBundlePackage()
 await buildCorePackage()
+const plugins = []
 for (const plugin of PLUGINS) {
-  await buildDshPlugin(plugin)
+  plugins.push(await buildDshPlugin(plugin))
 }
+const workDir = path.join(rootDir, '.work')
+await mkdir(workDir, { recursive: true })
+await writeFile(path.join(workDir, 'bundle-report.json'), JSON.stringify({ plugins }, null, 2) + '\n')
 process.stdout.write(`Built 2 core packages + ${PLUGINS.length} DSH plugins successfully.\n`)
