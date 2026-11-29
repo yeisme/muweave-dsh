@@ -2,9 +2,11 @@ import { build } from 'esbuild'
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { PLUGINS, aliasMap } from './workspace-manifest.mjs'
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const pkgsDir = path.join(rootDir, 'packages')
+const aliases = aliasMap(rootDir)
 
 /**
  * Strictly verified DSH browser seed modules (dsh-plugin-development).
@@ -30,14 +32,6 @@ export const DSH_BROWSER_SEED_EXTERNALS = [
 const NODE_EXTERNALS = [
   '@deepseek-ai/*',
 ]
-
-const aliasMap = {
-  '@yeisme/muweave-bundle/consumer': path.join(pkgsDir, 'muweave-bundle/src/consumer.ts'),
-  '@yeisme/muweave-bundle': path.join(pkgsDir, 'muweave-bundle/src/index.ts'),
-  '@yeisme/dsh-muweave-core/client': path.join(pkgsDir, 'dsh-muweave-core/src/client/index.tsx'),
-  '@yeisme/dsh-muweave-core/protocol': path.join(pkgsDir, 'dsh-muweave-core/src/protocol.ts'),
-  '@yeisme/dsh-muweave-core': path.join(pkgsDir, 'dsh-muweave-core/src/index.ts'),
-}
 
 async function buildBundlePackage() {
   const outDir = path.join(pkgsDir, 'muweave-bundle/lib')
@@ -97,7 +91,7 @@ async function buildCorePackage() {
     platform: 'node',
     format: 'esm',
     target: 'node22',
-    alias: aliasMap,
+    alias: aliases,
     external: NODE_EXTERNALS,
     plugins: [suppressNestedBundleCliAutoExec],
     sourcemap: true,
@@ -113,24 +107,11 @@ async function buildCorePackage() {
     format: 'esm',
     jsx: 'automatic',
     target: 'es2022',
-    alias: aliasMap,
+    alias: aliases,
     external: DSH_BROWSER_SEED_EXTERNALS,
     sourcemap: true,
   })
 }
-
-const PLUGINS = [
-  { dir: 'dsh-muweave-workbench', id: '@yeisme/dsh-muweave-workbench' },
-  { dir: 'dsh-muweave-eikona', id: '@yeisme/dsh-muweave-eikona' },
-  { dir: 'dsh-muweave-script', id: '@yeisme/dsh-muweave-script' },
-  { dir: 'dsh-muweave-drama', id: '@yeisme/dsh-muweave-drama' },
-  { dir: 'dsh-muweave-canvas', id: '@yeisme/dsh-muweave-canvas' },
-  { dir: 'dsh-muweave-stage3d', id: '@yeisme/dsh-muweave-stage3d' },
-  { dir: 'dsh-muweave-audio', id: '@yeisme/dsh-muweave-audio' },
-  { dir: 'dsh-muweave-assets', id: '@yeisme/dsh-muweave-assets' },
-  { dir: 'dsh-muweave-kit', id: '@yeisme/dsh-muweave-kit' },
-  { dir: 'dsh-muweave-schedule', id: '@yeisme/dsh-muweave-schedule' },
-]
 
 async function buildDshPlugin(plugin) {
   const pkgRoot = path.join(pkgsDir, plugin.dir)
@@ -148,7 +129,7 @@ async function buildDshPlugin(plugin) {
     platform: 'node',
     format: 'esm',
     target: 'node22',
-    alias: aliasMap,
+    alias: aliases,
     external: NODE_EXTERNALS,
     sourcemap: true,
   })
@@ -161,7 +142,7 @@ async function buildDshPlugin(plugin) {
     format: 'cjs',
     jsx: 'automatic',
     target: 'es2022',
-    alias: aliasMap,
+    alias: aliases,
     external: DSH_BROWSER_SEED_EXTERNALS,
     write: false,
   })
