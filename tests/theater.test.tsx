@@ -19,7 +19,6 @@ import {
 import { registerTheaterRoom } from '../packages/dsh-muweave-core/src/client/theater/registry'
 import { apply as applyWorkbench } from '@yeisme/dsh-muweave-workbench/client'
 import { apply as applyEikona } from '@yeisme/dsh-muweave-eikona/client'
-import { apply as applyScript } from '@yeisme/dsh-muweave-script/client'
 import { apply as applyDrama } from '@yeisme/dsh-muweave-drama/client'
 import { apply as applyKit } from '@yeisme/dsh-muweave-kit/client'
 
@@ -177,10 +176,10 @@ describe('做剧剧场: one sidebar entry with owner handoff', () => {
   })
 })
 
-describe('做剧剧场: the five real plugins', () => {
-  it('keeps Script and Draft registered while legacy room preferences are migrated', () => {
+describe('做剧剧场: plugin registration', () => {
+  it('registers Drama as the room for both script and drama elements', () => {
     const host = createHost()
-    const plugins = [applyWorkbench, applyEikona, applyScript, applyDrama, applyKit].map((apply) => {
+    const plugins = [applyWorkbench, applyEikona, applyDrama, applyKit].map((apply) => {
       const p = host.plugin()
       apply(p.ctx)
       return p
@@ -192,11 +191,11 @@ describe('做剧剧场: the five real plugins', () => {
     expect(getTheaterRooms().map((r) => [r.id, r.title()])).toEqual([
       ['muweave-workbench', '总览'],
       ['muweave-eikona', '视觉'],
-      ['muweave-script', '剧本'],
-      ['muweave-drama', '分镜生产'],
+      ['muweave-drama', '剧本与分镜'],
       ['muweave-draft', '成稿'],
       ['muweave-kit', '工具箱'],
     ])
+    expect(getTheaterRooms().find((room) => room.id === 'muweave-drama')?.domains).toEqual(['drama', 'script'])
     for (const p of plugins) p.dispose()
     expect(host.slots).toEqual([])
     expect(getTheaterRooms()).toEqual([])

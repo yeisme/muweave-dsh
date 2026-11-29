@@ -46,12 +46,6 @@
       "@yeisme/dsh-muweave-eikona": [
         "./packages/dsh-muweave-eikona/src/index.ts"
       ],
-      "@yeisme/dsh-muweave-script/client": [
-        "./packages/dsh-muweave-script/src/client.tsx"
-      ],
-      "@yeisme/dsh-muweave-script": [
-        "./packages/dsh-muweave-script/src/index.ts"
-      ],
       "@yeisme/dsh-muweave-drama/client": [
         "./packages/dsh-muweave-drama/src/client.tsx"
       ],

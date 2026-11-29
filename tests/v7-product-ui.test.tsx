@@ -6,7 +6,6 @@ import {
   type MuweaveRpcClient,
 } from '@yeisme/dsh-muweave-core/client'
 import { DramaMainPage } from '@yeisme/dsh-muweave-drama/client'
-import { ScriptMainPage } from '@yeisme/dsh-muweave-script/client'
 import { KitMainPage } from '@yeisme/dsh-muweave-kit/client'
 
 afterEach(() => {
@@ -239,8 +238,10 @@ describe('MuWeave DSH v7 Product UI (Multi-Episode, Cut Layer, FCPXML/Jianying, 
       expect(calls.some((c) => c.action === 'drama.cut.reset')).toBe(true)
     })
 
-    // 6. Switch to Timeline tab and trigger FCPXML & Jianying export
-    fireEvent.click(screen.getByRole('tab', { name: 'tabTimeline' }))
+    // 6. Open handoff and trigger FCPXML & Jianying export
+    const handoffTab = screen.getByRole('tab', { name: 'tabTimeline' })
+    expect(handoffTab.id).toBe('mw-tab-handoff')
+    fireEvent.click(handoffTab)
     const fcpxmlBtn = await waitFor(() => {
       const el = document.querySelector('[data-drama-export-fcpxml="true"]') as HTMLButtonElement | null
       expect(el).not.toBeNull()
@@ -262,7 +263,7 @@ describe('MuWeave DSH v7 Product UI (Multi-Episode, Cut Layer, FCPXML/Jianying, 
     })
   })
 
-  it('supports Script multi-episode switcher filtering', async () => {
+  it('filters Drama scenes with the shared episode switcher', async () => {
     const ep1Scene = {
       elementId: 'el_sc_ep01',
       domain: 'script',
@@ -293,7 +294,7 @@ describe('MuWeave DSH v7 Product UI (Multi-Episode, Cut Layer, FCPXML/Jianying, 
     const rpc = createMuweaveRpcClient(async (_url, init) => {
       const body = JSON.parse(String(init?.body ?? '{}')) as { action: string; payload?: Record<string, unknown> }
       if (body.action === 'bundle.elements.list') {
-        return Response.json({ ok: true, generation: 1, data: { elements: [ep1Scene, ep2Scene], ownerStates: { auctra: 'ready' } } })
+        return Response.json({ ok: true, generation: 1, data: { elements: body.payload?.domain === 'script' ? [ep1Scene, ep2Scene] : [], ownerStates: { auctra: 'ready' } } })
       }
       if (body.action === 'bundle.element.get') {
         const el = body.payload?.elementId === 'el_sc_ep02' ? ep2Scene : ep1Scene
@@ -306,13 +307,14 @@ describe('MuWeave DSH v7 Product UI (Multi-Episode, Cut Layer, FCPXML/Jianying, 
       return Response.json({ ok: true, generation: 1, data: {} })
     })
 
-    render(<ScriptMainPage rpc={rpc} t={(k) => k} coreT={createFallbackTranslator('zh')} />)
+    render(<DramaMainPage rpc={rpc} t={(k) => k} coreT={createFallbackTranslator('zh')} />)
 
     await waitFor(() => {
-      expect(document.querySelector('[data-script-episode-switcher="true"]')).not.toBeNull()
+      expect(document.querySelectorAll('[data-episode-switcher="true"]')).toHaveLength(1)
     })
 
-    fireEvent.click(screen.getByRole('tab', { name: 'tabSceneCards' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'tabScenes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'tabSceneCards' }))
     const readerBtn = await waitFor(() => {
       const btn = screen.getByRole('button', { name: 'viewLinearRead' })
       expect(btn).toBeTruthy()
@@ -324,7 +326,7 @@ describe('MuWeave DSH v7 Product UI (Multi-Episode, Cut Layer, FCPXML/Jianying, 
       expect(document.querySelector('[data-reader-scene="el_sc_ep02"]')).not.toBeNull()
     })
 
-    const ep2Btn = document.querySelector('[data-script-episode-switcher="true"] [data-episode-pill="episode:02"]') as HTMLButtonElement | null
+    const ep2Btn = document.querySelector('[data-episode-switcher="true"] [data-episode-pill="episode:02"]') as HTMLButtonElement | null
     expect(ep2Btn).not.toBeNull()
     fireEvent.click(ep2Btn!)
     await waitFor(() => {

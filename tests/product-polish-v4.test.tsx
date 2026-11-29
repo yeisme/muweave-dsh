@@ -15,7 +15,7 @@ import { registerTheaterRoom } from '../packages/dsh-muweave-core/src/client/the
 import { EikonaMainPage } from '@yeisme/dsh-muweave-eikona/client'
 import { KitMainPage } from '@yeisme/dsh-muweave-kit/client'
 import { ScheduleMainPage } from '@yeisme/dsh-muweave-schedule/client'
-import { ScriptMainPage } from '@yeisme/dsh-muweave-script/client'
+import { DramaMainPage } from '@yeisme/dsh-muweave-drama/client'
 import { WorkbenchDraftPage } from '@yeisme/dsh-muweave-workbench/client'
 
 afterEach(() => {
@@ -407,10 +407,10 @@ describe('product polish v4', () => {
     }
   })
 
-  it('Script upgrades dual-timeline cards and supports linear reader mode with total duration', async () => {
+  it('opens a scene card from the Drama dual timeline and switches to the linear reader', async () => {
     const rpc = makeRpc({
-      'bundle.elements.list': () => ({
-        elements: [
+      'bundle.elements.list': ({ domain }) => ({
+        elements: domain === 'script' ? [
           {
             elementId: 'sc_timeline_1',
             title: 'EP01 双时间轴',
@@ -428,7 +428,7 @@ describe('product polish v4', () => {
             sourceRef: 'sc_01',
             sceneRef: 'sc_01',
           },
-        ],
+        ] : [],
       }),
       'bundle.element.get': (p) => {
         if (p.elementId === 'sc_timeline_1') {
@@ -461,20 +461,21 @@ describe('product polish v4', () => {
     })
 
     render(
-      <ScriptMainPage
+      <DramaMainPage
         rpc={rpc}
         t={(k) => k}
         coreT={createFallbackTranslator('zh')}
       />,
     )
 
+    fireEvent.click(screen.getByRole('tab', { name: 'tabScenes' }))
     await waitFor(() => {
       const card = document.querySelector('[data-script-timeline-card="sc_01"]')
       expect(card).toBeTruthy()
       expect(Number(card?.getAttribute('data-est-duration'))).toBeGreaterThanOrEqual(3)
     })
 
-    // Click timeline card to jump to scene-cards tab
+    // Click timeline card to jump to the scene-cards view
     fireEvent.click(document.querySelector('[data-script-timeline-card="sc_01"]') as HTMLElement)
 
     await waitFor(() => {

@@ -9,7 +9,6 @@ import path from 'node:path'
 export const PLUGINS = Object.freeze([
   { dir: 'dsh-muweave-workbench', roomId: 'muweave-workbench', order: 41 },
   { dir: 'dsh-muweave-eikona', roomId: 'muweave-eikona', order: 42 },
-  { dir: 'dsh-muweave-script', roomId: 'muweave-script', order: 43 },
   { dir: 'dsh-muweave-drama', roomId: 'muweave-drama', order: 44 },
   { dir: 'dsh-muweave-canvas', roomId: 'muweave-canvas', order: 44.6 },
   { dir: 'dsh-muweave-assets', roomId: 'muweave-assets', order: 44.9 },

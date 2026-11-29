@@ -53,6 +53,11 @@ import {
 } from './shot-inspector'
 import { SideBySideView } from './side-by-side-view'
 import { TimelineView } from './timeline-view'
+import { CandidateDiff } from './script/CandidateDiff'
+import { ContextGraph } from './script/ContextGraph'
+import { DualTimeline } from './script/DualTimeline'
+import { SceneCards } from './script/SceneCards'
+import { useScriptRoom, type ScriptSubview } from './script/use-script-room'
 
 export const name = '@yeisme/dsh-muweave-drama'
 export const inject: readonly string[] = ['slots', 'locale', 'sidebarRightTabs']
@@ -62,8 +67,8 @@ export const DRAMA_COMPANION_ID = 'muweave-drama/companion'
 export const DRAMA_LOCALE_NS = 'muweaveDrama'
 
 const zh = {
-  panelTitle: '做剧分镜与生产台 (Scaena)',
-  roomTitle: '分镜生产',
+  panelTitle: '剧本与分镜 (Auctra · Scaena)',
+  roomTitle: '剧本与分镜',
   companionTitle: '分镜与资产四轴',
   tabStoryboard: '分镜表',
   tabAssets: '资产就绪',
@@ -232,11 +237,43 @@ const zh = {
   noImpactedShots: '当前未命中受影响分镜',
   masterPreviewMissing: '尚未关联母版主图',
   stageToAgentShort: '@ 注入助手',
+  tabScenes: '场次与双时间轴',
+  scriptViewLabel: '剧本视图',
+  scriptReviewPolicy: 'AI 与面板改动均为草稿/候选，须经 Auctra 审阅后才更新正式剧本',
+  tabDualTimeline: '双时间轴',
+  tabSceneCards: '场次卡',
+  tabGraph: '情境图谱',
+  tabDiff: '候选改写',
+  trackNarrative: '叙事顺序',
+  trackStory: '故事时间',
+  goal: '目标',
+  obstacle: '阻碍',
+  turn: '反转',
+  goalPlaceholder: '本场主动目标',
+  obstaclePlaceholder: '核心阻碍',
+  turnPlaceholder: '本场戏剧转折',
+  editCard: '编辑草稿',
+  cancelEdit: '取消',
+  saveDraft: '保存草稿',
+  submitReview: '提交审阅',
+  savedReceipt: '草稿已保存（基线 v{rev}）',
+  submittedReceipt: '已生成不可变候选并送入 Auctra 审阅队列',
+  nodes: '节点',
+  edges: '关系',
+  canonical: '正式稿',
+  candidate: '候选提案',
+  staleBlockedWarning: '基线已过期：正式稿版本已前进，禁止直接覆盖，请先在 Auctra 执行重对齐。',
+  readingTitle: '剧本',
+  viewCardsEdit: '卡片编辑',
+  viewLinearRead: '线性阅读',
+  sceneViewModeLabel: '场次查看模式',
+  estDurationSec: '约 {sec} 秒',
+  estEpisodeTotal: '全集估算时长',
 }
 
 const en: Record<keyof typeof zh, string> = {
-  panelTitle: 'Drama Production Desk (Scaena)',
-  roomTitle: 'Production',
+  panelTitle: 'Script & Shots (Auctra · Scaena)',
+  roomTitle: 'Script & Shots',
   companionTitle: 'Storyboard & 4-Axis Assets',
   tabStoryboard: 'Storyboard',
   tabAssets: 'Asset Readiness',
@@ -405,6 +442,38 @@ const en: Record<keyof typeof zh, string> = {
   noImpactedShots: 'No impacted shots matched',
   masterPreviewMissing: 'No master visual linked yet',
   stageToAgentShort: '@ Stage',
+  tabScenes: 'Scenes & Timelines',
+  scriptViewLabel: 'Script views',
+  scriptReviewPolicy: 'AI and panel edits stay drafts/candidates until Auctra review accepts them',
+  tabDualTimeline: 'Dual Timeline',
+  tabSceneCards: 'Scene Cards',
+  tabGraph: 'Context Graph',
+  tabDiff: 'Candidate Diff',
+  trackNarrative: 'Narrative Order',
+  trackStory: 'Story Time',
+  goal: 'Goal',
+  obstacle: 'Obstacle',
+  turn: 'Turn',
+  goalPlaceholder: 'Active goal of the scene',
+  obstaclePlaceholder: 'Core obstacle',
+  turnPlaceholder: 'Dramatic turn',
+  editCard: 'Edit Draft',
+  cancelEdit: 'Cancel',
+  saveDraft: 'Save Draft',
+  submitReview: 'Submit for Review',
+  savedReceipt: 'Draft saved (baseline v{rev})',
+  submittedReceipt: 'Immutable candidate queued for Auctra review',
+  nodes: 'Nodes',
+  edges: 'Relations',
+  canonical: 'Canonical',
+  candidate: 'Candidate',
+  staleBlockedWarning: 'Stale baseline: canonical manuscript advanced; direct adoption blocked until rebased.',
+  readingTitle: 'Screenplay',
+  viewCardsEdit: 'Card Edit',
+  viewLinearRead: 'Linear Reader',
+  sceneViewModeLabel: 'Scene view mode',
+  estDurationSec: '~{sec}s',
+  estEpisodeTotal: 'Est. Episode Duration',
 }
 
 type ViewMode = 'cards' | 'table'
@@ -481,7 +550,6 @@ export function DramaMainPage({
   coreT: MuweaveTranslator
 }) {
   const [dramaElements, setDramaElements] = useState<MuweaveElementSummaryV1[]>([])
-  const [scriptCards, setScriptCards] = useState<MuweaveElementSummaryV1[]>([])
   const [eikonaElements, setEikonaElements] = useState<MuweaveElementSummaryV1[]>([])
   const [details, setDetails] = useState<Record<string, MuweaveElementV1>>({})
   const [reviewsByShot, setReviewsByShot] = useState<Record<string, ShotReviewRecordV1>>({})
@@ -517,10 +585,9 @@ export function DramaMainPage({
     }
   }, [rpc])
 
-  const loadAll = useCallback(async () => {
-    const [dRes, sRes, eRes, revRes] = await Promise.all([
+  const loadDrama = useCallback(async () => {
+    const [dRes, eRes, revRes] = await Promise.all([
       rpc.call<{ projectId?: string; elements: MuweaveElementSummaryV1[] }>('bundle.elements.list', { domain: 'drama' }),
-      rpc.call<{ elements: MuweaveElementSummaryV1[] }>('bundle.elements.list', { kind: 'script.scene_card' }),
       rpc.call<{ elements: MuweaveElementSummaryV1[] }>('bundle.elements.list', { domain: 'eikona' }),
       rpc.call<{ reviews?: ShotReviewRecordV1[] }>('drama.shot.review.list', {}),
     ])
@@ -531,10 +598,6 @@ export function DramaMainPage({
       }
       setDramaElements(dRes.data.elements)
       combined.push(...dRes.data.elements)
-    }
-    if (sRes.ok) {
-      setScriptCards(sRes.data.elements)
-      combined.push(...sRes.data.elements)
     }
     if (eRes.ok) {
       setEikonaElements(eRes.data.elements)
@@ -560,10 +623,6 @@ export function DramaMainPage({
     setDetails(map)
   }, [rpc])
 
-  useEffect(() => {
-    void loadAll()
-  }, [loadAll])
-
   const storyboards = dramaElements.filter((e) => e.kind === 'drama.storyboard_table')
   const assetTables = dramaElements.filter((e) => e.kind === 'drama.asset_readiness')
   const editTimelines = dramaElements.filter((e) => e.kind === 'drama.edit_timeline')
@@ -581,13 +640,29 @@ export function DramaMainPage({
     [details],
   )
 
-  const episodes = useMemo(() => {
-    const set = new Set<string>()
-    for (const sb of storyboards) {
-      set.add(episodeOfBoard(sb))
+  const storyboardEpisodes = useMemo(() => {
+    const episodes = new Set<string>()
+    const bySceneRef = new Map<string, string>()
+    for (const board of storyboards) {
+      const episode = episodeOfBoard(board)
+      episodes.add(episode)
+      const payload = details[board.elementId]?.payload as { rows?: StoryboardRow[] } | undefined
+      for (const row of payload?.rows ?? []) bySceneRef.set(row.sceneRef, episode)
     }
-    return Array.from(set)
-  }, [storyboards, episodeOfBoard])
+    return { episodes, bySceneRef }
+  }, [storyboards, episodeOfBoard, details])
+
+  const scriptRoom = useScriptRoom({ rpc, t, selectedEpisode, storyboardEpisodes: storyboardEpisodes.bySceneRef, onNotice: setNotice })
+  const reloadScript = scriptRoom.reload
+  const episodes = Array.from(new Set([...storyboardEpisodes.episodes, ...scriptRoom.episodes]))
+
+  const loadAll = useCallback(async () => {
+    await Promise.all([loadDrama(), reloadScript()])
+  }, [loadDrama, reloadScript])
+
+  useEffect(() => {
+    void loadAll()
+  }, [loadAll])
 
   const visibleStoryboards = useMemo(
     () =>
@@ -597,7 +672,8 @@ export function DramaMainPage({
     [storyboards, selectedEpisode, episodeOfBoard],
   )
 
-  const activeCutEpisode = selectedEpisode !== 'all' ? selectedEpisode : episodes[0]
+  const firstStoryboardEpisode = storyboardEpisodes.episodes.values().next().value
+  const activeCutEpisode = selectedEpisode === 'all' ? firstStoryboardEpisode : selectedEpisode
 
   const loadCutOverride = useCallback(async () => {
     if (!activeCutEpisode) {
@@ -1274,11 +1350,14 @@ export function DramaMainPage({
     </section>
   ) : null
 
+  const scriptViewProps = { elements: scriptRoom.views[scriptRoom.subview], details: scriptRoom.details, t, coreT }
+
   return (
     <WorkspaceShell
       title={t('panelTitle')}
       rpc={rpc}
       t={coreT}
+      stage={['script', 'storyboard']}
       immersiveCanvas={assetsTabActive && assetsView === 'infinite'}
       notice={notice}
       onDismissNotice={() => setNotice(null)}
@@ -1308,7 +1387,7 @@ export function DramaMainPage({
               {t('allEpisodes')}
             </button>
             {episodes.map((ep) => {
-              const m = episodeMetrics.get(ep) ?? { shotCount: 0, totalMicros: 0, approvedCount: 0 }
+              const metrics = episodeMetrics.get(ep)
               return (
                 <button
                   key={ep}
@@ -1320,9 +1399,13 @@ export function DramaMainPage({
                   aria-pressed={selectedEpisode === ep}
                   onClick={() => setSelectedEpisode(ep)}
                 >
-                  {ep} · {m.shotCount}
-                  {t('shotCount')} · {formatDurationSec(m.totalMicros)}
-                  {t('seconds')} · {m.approvedCount}/{m.shotCount}
+                  {ep}
+                  {metrics ? (
+                    <>
+                      {' · '}{metrics.shotCount}{t('shotCount')} · {formatDurationSec(metrics.totalMicros)}
+                      {t('seconds')} · {metrics.approvedCount}/{metrics.shotCount}
+                    </>
+                  ) : null}
                 </button>
               )
             })}
@@ -1816,6 +1899,42 @@ export function DramaMainPage({
             ),
         },
         {
+          id: 'scenes',
+          label: () => t('tabScenes'),
+          render: ({ onPinCompare }) => (
+            <div className="mw-stack" data-gap="md">
+              <Segmented<ScriptSubview>
+                label={t('scriptViewLabel')}
+                value={scriptRoom.subview}
+                options={[
+                  { value: 'dual-timeline', label: t('tabDualTimeline') },
+                  { value: 'scene-cards', label: t('tabSceneCards') },
+                  { value: 'context-graph', label: t('tabGraph') },
+                  { value: 'candidate-diff', label: t('tabDiff') },
+                ]}
+                onChange={scriptRoom.setSubview}
+              />
+              {scriptRoom.subview === 'dual-timeline' ? (
+                <DualTimeline
+                  {...scriptViewProps}
+                  sceneCardByRef={scriptRoom.sceneCardByRef}
+                  episodeBySceneRef={scriptRoom.episodeBySceneRef}
+                  selectedEpisode={selectedEpisode}
+                  onSelectScene={scriptRoom.selectTimelineScene}
+                />
+              ) : null}
+              {scriptRoom.subview === 'scene-cards' ? (
+                <>
+                  <p className="mw-dsh-muted">{t('scriptReviewPolicy')}</p>
+                  <SceneCards {...scriptViewProps} room={scriptRoom} onPinCompare={onPinCompare} />
+                </>
+              ) : null}
+              {scriptRoom.subview === 'context-graph' ? <ContextGraph {...scriptViewProps} /> : null}
+              {scriptRoom.subview === 'candidate-diff' ? <CandidateDiff {...scriptViewProps} /> : null}
+            </div>
+          ),
+        },
+        {
           id: 'assets',
           label: () => t('tabAssets'),
           render: () => (
@@ -1841,7 +1960,7 @@ export function DramaMainPage({
           ),
         },
         {
-          id: 'timeline',
+          id: 'handoff',
           label: () => t('tabTimeline'),
           render: () => (
             <div className="mw-stack" data-gap="md">
@@ -1852,7 +1971,7 @@ export function DramaMainPage({
                 details={details}
                 shotRows={activeCutRows}
                 reviewsByShot={reviewsByShot}
-                episodeRef={selectedEpisode !== 'all' ? selectedEpisode : activeCutEpisode}
+                episodeRef={activeCutEpisode}
                 qcReport={qcReport}
                 onReviewsImported={async () => {
                   await loadReviews()
@@ -1867,14 +1986,14 @@ export function DramaMainPage({
           ),
         },
         {
-          id: 'side-by-side',
+          id: 'compare',
           label: () => t('tabSideBySide'),
           render: () => (
             <SideBySideView
-              scriptCards={scriptCards}
+              scriptCards={scriptRoom.views['scene-cards']}
               shotRows={shotRows}
               reviewsByShot={reviewsByShot}
-              storyboards={storyboards}
+              storyboards={visibleStoryboards}
               onInspectShot={setSelectedShotRef}
               lang={lang}
               t={t}
@@ -1910,7 +2029,7 @@ export function apply(ctx: DshClientContextLike): void {
       order: 44,
       title: () => tFn()('panelTitle'),
       roomTitle: () => tFn()('roomTitle'),
-      domains: ['drama'],
+      domains: ['drama', 'script'],
       companionId: DRAMA_COMPANION_ID,
       companionTitle: () => tFn()('companionTitle'),
       icon: DramaIcon,

@@ -442,7 +442,6 @@ try {
   const roomExpectations = [
     { name: 'workbench', id: 'muweave-workbench', verifyTextRe: /候选改写对比 · cand_ep01_s01/ },
     { name: 'eikona', id: 'muweave-eikona', verifyTextRe: /art_linwu_front/ },
-    { name: 'script', id: 'muweave-script', verifyTextRe: /雨夜重逢 · 双时间轴/ },
     { name: 'drama', id: 'muweave-drama', verifyTextRe: /shot:ep01:s01:01/ },
     { name: 'kit', id: 'muweave-kit', verifyTextRe: /漫剧角色三视图与定妆母版配方/ },
     { name: 'schedule', id: 'muweave-schedule', verifyTextRe: /待排池|Backlog/ },
@@ -868,21 +867,25 @@ try {
       await page.keyboard.press('Escape')
       await page.waitForTimeout(150)
 
-      // Capture Timeline tab at 1440x900 and 390x844
-      const timelineTab = page.getByRole('tab', { name: /剪辑时间线|Edit Timeline/ }).first()
-      if ((await timelineTab.count()) > 0) {
-        await timelineTab.click()
-        await page.waitForTimeout(300)
-        await page.screenshot({ path: path.join(artifactsDir, 'drama-timeline-1440x900.png') })
-        await page.setViewportSize({ width: 390, height: 844 })
-        await page.waitForTimeout(250)
-        await page.screenshot({ path: path.join(artifactsDir, 'drama-timeline-390x844.png') })
-        await page.setViewportSize({ width: 1440, height: 900 })
-        await page.waitForTimeout(200)
-        const storyboardTab = page.getByRole('tab', { name: /分镜表|Storyboard/ }).first()
-        if ((await storyboardTab.count()) > 0) await storyboardTab.click()
-        await page.waitForTimeout(150)
-      }
+      await page.locator('#mw-tab-scenes').click()
+      await page.locator('#mw-tabpanel-scenes').getByText('雨夜重逢 · 双时间轴').waitFor({ state: 'visible' })
+      await page.screenshot({ path: path.join(artifactsDir, 'drama-scenes-1440x900.png') })
+      await page.locator('#mw-tab-compare').click()
+      await page.locator('#mw-tabpanel-compare [data-drama-script-sidebyside="true"]').waitFor({ state: 'visible' })
+
+      // Capture the handoff timeline at 1440x900 and 390x844
+      await page.locator('#mw-tab-handoff').click()
+      await page.locator('#mw-tabpanel-handoff [data-drama-timeline-view="true"]').waitFor({ state: 'visible' })
+      await page.waitForTimeout(300)
+      await page.screenshot({ path: path.join(artifactsDir, 'drama-timeline-1440x900.png') })
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.waitForTimeout(250)
+      await page.screenshot({ path: path.join(artifactsDir, 'drama-timeline-390x844.png') })
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await page.waitForTimeout(200)
+      const storyboardTab = page.getByRole('tab', { name: /分镜表|Storyboard/ }).first()
+      if ((await storyboardTab.count()) > 0) await storyboardTab.click()
+      await page.waitForTimeout(150)
 
       // v10: Capture Drama `assets-view` 4-axis spatial infinite wall at 1440x900
       const assetsTab = page.getByRole('tab', { name: /资产就绪|Asset Readiness/ }).first()
@@ -904,7 +907,7 @@ try {
         await page.waitForTimeout(150)
       }
 
-      process.stdout.write(`Verified theater room [${room.name}] rendered storyboard, inspector/animatic, timeline, and 4-axis spatial assets wall (1440x900 + 390x844).\n`)
+      process.stdout.write(`Verified theater room [${room.name}] rendered storyboard, inspector/animatic, scenes, compare, handoff, and 4-axis spatial assets wall (1440x900 + 390x844).\n`)
       continue
     }
     if (room.name === 'kit') {
