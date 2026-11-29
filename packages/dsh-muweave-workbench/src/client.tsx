@@ -6,38 +6,26 @@ import {
   Icon,
   IconButton,
   Masonry,
-  MediaCard,
   NoteCard,
   PillButton,
-  Poster,
   RoomHero,
-  SHOT_MEDIA_ROLE_LIST,
   SectionHead,
   Segmented,
-  ShotGenerateButton,
-  ShotMedia,
   SpatialCanvas,
   StatusTag,
   WorkspaceShell,
   buildStagedAgentItems,
   consumePendingFocusRef,
   copyAgentLinks,
-  keyframeDigest,
   navigateToTheaterRoom,
   openGeneration,
   publishPendingFocusRef,
   stageAgentRefsToFloatingAgent,
-  useGenerationStore,
   usePendingFocusRef,
-  shotDescription,
-  shotReadinessSummary,
   statusLabel,
   statusTone,
   useProjectCovers,
-  type LinkedMediaRef,
   type MuweaveAgentRefV1,
-  type ShotReviewRecordV1,
-  type ShotReviewStatus,
   type SpatialBindDropTarget,
   type SpatialCanvasItem,
   type SpatialHeroDetailContext,
@@ -113,28 +101,6 @@ const zh = {
   nextStep: '下一步',
   nextStepAllClear: '所有原件都已就绪，可以继续推进下一场。',
   openElement: '查看详情',
-  draftRoomTitle: '成稿',
-  draftPanelTitle: '成稿：剧本与分镜出图',
-  draftEyebrow: '幕织 · 成稿',
-  draftEmptyTitle: '还没有分镜表',
-  draftLede: '左边读剧本，右边逐镜出图；每次生成都要你批准。',
-  draftScenes: '场次',
-  draftShots: '镜头',
-  draftImaged: '已出图',
-  draftReading: '剧本阅读',
-  draftBoard: '本集分镜',
-  draftNoScenes: '还没有场次卡',
-  draftNoShots: '这一集还没有分镜',
-  draftGoal: '目标',
-  draftObstacle: '阻碍',
-  draftTurn: '转折',
-  draftSeconds: '秒',
-  draftOpenDrama: '进入分镜台预演',
-  draftReviewDraft: '草稿',
-  draftReviewInReview: '待审',
-  draftReviewNeedsRevision: '需修改',
-  draftReviewApproved: '已通过',
-  draftReviewLocked: '已锁定',
   viewLabel: '总览视图',
   viewByStage: '按阶段',
   viewAll: '全部',
@@ -206,28 +172,6 @@ const en: Record<keyof typeof zh, string> = {
   nextStep: 'Next step',
   nextStepAllClear: 'Every element is ready; move on to the next scene.',
   openElement: 'Inspect',
-  draftRoomTitle: 'Draft',
-  draftPanelTitle: 'Draft: script and shot images',
-  draftEyebrow: 'MuWeave · Draft',
-  draftEmptyTitle: 'No storyboard yet',
-  draftLede: 'Read the script on the left, generate shot by shot on the right; every generation needs your approval.',
-  draftScenes: 'Scenes',
-  draftShots: 'Shots',
-  draftImaged: 'With image',
-  draftReading: 'Script reading',
-  draftBoard: 'Episode storyboard',
-  draftNoScenes: 'No scene cards yet',
-  draftNoShots: 'No shots in this episode yet',
-  draftGoal: 'Goal',
-  draftObstacle: 'Obstacle',
-  draftTurn: 'Turn',
-  draftSeconds: 's',
-  draftOpenDrama: 'Open Drama Studio',
-  draftReviewDraft: 'Draft',
-  draftReviewInReview: 'In Review',
-  draftReviewNeedsRevision: 'Needs Revision',
-  draftReviewApproved: 'Approved',
-  draftReviewLocked: 'Locked',
   viewLabel: 'Overview view',
   viewByStage: 'By stage',
   viewAll: 'All',
@@ -1281,280 +1225,6 @@ export function WorkbenchMainPage({
   )
 }
 
-export const DRAFT_PANEL_ID = 'muweave-draft'
-
-interface DraftShotRow {
-  sceneRef: string
-  shotRef: string
-  order: number
-  plannedDurationMicros: number
-  cells: Record<string, unknown>
-  restrictedFields: string[]
-  linkedMedia?: LinkedMediaRef[]
-}
-
-interface DraftScene {
-  el: MuweaveElementSummaryV1
-  sceneRef: string
-  goal: string
-  obstacle: string
-  turn: string
-}
-
-interface DraftBoard {
-  el: MuweaveElementSummaryV1
-  rows: DraftShotRow[]
-}
-
-interface DraftData {
-  scenes: DraftScene[]
-  boards: DraftBoard[]
-  reviewsByShot: Record<string, ShotReviewRecordV1>
-  timelineTitle?: string
-}
-
-const DRAFT_STAGES = ['visual', 'storyboard', 'sound'] as const
-
-const DRAFT_REVIEW_TONE: Record<ShotReviewStatus, 'neutral' | 'info' | 'warn' | 'ok'> = {
-  draft: 'neutral',
-  in_review: 'info',
-  needs_revision: 'warn',
-  approved: 'ok',
-  locked: 'ok',
-}
-
-function draftReviewLabel(status: ShotReviewStatus, t: (k: string) => string): string {
-  switch (status) {
-    case 'in_review':
-      return t('draftReviewInReview')
-    case 'needs_revision':
-      return t('draftReviewNeedsRevision')
-    case 'approved':
-      return t('draftReviewApproved')
-    case 'locked':
-      return t('draftReviewLocked')
-    default:
-      return t('draftReviewDraft')
-  }
-}
-
-async function loadDraft(rpc: MuweaveRpcClient): Promise<DraftData> {
-  const list = async (kind: string) => {
-    const res = await rpc.call<{ elements: MuweaveElementSummaryV1[] }>('bundle.elements.list', { kind })
-    return res.ok ? res.data.elements : []
-  }
-  const payload = async (el: MuweaveElementSummaryV1) => {
-    const res = await rpc.call<{ element: MuweaveElementV1 }>('bundle.element.get', { elementId: el.elementId })
-    return (res.ok ? res.data.element.payload : {}) as Record<string, unknown>
-  }
-  const loadReviews = async (): Promise<Record<string, ShotReviewRecordV1>> => {
-    try {
-      const res = await rpc.call<{ reviews?: ShotReviewRecordV1[] }>('drama.shot.review.list', {})
-      if (!res?.ok || !Array.isArray(res.data?.reviews)) return {}
-      const map: Record<string, ShotReviewRecordV1> = {}
-      for (const rec of res.data.reviews) {
-        if (rec && typeof rec.shotRef === 'string') map[rec.shotRef] = rec
-      }
-      return map
-    } catch {
-      return {}
-    }
-  }
-  const [cards, tables, timelines, reviewsByShot] = await Promise.all([
-    list('script.scene_card'),
-    list('drama.storyboard_table'),
-    list('script.timeline'),
-    loadReviews(),
-  ])
-  const scenes = await Promise.all(
-    cards.map(async (el): Promise<DraftScene> => {
-      const pl = await payload(el)
-      return { el, sceneRef: el.sceneRef ?? el.sourceRef, goal: String(pl.goal ?? ''), obstacle: String(pl.obstacle ?? ''), turn: String(pl.turn ?? '') }
-    }),
-  )
-  scenes.sort((a, b) => a.sceneRef.localeCompare(b.sceneRef, undefined, { numeric: true }))
-  const boards = await Promise.all(
-    tables.map(async (el): Promise<DraftBoard> => ({ el, rows: ((await payload(el)).rows as DraftShotRow[] | undefined) ?? [] })),
-  )
-  return { scenes, boards, reviewsByShot, timelineTitle: timelines[0]?.title }
-}
-
-export function WorkbenchDraftPage({ rpc, t, coreT }: { rpc: MuweaveRpcClient; t: (k: string) => string; coreT: MuweaveTranslator }) {
-  const [data, setData] = useState<DraftData>({ scenes: [], boards: [], reviewsByShot: {} })
-  const load = useCallback(async () => setData(await loadDraft(rpc)), [rpc])
-  const mediaRevision = useGenerationStore().mediaRevision ?? 0
-  useEffect(() => {
-    void load()
-  }, [load])
-  // A review linked media to a shot: re-collect so storyboard rows carry linkedMedia, then reload.
-  useEffect(() => {
-    if (mediaRevision === 0) return
-    let live = true
-    void rpc.call('bundle.sync', {}).then(async () => {
-      if (live) setData(await loadDraft(rpc))
-    })
-    return () => {
-      live = false
-    }
-  }, [mediaRevision, rpc])
-
-  const first = data.boards[0]
-  const allRows = data.boards.flatMap((b) => b.rows)
-  const imaged = allRows.filter((r) => keyframeDigest(r.linkedMedia)).length
-  const episodeRef = first?.el.sourceRef
-
-  const reading = (
-    <div className="mw-stack" data-gap="sm" data-muweave-draft-reading="true">
-      <SectionHead title={t('draftReading')} />
-      {data.scenes.length === 0 ? (
-        <EmptyState>{t('draftNoScenes')}</EmptyState>
-      ) : (
-        data.scenes.map((sc) => (
-          <NoteCard key={sc.el.elementId} eyebrow={sc.sceneRef} title={sc.el.title} data-muweave-scene-card={sc.sceneRef}>
-            <div className="mw-script-scene">
-              {([['draftGoal', sc.goal], ['draftObstacle', sc.obstacle], ['draftTurn', sc.turn]] as const).map(([k, v]) =>
-                v ? (
-                  <p key={k}>
-                    <b>{t(k)}</b> {v}
-                  </p>
-                ) : null,
-              )}
-              <div className="mw-row">
-                <button
-                  type="button"
-                  className="mw-dsh-btn"
-                  data-variant="quiet"
-                  data-size="sm"
-                  data-muweave-scene-voice={sc.sceneRef}
-                  onClick={() =>
-                    openGeneration({
-                      capabilityId: 'sonora.voice.tts',
-                      input: { text: sc.goal },
-                      anchor: { ...(episodeRef ? { episodeRef } : {}), sceneRef: sc.sceneRef },
-                      stage: DRAFT_STAGES,
-                    })
-                  }
-                >
-                  {coreT('genVoiceScene')}
-                </button>
-              </div>
-            </div>
-          </NoteCard>
-        ))
-      )}
-    </div>
-  )
-
-  const board = (
-    <div className="mw-stack" data-gap="lg" data-muweave-draft-board="true">
-      {data.boards.length === 0 || allRows.length === 0 ? <EmptyState>{t('draftNoShots')}</EmptyState> : null}
-      {data.boards.map((b) => (
-        <section key={b.el.elementId} className="mw-stack" data-gap="sm">
-          <SectionHead title={b.el.title || t('draftBoard')} meta={b.el.subtitle} />
-          <div className="mw-board">
-            {b.rows.map((row) => {
-              const n = String(row.order).padStart(2, '0')
-              const reviewStatus: ShotReviewStatus = data.reviewsByShot[row.shotRef]?.status ?? 'draft'
-              const readiness = shotReadinessSummary(row.linkedMedia)
-              return (
-                <MediaCard
-                  key={row.shotRef}
-                  ratio="16 / 10"
-                  data-muweave-shot-card={row.shotRef}
-                  media={
-                    <ShotMedia rpc={rpc} linked={row.linkedMedia} alt={`${n} ${row.shotRef}`} poster={<Poster title={n} meta={row.sceneRef} />} />
-                  }
-                  title={`${n} · ${(row.plannedDurationMicros / 1_000_000).toFixed(1)} ${t('draftSeconds')}`}
-                  meta={
-                    <span className="mw-row" data-gap="xs">
-                      <span className="mw-dsh-code">{row.shotRef}</span>
-                      <span
-                        className="mw-status"
-                        data-tone={DRAFT_REVIEW_TONE[reviewStatus]}
-                        data-draft-review-status={reviewStatus}
-                      >
-                        <span className="mw-dot" />
-                        {draftReviewLabel(reviewStatus, t)}
-                      </span>
-                    </span>
-                  }
-                >
-                  <div className="mw-row" data-gap="xs" data-draft-readiness={row.shotRef}>
-                    <span className="dr-role-dots mw-row" data-gap="xs" data-role-readiness={`${readiness.filledCount}/6`}>
-                      {SHOT_MEDIA_ROLE_LIST.map((role) => (
-                        <span
-                          key={role}
-                          className="dr-role-dot"
-                          data-role={role}
-                          data-filled={readiness.rolesPresent.has(role) ? 'true' : 'false'}
-                          title={role}
-                        />
-                      ))}
-                    </span>
-                    <span className="mw-dsh-muted">{`${readiness.filledCount}/6`}</span>
-                  </div>
-                  <ShotGenerateButton
-                    t={coreT}
-                    shotRef={row.shotRef}
-                    prompt={shotDescription(row.cells, row.restrictedFields)}
-                    anchor={{ ...(b.el.sourceRef ? { episodeRef: b.el.sourceRef } : {}), sceneRef: row.sceneRef }}
-                  />
-                </MediaCard>
-              )
-            })}
-          </div>
-        </section>
-      ))}
-    </div>
-  )
-
-  return (
-    <WorkspaceShell
-      title={t('draftPanelTitle')}
-      rpc={rpc}
-      t={coreT}
-      stage={DRAFT_STAGES}
-      onSyncRequested={load}
-      headerActions={
-        <button
-          type="button"
-          className="mw-dsh-btn"
-          data-variant="quiet"
-          data-size="sm"
-          data-draft-open-drama="true"
-          onClick={() => navigateToTheaterRoom('muweave-drama')}
-        >
-          {t('draftOpenDrama')}
-        </button>
-      }
-      hero={
-        <RoomHero
-          eyebrow={t('draftEyebrow')}
-          title={first?.el.title ?? data.timelineTitle ?? t('draftEmptyTitle')}
-          lede={t('draftLede')}
-          stats={[
-            { icon: 'edit', value: data.scenes.length, label: t('draftScenes') },
-            { icon: 'image', value: allRows.length, label: t('draftShots') },
-            { icon: 'check', value: imaged, label: t('draftImaged') },
-          ]}
-        />
-      }
-      stageTabs={[
-        {
-          id: 'draft',
-          label: () => t('draftRoomTitle'),
-          render: () => (
-            <div className="mw-draft-layout" data-muweave-draft="true">
-              {reading}
-              {board}
-            </div>
-          ),
-        },
-      ]}
-    />
-  )
-}
-
 export function WorkbenchCompanionPane({
   rpc,
   t,
@@ -1587,16 +1257,5 @@ export function apply(ctx: DshClientContextLike): void {
     },
     MainComponent: WorkbenchMainPage,
     CompanionComponent: WorkbenchCompanionPane,
-    extraRooms: [
-      {
-        panelId: DRAFT_PANEL_ID,
-        order: 44.5,
-        title: () => tFn()('draftPanelTitle'),
-        roomTitle: () => tFn()('draftRoomTitle'),
-        domains: [],
-        icon: WorkbenchIcon,
-        MainComponent: WorkbenchDraftPage,
-      },
-    ],
   })
 }

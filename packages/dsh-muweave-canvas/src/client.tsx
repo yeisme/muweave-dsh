@@ -7,6 +7,7 @@ import {
   RoomHero,
   SectionHead,
   WorkspaceShell,
+  getGenerationSnapshot,
   navigateToTheaterRoom,
   openGeneration,
   registerMuweaveCreatorPlugin,
@@ -23,6 +24,7 @@ import {
   type MuweaveTranslator,
   type WorkspaceNotice,
 } from '@yeisme/dsh-muweave-core/client'
+import { CanvasFlowLegacyView } from './flow-legacy'
 
 export const name = '@yeisme/dsh-muweave-canvas'
 export const inject: readonly string[] = ['slots', 'locale', 'sidebarRightTabs']
@@ -73,6 +75,29 @@ const zh = {
   mermaidCopied: '已复制 Mermaid 流程图',
   nodesSection: '节点清单',
   edgesSection: '有向连线',
+  flowRoomTitle: '成稿',
+  flowPanelTitle: '成稿：剧本与分镜出图',
+  flowEyebrow: '幕织 · 成稿',
+  flowEmptyTitle: '还没有分镜表',
+  flowLede: '左边读剧本，右边逐镜出图；每次生成都要你批准。',
+  flowScenes: '场次',
+  flowShots: '镜头',
+  flowImaged: '已出图',
+  flowReading: '剧本阅读',
+  flowBoard: '本集分镜',
+  flowNoScenes: '还没有场次卡',
+  flowNoShots: '这一集还没有分镜',
+  flowGoal: '目标',
+  flowObstacle: '阻碍',
+  flowTurn: '转折',
+  flowSeconds: '秒',
+  flowOpenDrama: '进入分镜台预演',
+  flowSyncRequired: '媒体已更新，需要同步 .muweave/。',
+  flowReviewDraft: '草稿',
+  flowReviewInReview: '待审',
+  flowReviewNeedsRevision: '需修改',
+  flowReviewApproved: '已通过',
+  flowReviewLocked: '已锁定',
 }
 
 const en: Record<keyof typeof zh, string> = {
@@ -117,6 +142,29 @@ const en: Record<keyof typeof zh, string> = {
   mermaidCopied: 'Copied Mermaid flowchart',
   nodesSection: 'Nodes',
   edgesSection: 'Edges',
+  flowRoomTitle: 'Draft',
+  flowPanelTitle: 'Draft: script and shot images',
+  flowEyebrow: 'MuWeave · Draft',
+  flowEmptyTitle: 'No storyboard yet',
+  flowLede: 'Read the script on the left, generate shot by shot on the right; every generation needs your approval.',
+  flowScenes: 'Scenes',
+  flowShots: 'Shots',
+  flowImaged: 'With image',
+  flowReading: 'Script reading',
+  flowBoard: 'Episode storyboard',
+  flowNoScenes: 'No scene cards yet',
+  flowNoShots: 'No shots in this episode yet',
+  flowGoal: 'Goal',
+  flowObstacle: 'Obstacle',
+  flowTurn: 'Turn',
+  flowSeconds: 's',
+  flowOpenDrama: 'Open Drama Studio',
+  flowSyncRequired: 'Media changed. Sync .muweave/ to refresh the materialized index.',
+  flowReviewDraft: 'Draft',
+  flowReviewInReview: 'In Review',
+  flowReviewNeedsRevision: 'Needs Revision',
+  flowReviewApproved: 'Approved',
+  flowReviewLocked: 'Locked',
 }
 
 function targetRoomForKind(kind: CanvasNodeKind): string {
@@ -181,6 +229,7 @@ export function CanvasMainPage({
   const [connectSourceId, setConnectSourceId] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<WorkspaceNotice | null>(null)
+  const [flowSync, setFlowSync] = useState<{ count: number; nonce: number; mediaRevision?: number }>({ count: 0, nonce: 0 })
   const [outlineQuery, setOutlineQuery] = useState('')
   const [mermaidPreview, setMermaidPreview] = useState<string | null>(null)
   const [elements, setElements] = useState<MuweaveElementSummaryV1[]>([])
@@ -456,7 +505,11 @@ export function CanvasMainPage({
       t={coreT}
       notice={notice}
       onDismissNotice={() => setNotice(null)}
-      onSyncRequested={loadAll}
+      onSyncRequested={async () => {
+        const { nonce, mediaRevision } = getGenerationSnapshot()
+        setFlowSync((previous) => ({ count: previous.count + 1, nonce, mediaRevision }))
+        await loadAll()
+      }}
       hero={
         <RoomHero
           eyebrow={t('heroEyebrow')}
@@ -800,6 +853,11 @@ export function CanvasMainPage({
               ) : null}
             </div>
           ),
+        },
+        {
+          id: 'flow',
+          label: () => t('flowRoomTitle'),
+          render: () => <CanvasFlowLegacyView rpc={rpc} t={t} coreT={coreT} lastSync={flowSync} />,
         },
       ]}
     />

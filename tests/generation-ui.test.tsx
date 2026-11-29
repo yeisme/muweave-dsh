@@ -1,18 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import {
   WorkspaceShell,
   closeGeneration,
   getGenerationSnapshot,
+  notifyShotMediaChanged,
   openGeneration,
   createFallbackTranslator,
   type CapabilityDescriptorV1,
   type JobRecordV1,
   type MuweaveRpcClient,
 } from '@yeisme/dsh-muweave-core/client'
-import { WorkbenchDraftPage } from '@yeisme/dsh-muweave-workbench/client'
+import { CanvasMainPage } from '../packages/dsh-muweave-canvas/src/client'
 
-// Creator platform v1 UI (docs/design/creator-platform-v1.md, 界面): generation desk, approval card, 成稿 room.
+// Creator platform v1 UI (docs/design/creator-platform-v1.md, 界面): generation desk, approval card, and Canvas flow.
 
 const t = createFallbackTranslator('zh')
 const noTab = [{ id: 'a', label: () => 'a', render: () => null }]
@@ -73,7 +74,7 @@ function fakeRpc(opts: { paidEnabled?: boolean; jobs?: JobRecordV1[]; caps?: Cap
   const calls: Calls = { list: [] }
   const paidEnabled = opts.paidEnabled ?? true
   const rpc = {
-    async call(action: string, payload: Record<string, unknown> = {}) {
+    call: vi.fn(async (action: string, payload: Record<string, unknown> = {}) => {
       calls.list.push({ action, payload })
       const ok = (data: unknown) => ({ ok: true as const, generation: 1, data })
       switch (action) {
@@ -111,12 +112,12 @@ function fakeRpc(opts: { paidEnabled?: boolean; jobs?: JobRecordV1[]; caps?: Cap
         default:
           return ok({})
       }
-    },
+    }),
     async resolveMediaUrl(sha: string) {
       return `/media/${sha.replace(/\W/g, '').slice(-6)}.png`
     },
   }
-  return { rpc: rpc as unknown as MuweaveRpcClient, calls }
+  return { rpc: rpc as unknown as MuweaveRpcClient, calls, call: rpc.call }
 }
 
 function Shell({ rpc }: { rpc: MuweaveRpcClient }) {
@@ -246,7 +247,7 @@ describe('审批卡', () => {
   })
 })
 
-describe('成稿 room', () => {
+describe('Canvas flow segment', () => {
   const elements = {
     'script.scene_card': [
       { elementId: 'sc2', title: '场次卡 2', sourceRef: 'scene:02', sceneRef: 'scene:02', payload: { goal: '追上马车', obstacle: '大雨', turn: '怀表停了' } },
@@ -267,30 +268,35 @@ describe('成稿 room', () => {
     ],
   }
 
-  function Room({ rpc }: { rpc: MuweaveRpcClient }) {
-    return <WorkbenchDraftPage rpc={rpc} t={(k) => k} coreT={t} />
+  function renderFlow(rpc: MuweaveRpcClient) {
+    render(<CanvasMainPage rpc={rpc} t={(k) => k} coreT={t} />)
+    fireEvent.click(screen.getByRole('tab', { name: 'flowRoomTitle' }))
+    return screen.getByRole('tabpanel', { name: 'flowRoomTitle' })
   }
 
-  it('shows the linked keyframe as an image and a poster otherwise, scenes in order, with stats', async () => {
+  it('renders ordered scene cards and their storyboard shots with the linked keyframe, poster, and stats', async () => {
     const { rpc } = fakeRpc({ elements })
-    render(<Room rpc={rpc} />)
+    const flow = renderFlow(rpc)
     const linked = await waitFor(() => {
-      const c = document.querySelector<HTMLElement>('[data-muweave-shot-card="shot:01"]')
+      const c = flow.querySelector<HTMLElement>('[data-muweave-shot-card="shot:01"]')
       if (!c) throw new Error('card')
       return c
     })
     await waitFor(() => expect(linked.querySelector('img')).toBeTruthy())
-    const plain = document.querySelector<HTMLElement>('[data-muweave-shot-card="shot:02"]')!
+    const plain = flow.querySelector<HTMLElement>('[data-muweave-shot-card="shot:02"]')!
     expect(plain.querySelector('img')).toBeNull()
     expect(plain.querySelector('.mw-poster')).toBeTruthy()
-    const order = [...document.querySelectorAll('[data-muweave-scene-card]')].map((n) => n.getAttribute('data-muweave-scene-card'))
-    expect(order).toEqual(['scene:01', 'scene:02'])
-    expect(document.querySelector('.mw-hero-stats')?.textContent).toContain('1')
+    const refs = [...flow.querySelectorAll('[data-muweave-scene-card], [data-muweave-shot-card]')]
+      .map((node) => node.getAttribute('data-muweave-scene-card') ?? node.getAttribute('data-muweave-shot-card'))
+    expect(refs).toEqual(['scene:01', 'scene:02', 'shot:01', 'shot:02'])
+    expect(plain.querySelector('.mw-poster')?.textContent).toContain('scene:02')
+    const stats = [...flow.querySelectorAll('.mw-hero-stat')].map((node) => node.textContent)
+    expect(stats).toEqual(['2flowScenes', '2flowShots', '1flowImaged'])
   })
 
   it('opens the drawer prefilled from 为此镜出图 with the shot anchor, and from 配音 with the scene anchor', async () => {
     const { rpc, calls } = fakeRpc({ elements })
-    render(<Room rpc={rpc} />)
+    renderFlow(rpc)
     const btn = await waitFor(() => {
       const b = document.querySelector<HTMLButtonElement>('[data-muweave-shot-generate="shot:02"]')
       if (!b) throw new Error('btn')
@@ -310,6 +316,41 @@ describe('成稿 room', () => {
     fireEvent.click(document.querySelector('[data-muweave-scene-voice="scene:02"]')!)
     const text = (await screen.findByLabelText('台词')) as HTMLTextAreaElement
     expect(text.value).toBe('追上马车')
+  })
+
+  it('makes zero bundle.sync calls on flow mount and media revision changes', async () => {
+    // Start with a nonzero revision to exercise the former mount-time write path.
+    openGeneration()
+    closeGeneration()
+    notifyShotMediaChanged()
+    const { rpc, call } = fakeRpc({ elements })
+    const flow = renderFlow(rpc)
+    await within(flow).findByText('场次卡 1')
+    expect(within(flow).getByText('flowSyncRequired')).toBeTruthy()
+    expect(call.mock.calls.filter(([action]) => action === 'bundle.sync')).toHaveLength(0)
+
+    const revision = getGenerationSnapshot().mediaRevision ?? 0
+    act(notifyShotMediaChanged)
+    expect(getGenerationSnapshot().mediaRevision).toBe(revision + 1)
+    expect(within(flow).getByText('flowSyncRequired')).toBeTruthy()
+    expect(call.mock.calls.filter(([action]) => action === 'bundle.sync')).toHaveLength(0)
+  })
+
+  it('shows the reminder on a media change and clears it after an explicit sync', async () => {
+    openGeneration()
+    closeGeneration()
+    const { rpc, call } = fakeRpc({ elements })
+    const flow = renderFlow(rpc)
+    await within(flow).findByText('场次卡 1')
+    expect(within(flow).queryByText('flowSyncRequired')).toBeNull()
+
+    act(notifyShotMediaChanged)
+    expect(within(flow).getByText('flowSyncRequired')).toBeTruthy()
+    expect(call.mock.calls.filter(([action]) => action === 'bundle.sync')).toHaveLength(0)
+
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: t('syncBundle') })))
+    expect(within(flow).queryByText('flowSyncRequired')).toBeNull()
+    expect(call.mock.calls.filter(([action]) => action === 'bundle.sync')).toHaveLength(1)
   })
 })
 

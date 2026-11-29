@@ -192,7 +192,6 @@ describe('做剧剧场: plugin registration', () => {
       ['muweave-workbench', '总览'],
       ['muweave-eikona', '视觉'],
       ['muweave-drama', '剧本与分镜'],
-      ['muweave-draft', '成稿'],
       ['muweave-kit', '工具箱'],
     ])
     expect(getTheaterRooms().find((room) => room.id === 'muweave-drama')?.domains).toEqual(['drama', 'script'])
@@ -218,7 +217,8 @@ describe('做剧剧场: workspace switcher', () => {
     try {
       render(<WorkspaceShell title="总览" rpc={emptyRpc} t={t} stageTabs={[]} />)
       fireEvent.click(document.querySelector('[data-muweave-open-palette]')!)
-      expect(screen.getByRole('option', { name: /画布/ })).toBeTruthy()
+      const canvas = screen.getByRole('option', { name: /画布/ })
+      expect(canvas.closest('ul')?.previousElementSibling?.textContent).toBe(t('commandGroupRecent'))
       expect(document.getElementById('mw-cmdk-room-muweave-draft')).toBeNull()
       expect(document.getElementById('mw-cmdk-room-muweave-stage3d')).toBeNull()
       expect(document.getElementById('mw-cmdk-room-muweave-script')).toBeNull()

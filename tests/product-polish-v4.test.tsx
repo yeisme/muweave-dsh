@@ -16,7 +16,7 @@ import { EikonaMainPage } from '@yeisme/dsh-muweave-eikona/client'
 import { KitMainPage } from '@yeisme/dsh-muweave-kit/client'
 import { ScheduleMainPage } from '@yeisme/dsh-muweave-schedule/client'
 import { DramaMainPage } from '@yeisme/dsh-muweave-drama/client'
-import { WorkbenchDraftPage } from '@yeisme/dsh-muweave-workbench/client'
+import { CanvasMainPage } from '../packages/dsh-muweave-canvas/src/client'
 
 afterEach(() => {
   cleanup()
@@ -491,7 +491,7 @@ describe('product polish v4', () => {
     })
   })
 
-  it('Draft room renders director review badges, 6-track readiness dots, and navigates to Drama room', async () => {
+  it('Canvas flow renders director review badges, 6-track readiness dots, and navigates to Drama room', async () => {
     const disposeDrama = registerTheaterRoom({
       id: 'muweave-drama',
       order: 40,
@@ -502,96 +502,98 @@ describe('product polish v4', () => {
       Main: () => null,
       Companion: () => null,
     })
-    const disposeDraft = registerTheaterRoom({
-      id: 'muweave-draft',
+    const disposeCanvas = registerTheaterRoom({
+      id: 'muweave-canvas',
       order: 42,
-      title: () => '成稿',
-      description: () => '成稿',
+      title: () => '画布',
+      description: () => '创作画布',
       domains: ['drama'],
       icon: () => null,
       Main: () => null,
       Companion: () => null,
     })
-    setActiveTheaterRoom('muweave-draft')
+    setActiveTheaterRoom('muweave-canvas')
     try {
-    expect(getActiveTheaterRoomId()).toBe('muweave-draft')
+      expect(getActiveTheaterRoomId()).toBe('muweave-canvas')
 
-    const rpc = makeRpc({
-      'bundle.elements.list': (p) => {
-        if (p.kind === 'drama.storyboard_table') {
-          return {
-            elements: [
-              {
-                elementId: 'dr_board_1',
-                title: 'EP01 分镜表',
-                kind: 'drama.storyboard_table',
-                status: 'ready',
-                domain: 'drama',
-                sourceRef: 'ep01',
-              },
-            ],
+      const rpc = makeRpc({
+        'bundle.elements.list': (p) => {
+          if (p.kind === 'drama.storyboard_table') {
+            return {
+              elements: [
+                {
+                  elementId: 'dr_board_1',
+                  title: 'EP01 分镜表',
+                  kind: 'drama.storyboard_table',
+                  status: 'ready',
+                  domain: 'drama',
+                  sourceRef: 'ep01',
+                },
+              ],
+            }
           }
-        }
-        return { elements: [] }
-      },
-      'bundle.element.get': () => ({
-        element: {
-          elementId: 'dr_board_1',
-          payload: {
-            rows: [
-              {
-                order: 1,
-                shotRef: 'shot_01',
-                sceneRef: 'sc_01',
-                plannedDurationMicros: 4_000_000,
-                cells: { visual: '雨夜俯拍推镜' },
-                restrictedKeys: [],
-                linkedMedia: [
-                  { role: 'keyframe', sha256: 'b'.repeat(64), mime: 'image/png' },
-                  { role: 'voice', sha256: 'c'.repeat(64), mime: 'audio/mpeg' },
-                ],
-              },
-            ],
-          },
+          return { elements: [] }
         },
-      }),
-      'drama.shot.review.list': () => ({
-        reviews: [
-          {
-            workspaceId: 'ws_1',
-            shotRef: 'shot_01',
-            status: 'approved',
-            tags: ['节奏'],
-            revision: 3,
-            updatedAt: '2026-11-27T10:00:00Z',
+        'bundle.element.get': () => ({
+          element: {
+            elementId: 'dr_board_1',
+            payload: {
+              rows: [
+                {
+                  order: 1,
+                  shotRef: 'shot_01',
+                  sceneRef: 'sc_01',
+                  plannedDurationMicros: 4_000_000,
+                  cells: { visual: '雨夜俯拍推镜' },
+                  restrictedKeys: [],
+                  linkedMedia: [
+                    { role: 'keyframe', sha256: 'b'.repeat(64), mime: 'image/png' },
+                    { role: 'voice', sha256: 'c'.repeat(64), mime: 'audio/mpeg' },
+                  ],
+                },
+              ],
+            },
           },
-        ],
-      }),
-    })
+        }),
+        'drama.shot.review.list': () => ({
+          reviews: [
+            {
+              workspaceId: 'ws_1',
+              shotRef: 'shot_01',
+              status: 'approved',
+              tags: ['节奏'],
+              revision: 3,
+              updatedAt: '2026-11-27T10:00:00Z',
+            },
+          ],
+        }),
+      })
 
-    render(
-      <WorkbenchDraftPage
-        rpc={rpc}
-        t={(k) => k}
-        coreT={createFallbackTranslator('zh')}
-      />,
-    )
+      render(
+        <CanvasMainPage
+          rpc={rpc}
+          t={(k) => k}
+          coreT={createFallbackTranslator('zh')}
+        />,
+      )
 
-    await waitFor(() => {
-      const badge = document.querySelector('[data-draft-review-status="approved"]')
-      expect(badge).toBeTruthy()
-      const readiness = document.querySelector('[data-draft-readiness]')
-      expect(readiness).toBeTruthy()
-      expect(readiness?.querySelectorAll('.dr-role-dot[data-filled="true"]').length).toBe(2)
-    })
+      fireEvent.click(screen.getByRole('tab', { name: 'flowRoomTitle' }))
 
-    const gotoDrama = document.querySelector('[data-draft-open-drama="true"]') as HTMLButtonElement
-    expect(gotoDrama).toBeTruthy()
-    fireEvent.click(gotoDrama)
-    expect(getActiveTheaterRoomId()).toBe('muweave-drama')
+      await waitFor(() => {
+        const badge = document.querySelector('[data-flow-review-status="approved"]')
+        expect(badge).toBeTruthy()
+        const readiness = document.querySelector('[data-flow-readiness]')
+        expect(readiness).toBeTruthy()
+        expect(readiness?.querySelectorAll('.dr-role-dot[data-filled="true"]').length).toBe(2)
+      })
+
+      const gotoDrama = document.querySelector('[data-flow-open-drama="true"]') as HTMLButtonElement
+      expect(gotoDrama).toBeTruthy()
+      fireEvent.click(gotoDrama)
+      expect(getActiveTheaterRoomId()).toBe('muweave-drama')
     } finally {
+      disposeCanvas()
       disposeDrama()
-      disposeDraft()
     }
   })
 })
