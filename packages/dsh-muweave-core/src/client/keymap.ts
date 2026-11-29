@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react'
 
-export type KeymapScope = 'global' | 'calendar' | 'palette' | 'stage' | 'spatial'
+export type KeymapScope = 'global' | 'palette' | 'stage' | 'spatial'
 
 export interface KeyBinding {
   id: string
@@ -24,7 +24,6 @@ export const MUWEAVE_KEYMAP: readonly KeyBinding[] = [
   { id: 'room-7', keys: ['alt+7'], scope: 'global', labelZh: '跳到房间 7', labelEn: 'Jump to room 7' },
   { id: 'room-8', keys: ['alt+8'], scope: 'global', labelZh: '跳到房间 8', labelEn: 'Jump to room 8' },
   { id: 'room-9', keys: ['alt+9'], scope: 'global', labelZh: '跳到房间 9', labelEn: 'Jump to room 9' },
-  { id: 'calendar-go', keys: ['g', 'd'], scope: 'calendar', labelZh: '跳到排期', labelEn: 'Go to schedule' },
   { id: 'palette-down', keys: ['ArrowDown'], scope: 'palette', labelZh: '选择下一项', labelEn: 'Move selection down' },
   { id: 'palette-up', keys: ['ArrowUp'], scope: 'palette', labelZh: '选择上一项', labelEn: 'Move selection up' },
   { id: 'palette-complete', keys: ['Tab'], scope: 'palette', labelZh: '补全当前命令', labelEn: 'Complete current command' },
@@ -41,8 +40,6 @@ export const MUWEAVE_KEYMAP: readonly KeyBinding[] = [
   { id: 'spatial-reset', keys: ['mod+0'], scope: 'spatial', labelZh: '定位选中项 / 回到画布中心', labelEn: 'Focus selection / reset canvas' },
   { id: 'spatial-toggle-infinite', keys: ['shift+i'], scope: 'spatial', labelZh: '切换无限画布', labelEn: 'Toggle infinite canvas' },
 ] as const
-
-export const keymap = MUWEAVE_KEYMAP
 
 /** Looks a binding up by id; the stage surfaces read their keys from here instead of redeclaring them. */
 export function keyBinding(id: string): KeyBinding | undefined {
@@ -106,7 +103,7 @@ export function matchKey(event: KeyboardEvent, binding: KeyBinding): boolean {
 }
 
 export function groupBindings(bindings: readonly KeyBinding[]): Record<KeymapScope, KeyBinding[]> {
-  const grouped: Record<KeymapScope, KeyBinding[]> = { global: [], calendar: [], palette: [], stage: [], spatial: [] }
+  const grouped: Record<KeymapScope, KeyBinding[]> = { global: [], palette: [], stage: [], spatial: [] }
   for (const binding of bindings) grouped[binding.scope].push(binding)
   return grouped
 }

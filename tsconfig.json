@@ -28,6 +28,9 @@
       "@yeisme/dsh-muweave-core/client": [
         "./packages/dsh-muweave-core/src/client/index.tsx"
       ],
+      "@yeisme/dsh-muweave-core/client/spatial": [
+        "./packages/dsh-muweave-core/src/client/spatial.ts"
+      ],
       "@yeisme/dsh-muweave-core/protocol": [
         "./packages/dsh-muweave-core/src/protocol.ts"
       ],

@@ -179,15 +179,6 @@ export function NoteCard({
   )
 }
 
-export function QuoteCard({ children, cite }: { children: ReactNode; cite?: ReactNode }) {
-  return (
-    <figure className="mw-dsh-card mw-quote-card">
-      <blockquote className="mw-read-quote">{children}</blockquote>
-      {cite ? <figcaption className="mw-dsh-muted">{cite}</figcaption> : null}
-    </figure>
-  )
-}
-
 /** CSS-columns masonry; `min` is the narrowest column. */
 export function Masonry({
   children,

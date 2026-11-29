@@ -556,7 +556,6 @@ export function focusFloatingComposer(seed?: string): void {
 }
 
 export interface ComposerWorkspaceHandlers {
-  openPalette: () => void
   syncBundle: (signal?: AbortSignal) => Promise<unknown>
   openKeymap?: () => void
 }
@@ -573,11 +572,6 @@ export function mountComposerWorkspace(
   const onKeyDown = (event: KeyboardEvent) => {
     if (disposed) return
     const mod = event.metaKey || event.ctrlKey
-    if (mod && (event.key === 'k' || event.key === 'K')) {
-      event.preventDefault()
-      handlers.openPalette()
-      return
-    }
     if (event.key === '?' && !mod && !event.altKey) {
       const target = event.target
       if (

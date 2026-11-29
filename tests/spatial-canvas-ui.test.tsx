@@ -2,12 +2,9 @@ import { useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import {
-  SpatialCanvas,
-  SpatialMediaQueue,
   WorkspaceShell,
   clearFloatingAgentStaged,
   consumePendingFocusRef,
-  copyAgentLinks,
   createFallbackTranslator,
   createMuweaveRpcClient,
   getFloatingAgentSnapshot,
@@ -15,10 +12,8 @@ import {
   openTheater,
   publishKnownElementsForTriggers,
   stageItemsToFloatingAgent,
-  type SpatialBindDropTarget,
-  type SpatialCanvasItem,
-  type SpatialLayoutMode,
 } from '@yeisme/dsh-muweave-core/client'
+import { copyAgentLinks, SpatialCanvas, SpatialMediaQueue, type SpatialBindDropTarget, type SpatialCanvasItem, type SpatialLayoutMode } from '@yeisme/dsh-muweave-core/client/spatial'
 
 import { MUWEAVE_KEYMAP, groupBindings } from '../packages/dsh-muweave-core/src/client/keymap'
 

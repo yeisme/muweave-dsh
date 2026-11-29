@@ -29,7 +29,7 @@ import {
   viewportToWorldBounds,
   worldToScreen,
   zoomAtFocalPoint,
-} from '@yeisme/dsh-muweave-core/client'
+} from '@yeisme/dsh-muweave-core/client/spatial'
 
 function makeMixedItems(count: number) {
   const ratios = [0.5625, 0.75, 1.0, 1.3333, 1.7778, 0.45, 2.2]

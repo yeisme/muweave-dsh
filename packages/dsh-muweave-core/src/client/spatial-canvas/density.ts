@@ -49,16 +49,6 @@ export function computeDensityMetrics(gapPx: number, zoom = 1): DensityGeometry 
   }
 }
 
-export function densityToCssVars(density: DensityGeometry): Record<`--mw-sc-${string}`, string> {
-  return {
-    '--mw-sc-gap': pxToRem(density.gapPx),
-    '--mw-sc-radius': pxToRem(density.cardRadiusPx),
-    '--mw-sc-ring-r': pxToRem(density.ringRadiusPx),
-    '--mw-sc-ring-off': pxToRem(density.ringOffsetPx),
-    '--mw-sc-stack-off': pxToRem(density.stackEdgeOffsetPx),
-  }
-}
-
 function hashSeed(seed: string): number {
   let h = 0x811c9dc5
   for (let i = 0; i < seed.length; i += 1) {
