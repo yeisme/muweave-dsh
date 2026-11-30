@@ -20,7 +20,7 @@ import {
   type TemplateCatalogEntryV1,
 } from '@yeisme/dsh-muweave-core/client'
 import { KIT_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/kit.css'
-import { TOOLVIEW_CSS_CHUNK } from '../../dsh-muweave-core/src/client/styles/toolview.css'
+import { TOOLVIEW_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/toolview.css'
 import { TOOL_CARD_COMPONENTS, TOOL_CARD_KEYS, type ToolCallOwnerProps } from './toolviews/index'
 
 export const name = '@yeisme/dsh-muweave-kit'

@@ -1,5 +1,5 @@
 import { Component, type ReactNode } from 'react'
-import { openTheater, publishMuweaveDataChanged, getSharedMuweaveRpcClient } from '@yeisme/dsh-muweave-core/client'
+import { navigateConversationView, openTheater, publishMuweaveDataChanged, publishPendingFocusRef, getSharedMuweaveRpcClient, type MuweaveViewId } from '@yeisme/dsh-muweave-core/client'
 import { MUWEAVE_TOOL_NAMES, MuweaveToolCardMetaV1Schema, sanitizeCardText } from '@yeisme/dsh-muweave-core/tools'
 
 export type ToolViewPhase = 'preparing' | 'start' | 'result'
@@ -7,6 +7,7 @@ export interface ToolCallOwnerProps {
   phase: ToolViewPhase
   callId?: string
   toolName?: string
+  sessionId?: string
   inspect?: (callId?: string) => void
   openView?: (view: string, focus: string) => void
   block: { args?: unknown; meta?: unknown; content?: unknown; isError?: boolean; error?: unknown; parentCallId?: string; [key: string]: unknown }
@@ -48,7 +49,12 @@ export function readToolCardContext(props: ToolCallOwnerProps, expectedCard?: st
 }
 export function text(value: unknown, fallback = '—'): string { if (value === undefined || value === null) return fallback; const sanitized = sanitizeCardText(value).replace(/promptExcerpt/gi, '已隐藏字段').replace(/[?&]token=[^&\s]*/gi, ''); return sanitized || fallback }
 export function value(ctx: ToolCardContext, key: string): unknown { return ctx.payload[key] ?? readPartial(ctx.props.block.args, key) }
-export function navigateFromCard(props: ToolCallOwnerProps, view: string, focus = ''): void { if (props.openView) props.openView(view, focus); else openTheater(undefined, { roomId: view, ref: focus || undefined }) }
+export function navigateFromCard(props: ToolCallOwnerProps, view: string, focus = ''): void {
+  if (props.openView) { props.openView(view, focus); return }
+  if (navigateConversationView(props.sessionId, { view: view as MuweaveViewId, focus })) return
+  if (focus) publishPendingFocusRef({ roomId: view, elementId: focus, rawRef: focus })
+  openTheater(undefined, { roomId: view, ref: focus || undefined })
+}
 export function publishCardChange(): void { publishMuweaveDataChanged({ source: 'tool.call.toolview' }) }
 export function rpcClient() { return getSharedMuweaveRpcClient() }
 export function fallbackCard(props: ToolCallOwnerProps): JSX.Element { const state = props.block.isError ? '工具返回错误' : props.phase === 'preparing' ? '准备工具调用' : props.phase === 'start' ? '工具执行中' : '工具已完成'; return <div className="mw-dsh-root mw-toolcard" data-mw-toolcard="fallback" data-density={props.block.parentCallId ? 'compact' : undefined}><div className="mw-toolcard__title">{text(props.toolName, 'MuWeave 工具')}</div><div className={props.block.isError ? 'mw-toolcard__error' : 'mw-toolcard__muted'}>{text(state)}</div></div> }
