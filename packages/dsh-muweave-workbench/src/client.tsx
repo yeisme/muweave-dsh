@@ -13,6 +13,7 @@ import {
   Segmented,
   StatusTag,
   WorkspaceShell,
+  getSharedMuweaveRpcClient,
   consumePendingFocusRef,
   navigateToTheaterRoom,
   openGeneration,
@@ -35,6 +36,9 @@ import {
 import { buildStagedAgentItems, copyAgentLinks, SpatialCanvas, stageAgentRefsToFloatingAgent, type SpatialBindDropTarget, type SpatialCanvasItem, type SpatialHeroDetailContext, type SpatialLayoutMode } from '@yeisme/dsh-muweave-core/client/spatial'
 import { SPATIAL_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/spatial.css'
 import { WORKBENCH_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/workbench.css'
+import { GUIDED_CSS_CHUNK } from '../../dsh-muweave-core/src/client/styles/guided.css'
+import { GuidedDock, MuweaveHeroFrame, HeroStatusChip } from './guided'
+import type { HeroSessionWorkspace } from './guided/HeroScaffold'
 import { ProjectPanel, type ProjectRow } from './project-panel'
 import { StageAxis } from './stage-axis'
 import { StageWorkbench } from './stage-workbench'
@@ -225,8 +229,8 @@ export function elementToAgentRef(el: MuweaveElementSummaryV1): MuweaveAgentRefV
 
 function targetCanvasRoomForElement(
   el: Pick<MuweaveElementSummaryV1, 'domain'>,
-): 'muweave-eikona' | 'muweave-drama' | undefined {
-  if (el.domain === 'eikona') return 'muweave-eikona'
+): 'muweave-assets' | 'muweave-eikona' | 'muweave-drama' | undefined {
+  if (el.domain === 'eikona') return 'muweave-assets'
   if (el.domain === 'drama') return 'muweave-drama'
   return undefined
 }
@@ -293,6 +297,7 @@ export function WorkbenchMainPage({
   const [spatialMode, setSpatialMode] = useState<SpatialLayoutMode>('infinite')
   const [spatialSelectedIds, setSpatialSelectedIds] = useState<ReadonlySet<string>>(() => new Set())
   const [copyFallbackText, setCopyFallbackText] = useState<string | null>(null)
+  const [checkup, setCheckup] = useState<{ loading: boolean; top: Array<{ rule: string; count: number }> }>({ loading: false, top: [] })
   const fallbackCopyRef = useRef<HTMLTextAreaElement | null>(null)
   const pendingFocus = usePendingFocusRef()
   const isEn = lang === 'en'
@@ -859,6 +864,19 @@ export function WorkbenchMainPage({
       </div>
     )
 
+  const renderDiagnosis = () => (
+    <section className="mw-stack" data-muweave-diagnosis="true">
+      <SectionHead title="原件体检" meta="guided.checkup · Top 3" />
+      <button type="button" className="mw-dsh-btn" data-variant="quiet" disabled={checkup.loading} onClick={() => {
+        setCheckup((current) => ({ ...current, loading: true }))
+        void rpc.call<{ top?: Array<{ rule?: string; count?: number }> }>('guided.checkup', {}).then((result) => {
+          setCheckup({ loading: false, top: result.ok ? (result.data.top ?? []).slice(0, 3).map((item) => ({ rule: item.rule ?? '阻塞项', count: item.count ?? 0 })) : [] })
+        })
+      }}>{checkup.loading ? '检查中…' : '运行体检'}</button>
+      {checkup.top.length > 0 ? <ol>{checkup.top.map((item) => <li key={item.rule}>{item.rule} · {item.count}</li>)}</ol> : <p className="mw-dsh-muted">运行后显示最多三个真实阻塞项。</p>}
+    </section>
+  )
+
   const staleCount = elements.filter((e) => e.stale).length
   const pendingItems = elements.filter((e) => e.stale || statusTone(e.status) !== 'ok')
   const nextItem = pendingItems[0]
@@ -1166,10 +1184,23 @@ export function WorkbenchMainPage({
           />
         }
         stageTabs={[
+          { id: 'guide', label: () => '引导', render: renderOverview },
+          { id: 'diagnosis', label: () => '诊断', render: renderDiagnosis },
           {
             id: 'overview',
             label: () => t('tabOverview'),
             render: renderOverview,
+          },
+          {
+            id: 'binding',
+            label: () => '项目绑定',
+            render: () => (
+              <form className="mw-dsh-card mw-stack" data-flat="true" onSubmit={(e) => { e.preventDefault(); void handleBindSubmit() }}>
+                <SectionHead title={t('tabBindWizard')} meta={t('bindHint')} />
+                <div className="mw-form-grid"><label className="mw-field"><span>{t('bindTargetLabel')}</span><select className="mw-input" value={bindTarget} onChange={(e) => setBindTarget(e.target.value)}>{BIND_TARGETS.map((bt) => <option key={bt.value} value={bt.value}>{bt.label}</option>)}</select></label><label className="mw-field"><span>{t('bindRefLabel')}</span><input className="mw-input" value={bindRef} onChange={(e) => setBindRef(e.target.value)} placeholder={t('bindRefPlaceholder')} /></label></div>
+                <button type="submit" className="mw-dsh-btn" data-variant="primary" disabled={!bindRef.trim()}>{t('bindSubmit')}</button>
+              </form>
+            ),
           },
           {
             id: 'bind-wizard',
@@ -1248,7 +1279,46 @@ export function apply(ctx: DshClientContextLike): void {
     },
     MainComponent: WorkbenchMainPage,
     CompanionComponent: WorkbenchCompanionPane,
-    styleChunks: [SPATIAL_CSS_CHUNK, WORKBENCH_CSS_CHUNK],
+    styleChunks: [SPATIAL_CSS_CHUNK, WORKBENCH_CSS_CHUNK, GUIDED_CSS_CHUNK],
     sessionView: { id: 'muweave-workbench', order: 20, label: () => tFn()('roomTitle'), mode: 'main' },
   })
+  let sessions = ctx.sessions
+  let workspaces = ctx.workspaces
+  let uiWorkspace = ctx.uiWorkspace
+  const bindRuntime = (sub: DshClientContextLike) => {
+    sessions = sub.sessions ?? sessions
+    workspaces = sub.workspaces ?? workspaces
+    uiWorkspace = sub.uiWorkspace ?? uiWorkspace
+  }
+  if (ctx.inject) ctx.inject(['sessions', 'workspaces', 'uiWorkspace'], bindRuntime)
+  const sessionRuntime = (props: any) => {
+    const sid = props?.muweaveSessionId ?? props?.sessionId
+    const byId = sessions?.list?.getSnapshot().byId ?? {}
+    const row = sid ? byId[sid] : undefined
+    const workspaceItems = workspaces?.list?.getSnapshot().items ?? []
+    return { sid, row, workspaceId: row?.cwd ?? workspaceItems[0]?.workspaceId }
+  }
+  const GuidedDockBound = (props: any) => {
+    const runtime = sessionRuntime(props)
+    return <GuidedDock {...props} rpc={getSharedMuweaveRpcClient()} sessionId={runtime.sid} workspaceId={runtime.workspaceId} projectionValues={{ agentPreset: runtime.row?.projectionValues?.agentPreset }} />
+  }
+  const HeroFrameBound = (props: any) => {
+    const byId = sessions?.list?.getSnapshot().byId ?? {}
+    const row = Object.values(byId).find((candidate) => (candidate.retainedBy?.mainView ?? 0) > 0)
+    const workspaceItems = workspaces?.list?.getSnapshot().items ?? []
+    return <MuweaveHeroFrame {...props} blank={row?.blank === true} retainedBy={row?.retainedBy} agentPreset={row?.projectionValues?.agentPreset} uiWorkspace={uiWorkspace as HeroSessionWorkspace | undefined} workspaceId={row?.cwd ?? workspaceItems[0]?.workspaceId} />
+  }
+  const HeroStatusBound = (props: any) => {
+    const runtime = sessionRuntime(props)
+    if (runtime.row?.projectionValues?.agentPreset !== 'muweave-creator') return null
+    const label = runtime.row?.cwd ? 'MuWeave · 已关联 ' + runtime.row.cwd : 'MuWeave · 已关联'
+    return <HeroStatusChip onClick={() => props?.openView?.('muweave-workbench', '')}>{label}</HeroStatusChip>
+  }
+  ctx.effect(() => {
+    const disposers: Array<(() => void) | void> = []
+    disposers.push(ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({ name: 'conversation.input.dock', id: 'muweave.guided-dock', order: 20, locale: WORKBENCH_LOCALE_NS, inject: (sessionId: string) => ({ muweaveSessionId: sessionId }) }, GuidedDockBound)))
+    disposers.push(ctx.slots.inject('conversation.hero.frame', () => ctx.slots.register({ name: 'conversation.hero.frame', id: 'muweave.hero-scaffold' }, HeroFrameBound)))
+    disposers.push(ctx.slots.inject('conversation.hero.options', () => ctx.slots.register({ name: 'conversation.hero.options', id: 'muweave.hero-status', order: 50, locale: WORKBENCH_LOCALE_NS }, HeroStatusBound)))
+    return () => { for (const dispose of disposers.reverse()) void dispose?.() }
+  }, 'muweave-workbench: guided conversation slots')
 }

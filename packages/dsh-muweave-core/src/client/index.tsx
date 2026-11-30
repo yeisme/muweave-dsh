@@ -105,6 +105,7 @@ export interface DshClientContextLike {
             id?: string
             cwd?: string
             retainedBy?: { mainView?: number }
+            blank?: boolean
             projectionValues?: { agentPreset?: string }
           }
         >
@@ -671,6 +672,7 @@ export {
   type MuweaveViewId,
   type StageRefsOptions,
   type StageRefsResult,
+  type InputActionsLike,
 } from './surface'
 export {
   consumePendingConversationRoute,

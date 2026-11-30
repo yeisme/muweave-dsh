@@ -32,7 +32,7 @@ export const MUWEAVE_KEYMAP: readonly KeyBinding[] = [
   // Desk v8 P2: Overview stage accelerators. Each one mirrors a visible button or row (NN/g accelerators).
   { id: 'stage-next', keys: ['j'], scope: 'stage', labelZh: '下一阶段', labelEn: 'Next stage' },
   { id: 'stage-prev', keys: ['k'], scope: 'stage', labelZh: '上一阶段', labelEn: 'Previous stage' },
-  { id: 'stage-jump', keys: ['g', '1-5'], scope: 'stage', labelZh: '跳到第 N 阶段', labelEn: 'Jump to stage N' },
+  { id: 'stage-jump', keys: ['g', '1-6'], scope: 'stage', labelZh: '跳到第 N 阶段', labelEn: 'Jump to stage N' },
   { id: 'stage-region-next', keys: ['Tab'], scope: 'stage', labelZh: '下一区块', labelEn: 'Next region' },
   { id: 'stage-region-prev', keys: ['shift+Tab'], scope: 'stage', labelZh: '上一区块', labelEn: 'Previous region' },
   { id: 'stage-dismiss', keys: ['Escape'], scope: 'stage', labelZh: '退出对比 / 关闭详情', labelEn: 'Close compare / inspector' },

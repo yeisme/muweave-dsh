@@ -81,47 +81,47 @@ function job(slots: number, extra: Partial<JobRecordV1> = {}): JobRecordV1 {
 
 afterEach(() => cleanup())
 
-describe('stage map (desk v8 8.4)', () => {
+describe('stage map (v11 guided six milestones)', () => {
   it('maps the production domains and leaves harness and sound unmapped', () => {
     expect(stageOfDomain('harness')).toBeUndefined()
-    expect(stageOfDomain('script')).toBe('script')
-    expect(stageOfDomain('eikona')).toBe('visual')
+    expect(stageOfDomain('script')).toBe('script_pacing')
+    expect(stageOfDomain('eikona')).toBe('masters')
     expect(stageOfDomain('drama')).toBe('storyboard')
-    expect(STAGE_IDS).toContain('sound')
+    expect(STAGE_IDS).toHaveLength(6)
     expect(stageOfDomain('sound')).toBeUndefined()
     expect(stageOfDomain('unknown-domain')).toBeUndefined()
   })
 
   it('buckets the demo bundle by stage in order, sound always empty', () => {
     const g = groupByStage(DEMO)
-    expect(g.inspiration).toEqual([])
-    expect(g.script.map((e) => e.elementId)).toEqual(['s1', 's2', 's3'])
-    expect(g.visual.map((e) => e.elementId)).toEqual(['e1', 'e2'])
+    expect(g.project_bible).toEqual([])
+    expect(g.script_pacing.map((e) => e.elementId)).toEqual(['s1', 's2', 's3'])
+    expect(g.masters.map((e) => e.elementId)).toEqual(['e1', 'e2'])
     expect(g.storyboard.map((e) => e.elementId)).toEqual(['d1', 'd2'])
-    expect(g.sound).toEqual([])
+    expect(g.handoff).toEqual([])
     expect(groupByStage(undefined as never).sound).toEqual([])
   })
 
   it('counts waiting_review, draft and stale as pending, nothing else', () => {
     const g = groupByStage(DEMO)
-    expect(pendingCount(g.inspiration)).toBe(0)
-    expect(pendingCount(g.script)).toBe(2)
-    expect(pendingCount(g.visual)).toBe(1)
+    expect(pendingCount(g.project_bible)).toBe(0)
+    expect(pendingCount(g.script_pacing)).toBe(2)
+    expect(pendingCount(g.masters)).toBe(1)
     expect(pendingCount(g.storyboard)).toBe(0)
     expect(pendingCount([el('x', 'eikona', 'ready', { stale: true })])).toBe(1)
     expect(pendingCount([el('x', 'eikona', 'running'), el('y', 'eikona', 'active')])).toBe(0)
-    expect(stageDotState(g.script)).toBe('doing')
+    expect(stageDotState(g.script_pacing)).toBe('doing')
     expect(stageDotState(g.storyboard)).toBe('done')
-    expect(stageDotState(g.sound)).toBe('empty')
+    expect(stageDotState(g.handoff)).toBe('empty')
   })
 
   it('navigates stages and labels versions without inventing history', () => {
-    expect(defaultStage(groupByStage(DEMO))).toBe('script')
-    expect(defaultStage(groupByStage([el('e', 'eikona', 'ready')]))).toBe('visual')
-    expect(stepStage('inspiration', -1)).toBe('inspiration')
-    expect(stepStage('storyboard', 1)).toBe('sound')
-    expect(stepStage('sound', 1)).toBe('sound')
-    expect(stageAtDigit('3')).toBe('visual')
+    expect(defaultStage(groupByStage(DEMO))).toBe('script_pacing')
+    expect(defaultStage(groupByStage([el('e', 'eikona', 'ready')]))).toBe('masters')
+    expect(stepStage('project_bible', -1)).toBe('project_bible')
+    expect(stepStage('storyboard', 1)).toBe('generation_qc')
+    expect(stepStage('handoff', 1)).toBe('handoff')
+    expect(stageAtDigit('3')).toBe('masters')
     expect(stageAtDigit('9')).toBeUndefined()
     expect(stageAtDigit('x')).toBeUndefined()
     expect(versionLabel({ sourceRevision: '4' })).toBe('v4')
@@ -141,7 +141,7 @@ describe('stage map (desk v8 8.4)', () => {
   })
 })
 
-function AxisHarness({ initial = 'script' as StageId }) {
+function AxisHarness({ initial = 'script_pacing' as StageId }) {
   const [stage, setStage] = useState<StageId>(initial)
   return <StageAxis groups={groupByStage(DEMO)} current={stage} onSelect={setStage} lang="zh" />
 }
@@ -151,18 +151,18 @@ function currentRow(): string | null {
 }
 
 describe('StageAxis', () => {
-  it('renders five rows with pending as the primary number and marks the current stage', () => {
+  it('renders six rows with pending as the primary number and marks the current stage', () => {
     render(<AxisHarness />)
     const rows = document.querySelectorAll('[data-stage-axis="true"] [data-stage-axis-row]')
-    expect(rows).toHaveLength(5)
-    expect([...rows].map((r) => r.getAttribute('data-stage-axis-row'))).toEqual(['inspiration', 'script', 'visual', 'storyboard', 'sound'])
+    expect(rows).toHaveLength(6)
+    expect([...rows].map((r) => r.getAttribute('data-stage-axis-row'))).toEqual(['project_bible', 'script_pacing', 'masters', 'storyboard', 'generation_qc', 'handoff'])
     expect(document.querySelectorAll('[data-current="true"]')).toHaveLength(1)
-    expect(currentRow()).toBe('script')
-    const script = document.querySelector('[data-stage-axis-row="script"]')!
+    expect(currentRow()).toBe('script_pacing')
+    const script = document.querySelector('[data-stage-axis-row="script_pacing"]')!
     expect(script.querySelector('.mw-stage-pending')?.textContent).toBe('2')
     expect(script.querySelector('.mw-stage-total')?.textContent).toBe('3')
     expect(script.querySelector('.mw-stage-dot')?.getAttribute('data-state')).toBe('doing')
-    expect(document.querySelector('[data-stage-axis-row="sound"] .mw-stage-dot')?.getAttribute('data-state')).toBe('empty')
+    expect(document.querySelector('[data-stage-axis-row="handoff"] .mw-stage-dot')?.getAttribute('data-state')).toBe('empty')
   })
 
   it('switches on click, j / k, and G then a digit', () => {
@@ -170,13 +170,13 @@ describe('StageAxis', () => {
     fireEvent.click(document.querySelector('[data-stage-axis-row="storyboard"]')!)
     expect(currentRow()).toBe('storyboard')
     fireEvent.keyDown(window, { key: 'k' })
-    expect(currentRow()).toBe('visual')
+    expect(currentRow()).toBe('masters')
     fireEvent.keyDown(window, { key: 'j' })
     fireEvent.keyDown(window, { key: 'j' })
-    expect(currentRow()).toBe('sound')
+    expect(currentRow()).toBe('generation_qc')
     fireEvent.keyDown(window, { key: 'G', shiftKey: true })
     fireEvent.keyDown(window, { key: '1' })
-    expect(currentRow()).toBe('inspiration')
+    expect(currentRow()).toBe('project_bible')
   })
 
   it('ignores stage keys while typing in a field', () => {
@@ -188,7 +188,7 @@ describe('StageAxis', () => {
     )
     const input = document.querySelector('input')!
     fireEvent.keyDown(input, { key: 'j' })
-    expect(currentRow()).toBe('script')
+    expect(currentRow()).toBe('script_pacing')
   })
 })
 
@@ -197,7 +197,7 @@ describe('StageWorkbench', () => {
 
   it('renders L1 + L3 + an honest version band, and no variant band without slots', async () => {
     const g = groupByStage(DEMO)
-    render(<StageWorkbench rpc={rpcWith({ 'job.list': { jobs: [] } })} stage="script" rows={g.script} lang="zh" onSelect={noop} />)
+    render(<StageWorkbench rpc={rpcWith({ 'job.list': { jobs: [] } })} stage="script" rows={g.script_pacing} lang="zh" onSelect={noop} />)
     const root = document.querySelector('[data-stage-workbench="true"]')!
     expect(root.querySelector('[data-level="L1"]')?.textContent).toContain('title s1')
     expect(root.querySelector('[data-level="L2"]')).toBeNull()
@@ -220,7 +220,7 @@ describe('StageWorkbench', () => {
   })
 
   it('tolerates a job.list reply without a jobs array and an empty stage', async () => {
-    render(<StageWorkbench rpc={rpcWith({ 'job.list': null })} stage="sound" rows={[]} lang="zh" onSelect={noop} />)
+    render(<StageWorkbench rpc={rpcWith({ 'job.list': null })} stage="handoff" rows={[]} lang="zh" onSelect={noop} />)
     expect(document.querySelector('[data-stage-workbench="true"]')?.textContent).toContain('声音')
     expect(document.querySelector('[data-level="L1"]')).toBeNull()
   })

@@ -65,7 +65,7 @@ interface Log {
   synced: number
 }
 
-function Desk({ log, initial = 'visual', field = false, jobs = [job()] }: { log: Log; initial?: StageId; field?: boolean; jobs?: JobRecordV1[] }) {
+function Desk({ log, initial = 'masters', field = false, jobs = [job()] }: { log: Log; initial?: StageId; field?: boolean; jobs?: JobRecordV1[] }) {
   const groups = groupByStage(ROWS)
   const [stage, setStage] = useState<StageId>(initial)
   const [selected, setSelected] = useState<string | undefined>(undefined)
@@ -106,20 +106,20 @@ afterEach(() => cleanup())
 
 describe('stage keyboard (desk v8 P2)', () => {
   it('G then 3 jumps to the third stage; j / k step from there', () => {
-    render(<Desk log={newLog()} initial="inspiration" />)
-    expect(currentStage()).toBe('inspiration')
+    render(<Desk log={newLog()} initial="project_bible" />)
+    expect(currentStage()).toBe('project_bible')
     fireEvent.keyDown(window, { key: 'G', shiftKey: true })
     fireEvent.keyDown(window, { key: '3' })
-    expect(currentStage()).toBe('visual')
+    expect(currentStage()).toBe('masters')
     fireEvent.keyDown(window, { key: 'j' })
     expect(currentStage()).toBe('storyboard')
     fireEvent.keyDown(window, { key: 'k' })
-    expect(currentStage()).toBe('visual')
+    expect(currentStage()).toBe('masters')
     // Mouse path for the same moves: the rows, each titled with its full name for the narrow axis.
-    const row = document.querySelector<HTMLButtonElement>('[data-stage-axis-row="script"]')!
-    expect(row.getAttribute('title')).toBe('剧本')
+    const row = document.querySelector<HTMLButtonElement>('[data-stage-axis-row="script_pacing"]')!
+    expect(row.getAttribute('title')).toBe('剧本定场')
     fireEvent.click(row)
-    expect(currentStage()).toBe('script')
+    expect(currentStage()).toBe('script_pacing')
   })
 
   it('leaves j / k / G / Tab alone while a field has focus', () => {
@@ -128,7 +128,7 @@ describe('stage keyboard (desk v8 P2)', () => {
     const input = document.querySelector('input')!
     input.focus()
     for (const key of ['j', 'k', 'G', '1']) fireEvent.keyDown(input, { key })
-    expect(currentStage()).toBe('visual')
+    expect(currentStage()).toBe('masters')
     const tabEvent = fireEvent.keyDown(input, { key: 'Tab' })
     expect(tabEvent).toBe(true) // not prevented: the browser keeps its own Tab
     expect(document.activeElement).toBe(input)
@@ -137,7 +137,7 @@ describe('stage keyboard (desk v8 P2)', () => {
   it('Tab walks axis → L1 → L2 → L3 → inspector and Shift+Tab walks back', async () => {
     render(<Desk log={newLog()} />)
     await waitFor(() => expect(document.querySelector('[data-level="L2"]')).not.toBeNull())
-    document.querySelector<HTMLButtonElement>('[data-stage-axis-row="visual"]')!.focus()
+    document.querySelector<HTMLButtonElement>('[data-stage-axis-row="masters"]')!.focus()
     expect(activeRegion()).toBe('axis')
 
     const forward: (string | undefined)[] = []
@@ -156,7 +156,7 @@ describe('stage keyboard (desk v8 P2)', () => {
     }
     expect(back).toEqual(['L3', 'L2', 'L1', 'axis'])
     // The axis is entered on the current stage row.
-    expect(document.activeElement?.getAttribute('data-stage-axis-row')).toBe('visual')
+    expect(document.activeElement?.getAttribute('data-stage-axis-row')).toBe('masters')
   })
 
   it('arrows move between variants inside L2', async () => {
@@ -188,7 +188,7 @@ describe('stage keyboard (desk v8 P2)', () => {
   it('empty stage says so and offers 去同步; sound stays honest without one', () => {
     const log = newLog()
     const { unmount } = render(<Desk log={log} initial="storyboard" />)
-    fireEvent.click(document.querySelector('[data-stage-axis-row="sound"]')!)
+    fireEvent.click(document.querySelector('[data-stage-axis-row="handoff"]')!)
     const empty = document.querySelector('[data-stage-empty="true"]')!
     expect(empty.textContent).toContain('本阶段还没有产物')
     expect(empty.querySelector('[data-stage-sync="true"]')).toBeNull()
@@ -198,8 +198,8 @@ describe('stage keyboard (desk v8 P2)', () => {
     render(
       <StageWorkbench
         rpc={rpcWith({ 'job.list': null })}
-        stage="visual"
-        rows={groups.visual}
+        stage="masters"
+        rows={groups.masters}
         lang="zh"
         onSelect={() => undefined}
         onSync={() => {
@@ -217,7 +217,7 @@ describe('stage keyboard (desk v8 P2)', () => {
     expect(stage).toEqual([
       'stage-next:j',
       'stage-prev:k',
-      'stage-jump:g 1-5',
+      'stage-jump:g 1-6',
       'stage-region-next:Tab',
       'stage-region-prev:shift+Tab',
       'stage-dismiss:Escape',

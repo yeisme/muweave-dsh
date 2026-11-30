@@ -8,7 +8,7 @@ export interface MuweaveNavTarget { view: MuweaveViewId; focus?: MuweaveFocusTok
 export type MuweaveFocusToken = string
 export interface StageRefsOptions { header?: string; templateId?: string; mode?: 'structured' | 'uri_only' }
 export type StageRefsResult = { ok: true; channel: 'composer' | 'floating-agent'; count: number; truncated: number } | { ok: false; reason: 'empty' | 'over_budget' | 'locked' }
-export interface InputActionsLike { captureInsertion(): unknown; insertText(text: string, span: unknown): boolean; submit?(): void }
+export interface InputActionsLike { captureInsertion(): unknown; insertText(text: string, span: unknown): boolean; setDraft?(text: string): void; submit?(): void }
 interface SurfaceInternals { inputActions?: InputActionsLike; toast?: (message: string) => void }
 export type MuweaveSurface =
   | ({ kind: 'theater'; roomId: string; navigate(t: MuweaveNavTarget): void; stageRefs(refs: readonly MuweaveAgentRefV1[], o?: StageRefsOptions): StageRefsResult } & SurfaceInternals)
