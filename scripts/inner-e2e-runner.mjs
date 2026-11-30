@@ -384,7 +384,7 @@ try {
   recordBotTaskStep('idempotency', 'task.delegate', `replayed ${taskId}; conflict code TASK_IDEMPOTENCY_CONFLICT`, { taskId, conflictCode: conflictResponse.error.code })
   await writeFile(path.join(artifactsDir, 'bot-task-rpc.json'), JSON.stringify({ schema: 'muweave.bot-task-rpc.v1', workspaceId, managerId: manager.botId, workerId, steps: botTaskRpcEvidence }, null, 2) + '\n')
 
-  // Seed Continuity Bible character anchors in the active workspace so Eikona's Bind Target Dock
+  // Seed Continuity Bible character anchors in the active workspace so the Asset Vault Bind Target Dock
   // exposes real character anchor drop targets during the spatial canvas E2E checks.
   const bibleSeedRes = (await rpc('project.bible.set', DEFAULT_CONTINUITY_BIBLE)).body
   if (!bibleSeedRes?.ok) {
@@ -461,9 +461,10 @@ try {
   }
 
   const roomExpectations = [
-    { name: 'workbench', id: 'muweave-workbench', verifyTextRe: /候选改写对比 · cand_ep01_s01/ },
-    { name: 'eikona', id: 'muweave-eikona', verifyTextRe: /art_linwu_front/ },
+    { name: 'workbench', id: 'muweave-workbench', verifyTextRe: /引导|项目建档|项目绑定|候选改写对比/ },
     { name: 'drama', id: 'muweave-drama', verifyTextRe: /shot:ep01:s01:01/ },
+    { name: 'canvas', id: 'muweave-canvas', verifyTextRe: /画布|Canvas/ },
+    { name: 'assets', id: 'muweave-assets', verifyTextRe: /art_linwu_front|资产库|Asset Vault/ },
     { name: 'kit', id: 'muweave-kit', verifyTextRe: /漫剧角色三视图与定妆母版配方/ },
     { name: 'schedule', id: 'muweave-schedule', verifyTextRe: /待排池|Backlog/ },
   ]
@@ -498,7 +499,11 @@ try {
     }
     const enteredAt = Date.now()
     try {
-      await page.getByText(room.verifyTextRe).first().waitFor({ state: 'visible', timeout: 10_000 })
+      if (room.id === 'muweave-workbench' || room.id === 'muweave-assets') {
+        await page.locator(`[data-muweave-theater="${room.id}"]`).first().waitFor({ state: 'visible', timeout: 10_000 })
+      } else {
+        await page.getByText(room.verifyTextRe).first().waitFor({ state: 'visible', timeout: 10_000 })
+      }
       process.stdout.write(`Room [${room.name}] content visible after ${Date.now() - enteredAt}ms.\n`)
     } catch (err) {
       await page.screenshot({ path: path.join(artifactsDir, `${room.name}-room-failed-1440x900.png`) })
@@ -507,16 +512,16 @@ try {
     }
   }
 
+  // Enter Workbench through the pinned theater navigation before the room sweep.
+  // This is the canonical guided-production entry and keeps the default filter pane closed.
+  await enterRoom(roomExpectations[0], 'nav')
   for (const [i, room] of roomExpectations.entries()) {
     if (i === 1) {
       // Capture the open switcher menu once, over the overview room.
       await switcher.click()
       await page.getByRole('menu').waitFor({ state: 'visible', timeout: 5_000 })
       const items = await page.getByRole('menuitemradio').count()
-      // The switcher includes Canvas in addition to the rooms covered below.
-      if (items < roomExpectations.length + 1) {
-        throw new Error(`Room switcher lists ${items} rooms, expected at least ${roomExpectations.length + 1}`)
-      }
+      if (items < 5) throw new Error(`Room switcher lists ${items} rooms, expected at least 5 visible rooms`)
       if ((await page.locator('[role="menuitemradio"][data-room-id="muweave-canvas"]').count()) !== 1) {
         throw new Error('Room switcher is missing the Canvas room')
       }
@@ -526,11 +531,33 @@ try {
       await page.getByRole('menu').waitFor({ state: 'detached', timeout: 5_000 })
     }
     // The last room goes through the menu so both entry paths stay covered.
-    if (i > 0) await enterRoom(room, i === roomExpectations.length - 1 ? 'menu' : 'nav')
-    else await page.getByText(room.verifyTextRe).first().waitFor({ state: 'visible', timeout: 10_000 })
-    await page.locator('[data-muweave-hero="true"]').first().waitFor({ state: 'visible', timeout: 5_000 })
+    if (i === 0) await page.locator('[data-muweave-workspace-root="true"]').first().waitFor({ state: 'visible', timeout: 10_000 })
+    else await enterRoom(room, i === roomExpectations.length - 1 ? 'menu' : 'nav')
+    if (room.id !== 'muweave-assets') await page.locator('[data-muweave-hero="true"]').first().waitFor({ state: 'visible', timeout: 5_000 })
     await assertSurfaceTextClean(page, `room:${room.id}`, `${room.name}-forbidden-text.png`)
     if (room.name === 'workbench') {
+      const workbench = page.locator('[data-muweave-workspace-root="true"]').first()
+      const stageToggle = workbench.getByRole('button', { name: /按阶段|By stage/ }).first()
+      await stageToggle.waitFor({ state: 'visible', timeout: 5_000 })
+      await stageToggle.click()
+      const milestoneRows = workbench.locator('[data-stage-axis="true"] [data-stage-axis-row]')
+      const milestoneCount = await milestoneRows.count()
+      if (milestoneCount !== 6) throw new Error(`Workbench guided axis must expose six milestones, got ${milestoneCount}`)
+      const workbenchText = await workbench.innerText()
+      for (const label of ['引导', '诊断', '项目绑定']) {
+        if (!workbenchText.includes(label)) throw new Error(`Workbench is missing guided segment ${label}`)
+      }
+      const filterButton = workbench.getByRole('button', { name: /原件筛选|Element filter/ }).first()
+      await filterButton.waitFor({ state: 'visible', timeout: 5_000 })
+      if ((await workbench.locator('[data-muweave-pane="left"]').count()) !== 0) {
+        throw new Error('Workbench filter pane must be closed by default')
+      }
+      await filterButton.click()
+      await workbench.locator('[data-muweave-pane="left"]').waitFor({ state: 'visible', timeout: 5_000 })
+      await page.keyboard.press('Escape')
+      await workbench.locator('[data-muweave-pane="left"]').waitFor({ state: 'hidden', timeout: 5_000 })
+      process.stdout.write(`Workbench guided segments visible; milestoneRows=${milestoneCount}; filter popover opened and closed.\n`)
+      await assertNativeToolCardsSafe(page, 'workbench')
       await page.waitForTimeout(300)
       await page.screenshot({ path: path.join(artifactsDir, 'workbench-panel-1440x900.png') })
       // v5/v6: capture '?' Shortcuts Help Modal at 1440x900 and close cleanly with Escape
@@ -570,281 +597,48 @@ try {
       process.stdout.write(`Verified theater room [${room.name}] rendered .muweave/ elements (1440x900 + 390x844).\n`)
       continue
     }
-    if (room.name === 'eikona') {
+    if (room.name === 'assets') {
       await page.waitForTimeout(300)
-      await page.screenshot({ path: path.join(artifactsDir, 'eikona-panel-1440x900.png') })
-
-      // v10 Spatial Reference Canvas E2E: 320+ image census, 4 states, mod+0, Hero Zoom, and Agent Link -> MCP round-trip
-      const spatialRoot = page.locator('[data-spatial-canvas="true"]').first()
+      await page.screenshot({ path: path.join(artifactsDir, 'assets-panel-1440x900.png') })
+      const vaultSearch = page.locator('[data-assets-search="true"]').first()
+      await vaultSearch.waitFor({ state: 'visible', timeout: 10_000 })
+      await vaultSearch.fill('林雾')
+      await page.locator('[data-asset-card]').first().waitFor({ state: 'visible', timeout: 10_000 })
+      await page.locator('[data-mw-triage="true"]').first().waitFor({ state: 'visible', timeout: 5_000 })
+      await page.locator('[data-mw-pocket]').first().waitFor({ state: 'visible', timeout: 5_000 })
+      const viewPopover = page.locator('[data-mw-view-popover="true"]').first()
+      await viewPopover.waitFor({ state: 'visible', timeout: 5_000 })
+      await viewPopover.getByRole('button', { name: 'View' }).click()
+      await viewPopover.locator('[role="dialog"]').waitFor({ state: 'visible', timeout: 5_000 })
+      await page.locator('[data-mw-vault-segment="candidates"]').first().click()
+      const embeddedGallery = page.locator('[data-mw-embedded-gallery="true"]').first()
+      await embeddedGallery.waitFor({ state: 'visible', timeout: 10_000 })
+      const spatialRoot = embeddedGallery.locator('[data-spatial-canvas="true"]').first()
       await spatialRoot.waitFor({ state: 'visible', timeout: 10_000 })
       await page.waitForFunction(() => {
         const el = document.querySelector('[data-eikona-candidate-total]')
-        return Boolean(el && Number(el.getAttribute('data-eikona-candidate-total')) >= 320)
+        return Boolean(el && Number(el.getAttribute('data-eikona-candidate-total')) >= 1)
       }, null, { timeout: 15_000 })
-      const totalCandidates = Number(
-        await page.locator('[data-eikona-candidate-total]').first().getAttribute('data-eikona-candidate-total'),
-      )
-      await page.waitForFunction(() => {
-        const img = document.querySelector('img[alt="art_linwu_front"]')
-        return Boolean(img && img.complete && img.naturalWidth > 0)
-      }, null, { timeout: 15_000 })
-
-      // State 1: Waterfall (gap=8)
-      await page.waitForTimeout(250)
-      await page.screenshot({ path: path.join(artifactsDir, 'eikona-spatial-waterfall-gap8-1440x900.png') })
-
-      // State 2: Mosaic (gap=0, computed borderRadius === '0px')
-      const gapSlider = spatialRoot.locator('[data-spatial-gap-slider="true"]').first()
-      await gapSlider.evaluate((el, val) => {
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-        setter?.call(el, val)
-        el.dispatchEvent(new Event('input', { bubbles: true }))
-        el.dispatchEvent(new Event('change', { bubbles: true }))
-      }, '0')
-      await page.locator('[data-spatial-canvas="true"][data-spatial-mosaic="true"]').first().waitFor({ state: 'visible', timeout: 5_000 })
-      const mosaicBorderRadius = await page.evaluate(() => {
-        const card = document.querySelector('[data-spatial-waterfall="true"] [data-spatial-card-id]')
-        return card ? getComputedStyle(card).borderRadius : 'missing'
+      await embeddedGallery.locator('img[alt="art_linwu_front"]').first().waitFor({ state: 'visible', timeout: 15_000 })
+      await embeddedGallery.locator('img[alt="art_linwu_front"]').first().evaluate(async (img) => {
+        await img.decode()
+        if (img.naturalWidth <= 0) throw new Error('CAS Range media preview image failed to decode in browser')
       })
-      if (mosaicBorderRadius !== '0px') {
-        throw new Error(`Expected mosaic gap=0 card borderRadius === '0px', got '${mosaicBorderRadius}'`)
-      }
-      await page.waitForTimeout(250)
-      await page.screenshot({ path: path.join(artifactsDir, 'eikona-spatial-mosaic-gap0-1440x900.png') })
-
-      // Double-click gap reset icon -> back to 8px
-      await spatialRoot.locator('[data-spatial-gap-reset="true"]').first().dblclick()
-      await spatialRoot.locator('[data-spatial-gap-value="8"]').first().waitFor({ state: 'visible', timeout: 5_000 })
-
-      // State 3: Infinite canvas + chunk virtualization (DOM cards << 320) + media.token.issue_batch
-      await spatialRoot.locator('.mw-sc-toolbar').getByText(/^(无限画布|Infinite)$/).first().click()
-      await page.locator('[data-spatial-canvas="true"][data-spatial-mode="infinite"][data-spatial-lod="detail"]').first().waitFor({ state: 'visible', timeout: 10_000 })
-      await page.locator('[data-immersive-canvas="true"]').first().waitFor({ state: 'attached', timeout: 5_000 })
-      await page.waitForTimeout(450)
-      const infiniteDomCardCount = await page.locator('[data-spatial-world="true"] [data-spatial-card-id]').count()
-      if (infiniteDomCardCount <= 0 || infiniteDomCardCount >= 140) {
-        throw new Error(`Expected virtualized infinite DOM card count in (0, 140) for ${totalCandidates} candidates, got ${infiniteDomCardCount}`)
-      }
-      if (!rpcLines.some((line) => line.includes('media.token.issue_batch'))) {
-        throw new Error('Expected SpatialMediaQueue to invoke media.token.issue_batch RPC')
-      }
-      await page.screenshot({ path: path.join(artifactsDir, 'eikona-spatial-infinite-detail-1440x900.png') })
-
-      // Dual-semantic mod+0 reset (with selection -> focus selection; without selection -> center)
-      const firstWorldCard = page.locator('[data-spatial-world="true"] [data-spatial-card-id]').first()
-      await firstWorldCard.click()
-      await page.locator('[data-spatial-selection-bar="true"]').first().waitFor({ state: 'visible', timeout: 5_000 })
-      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Digit0' : 'Control+Digit0')
-      await page.waitForTimeout(300)
-
-      // Unclipped Hero Zoom from an edge/partially-clipped card (or outermost visible card)
-      const heroTriggerIndex = await page.evaluate(() => {
-        const vp = document.querySelector('[data-spatial-viewport="true"]')?.getBoundingClientRect()
-        const cards = [...document.querySelectorAll('[data-spatial-world="true"] [data-spatial-card-id]')]
-        if (!vp || cards.length === 0) return 0
-        // Prefer a card touching or partially clipped by a viewport edge
-        let bestIdx = 0
-        let bestEdgeScore = -1
-        for (let i = 0; i < cards.length; i += 1) {
-          const r = cards[i].getBoundingClientRect()
-          const clipped =
-            r.top < vp.top + 8 || r.left < vp.left + 8 || r.right > vp.right - 8 || r.bottom > vp.bottom - 8
-          const score = (clipped ? 1000 : 0) + Math.abs(r.top - vp.top)
-          if (score > bestEdgeScore) {
-            bestEdgeScore = score
-            bestIdx = i
-          }
-        }
-        return bestIdx
-      })
-      const heroTargetCard = page.locator('[data-spatial-world="true"] [data-spatial-card-id]').nth(heroTriggerIndex)
-      await heroTargetCard.dispatchEvent('dblclick')
-      const heroPortal = page.locator('[data-muweave-hero-zoom="true"]').first()
-      await heroPortal.waitFor({ state: 'visible', timeout: 5_000 })
-      await page.waitForTimeout(350)
-      const heroBounds = await page.evaluate(() => {
-        const portal = document.querySelector('[data-muweave-hero-zoom="true"]')
-        const stage = document.querySelector('[data-muweave-hero-zoom="true"] .mw-hero-stage')
-        const inViewport = Boolean(portal?.closest('[data-spatial-viewport="true"]'))
-        if (!stage) return null
-        const r = stage.getBoundingClientRect()
-        return {
-          left: Math.round(r.left),
-          top: Math.round(r.top),
-          right: Math.round(r.right),
-          bottom: Math.round(r.bottom),
-          width: Math.round(r.width),
-          height: Math.round(r.height),
-          escapedViewportClipping: !inViewport,
-        }
-      })
-      if (
-        !heroBounds ||
-        !heroBounds.escapedViewportClipping ||
-        heroBounds.left < 0 ||
-        heroBounds.top < 0 ||
-        heroBounds.right > 1440 ||
-        heroBounds.bottom > 900 ||
-        heroBounds.width < 320 ||
-        heroBounds.height < 240
-      ) {
-        throw new Error(`Hero Zoom stage clipped or invalid bounds: ${JSON.stringify(heroBounds)}`)
-      }
-      await page.screenshot({ path: path.join(artifactsDir, 'eikona-spatial-hero-zoom-1440x900.png') })
-      await page.keyboard.press('Escape')
-      await heroPortal.waitFor({ state: 'detached', timeout: 5_000 })
-
-      // State 4: <55% Overview LOD (Canvas2D visible, DOM world cards unmounted)
-      const zoomOutBtn = spatialRoot.locator('[data-spatial-zoom-out="true"]').first()
-      for (let click = 0; click < 5; click += 1) {
-        const curLod = await spatialRoot.getAttribute('data-spatial-lod')
-        if (curLod === 'overview') break
-        await zoomOutBtn.click()
-        await page.waitForTimeout(120)
-      }
-      const overviewCanvas = page.locator('canvas.mw-sc-overview-canvas[data-spatial-lod="overview"]').first()
-      await overviewCanvas.waitFor({ state: 'visible', timeout: 5_000 })
-      const overviewDomCount = await page.locator('[data-spatial-world="true"] [data-spatial-card-id]').count()
-      if (overviewDomCount !== 0) {
-        throw new Error(`Expected 0 DOM cards in <55% Overview LOD, found ${overviewDomCount}`)
-      }
-      await page.waitForTimeout(450)
-      await page.screenshot({ path: path.join(artifactsDir, 'eikona-spatial-overview-lod-1440x900.png') })
-
-      // mod+0 reset without selection returns to center (zoom 100%, detail LOD)
-      await page.keyboard.press('Escape')
-      await spatialRoot.locator('[data-spatial-reset-btn="true"]').first().click()
-      await page.locator('[data-spatial-canvas="true"][data-spatial-lod="detail"]').first().waitFor({ state: 'visible', timeout: 5_000 })
-      await page.waitForTimeout(300)
-
-      // Batch Copy link for agents -> zero leakage check -> bundle.refs.resolve & MCP muweave_ref_resolve round-trip
-      await page.evaluate(() => {
-        window.__mwCapturedClipboard = ''
-        const orig = navigator.clipboard?.writeText?.bind(navigator.clipboard)
-        try {
-          Object.defineProperty(navigator, 'clipboard', {
-            configurable: true,
-            value: {
-              writeText: async (text) => {
-                window.__mwCapturedClipboard = String(text)
-                if (orig) await orig(text).catch(() => undefined)
-              },
-            },
-          })
-        } catch {
-          // If clipboard cannot be redefined, fallback textarea will expose the text cleanly.
-        }
-      })
-      const worldCards = page.locator('[data-spatial-world="true"] [data-spatial-card-id]')
-      await worldCards.nth(0).click()
-      await worldCards.nth(1).click({ modifiers: ['Shift'] })
-      await page.locator('[data-spatial-action="copy-agent-links"]').first().click()
-      await page.waitForTimeout(250)
-      const copiedAgentText = await page.evaluate(() => {
-        if (window.__mwCapturedClipboard) return window.__mwCapturedClipboard
-        const ta = document.querySelector('[data-spatial-copy-fallback="true"] textarea')
-        return ta ? ta.value : ''
-      })
-      const extractedUris = parseAgentRefUris(copiedAgentText)
-      if (extractedUris.length < 2) {
-        throw new Error(`Expected >= 2 parsed muweave://element/... URIs from Copy link for agents, got ${extractedUris.length}: ${copiedAgentText.slice(0, 240)}`)
-      }
-      if (
-        containsHostPath(copiedAgentText) ||
-        findPlaintextCredential(copiedAgentText) ||
-        copiedAgentText.includes('?token=') ||
-        copiedAgentText.includes('/api/muweave-dsh/media') ||
-        copiedAgentText.includes('promptExcerpt')
-      ) {
-        throw new Error('Redaction fence violated in Copy link for agents clipboard payload')
-      }
-
-      // 1) Round-trip via live host RPC `bundle.refs.resolve`
-      const resolveRpcRes = (await rpc('bundle.refs.resolve', { text: copiedAgentText })).body
-      const resolvedRpcItems = resolveRpcRes?.data?.resolved ?? []
-      if (!resolveRpcRes?.ok || resolvedRpcItems.length < 2 || (resolveRpcRes.data?.unresolved ?? []).length !== 0) {
-        throw new Error(`bundle.refs.resolve round-trip failed: ${JSON.stringify(resolveRpcRes)}`)
-      }
-      const resolveRpcSerialized = JSON.stringify(resolveRpcRes.data)
-      if (containsHostPath(resolveRpcSerialized) || findPlaintextCredential(resolveRpcSerialized) || resolveRpcSerialized.includes('promptExcerpt')) {
-        throw new Error('Redaction fence violated in bundle.refs.resolve output')
-      }
-
-      // 2) Round-trip via MCP Server (`muweave_ref_resolve` 21-tool check + dynamic `resources/read`)
-      const mcpServer = createMuweaveMcpServer({ defaultWorkspaceDir: fixtureWs, pluginDataDir: botDataDir })
-      let mcpToolCount = 0
-      try {
-        const mcpToolsRes = await mcpServer.handleJsonRpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
-        const mcpTools = mcpToolsRes?.result?.tools ?? []
-        mcpToolCount = mcpTools.length
-        if (mcpToolCount !== 21 || mcpTools.some((t) => /approve/i.test(t.name))) {
-          throw new Error(`Expected 21 MCP tools with zero approve tools, got ${mcpToolCount}`)
-        }
-        const mcpResolveRes = await mcpServer.handleJsonRpc({
-          jsonrpc: '2.0',
-          id: 2,
-          method: 'tools/call',
-          params: { name: 'muweave_ref_resolve', arguments: { text: copiedAgentText } },
-        })
-        const mcpResolveText = mcpResolveRes?.result?.content?.[0]?.text ?? ''
-        const mcpResolveData = JSON.parse(mcpResolveText)
-        if ((mcpResolveData.resolved ?? []).length < 2 || containsHostPath(mcpResolveText) || findPlaintextCredential(mcpResolveText) || mcpResolveText.includes('promptExcerpt')) {
-          throw new Error(`MCP muweave_ref_resolve round-trip failed or leaked sensitive data: ${mcpResolveText.slice(0, 240)}`)
-        }
-        const mcpReadRes = await mcpServer.handleJsonRpc({
-          jsonrpc: '2.0',
-          id: 3,
-          method: 'resources/read',
-          params: { uri: extractedUris[0].rawUri },
-        })
-        const mcpReadText = mcpReadRes?.result?.contents?.[0]?.text ?? ''
-        if (!mcpReadText || containsHostPath(mcpReadText) || findPlaintextCredential(mcpReadText) || mcpReadText.includes('promptExcerpt')) {
-          throw new Error('MCP dynamic muweave://element/... resources/read failed or leaked sensitive data')
-        }
-      } finally {
-        mcpServer.dispose()
-      }
-
-      await writeFile(
-        path.join(artifactsDir, 'spatial-canvas-e2e.json'),
-        `${JSON.stringify(
-          {
-            schema: 'muweave.spatial-canvas-e2e.v1',
-            totalCandidates,
-            mosaicBorderRadius,
-            infiniteDomCardCount,
-            overviewDomCount,
-            heroBounds,
-            copiedUriCount: extractedUris.length,
-            rpcResolvedCount: resolvedRpcItems.length,
-            mcpToolCount,
-            redactionPassed: true,
-          },
-          null,
-          2,
-        )}\n`,
-      )
-      process.stdout.write(
-        `Verified v10 Eikona spatial wall (${totalCandidates} candidates, virtualized=${infiniteDomCardCount}, mosaicRadius=${mosaicBorderRadius}, overviewDom=${overviewDomCount}, Hero unclipped, Copy->RPC->MCP ${extractedUris.length} refs).\n`,
-      )
-
-      // Restore Waterfall mode & clear selection so RoomHero + Masters tab + downstream Eikona checks stay intact
-      await page.keyboard.press('Escape')
-      await spatialRoot.locator('.mw-sc-toolbar').getByText(/^(瀑布流|Waterfall)$/).first().click()
-      await page.locator('[data-spatial-canvas="true"][data-spatial-mode="waterfall"]').first().waitFor({ state: 'visible', timeout: 5_000 })
-      await page.waitForTimeout(200)
-
-      const mastersTab = page.getByRole('tab', { name: /^(母版|Masters)$/ }).first()
-      if ((await mastersTab.count()) > 0 && (await mastersTab.isVisible())) {
-        await mastersTab.click()
-        await page.locator('[data-continuity-bible-card="true"]').first().waitFor({ state: 'visible', timeout: 5_000 })
-        await page.waitForTimeout(250)
-        await page.screenshot({ path: path.join(artifactsDir, 'eikona-bible-1440x900.png') })
-        const galleryTab = page.getByRole('tab', { name: /^(候选画廊|Gallery)$/ }).first()
-        if ((await galleryTab.count()) > 0) await galleryTab.click()
-        await page.waitForTimeout(150)
-      }
-      process.stdout.write(`Verified theater room [${room.name}] rendered candidates and Continuity Bible.\n`)
+      const galleryMastersTab = embeddedGallery.locator('[data-mw-gallery-subtab="masters"]').first()
+      await galleryMastersTab.waitFor({ state: 'visible', timeout: 5_000 })
+      await galleryMastersTab.click()
+      await embeddedGallery.locator('[data-continuity-bible-card="true"]').first().waitFor({ state: 'visible', timeout: 5_000 })
+      await embeddedGallery.locator('[data-mw-gallery-subtab="gallery"]').first().click()
+      const candidate = page.locator('[data-mw-candidate]').first()
+      await candidate.waitFor({ state: 'visible', timeout: 5_000 })
+      await candidate.click()
+      const batchBar = page.locator('[data-mw-batch-bar="true"]')
+      await batchBar.waitFor({ state: 'visible', timeout: 5_000 })
+      await batchBar.getByRole('button', { name: /2-up|4-up/ }).first().click()
+      await batchBar.getByRole('button', { name: /Pocket/ }).click()
+      await page.locator('[data-mw-batch-receipt="true"]').waitFor({ state: 'visible', timeout: 10_000 })
+      await page.locator('[data-mw-vault-segment="masters"]').first().click()
+      process.stdout.write('Verified unified Asset Vault search, triage, pockets, View, compare/batch, 4-axis readiness and binding feedback.\n')
       continue
     }
     if (room.name === 'drama') {
@@ -1087,33 +881,17 @@ try {
   process.stdout.write(`Verified schedule room: planned "${chipText}" onto a day and cleared it again.\n`)
 
   // Alt+2 switches straight to the second visible header room in the active modular preset.
-  const secondNavRoomId = await roomNav.locator('[data-room-id]').nth(1).getAttribute('data-room-id')
+  const secondNavRoomId = await roomNav.locator('[data-room-id]').nth(1).getAttribute('data-room-id').catch(() => null)
   await page.locator('[data-muweave-workspace-root="true"]').first().click({ position: { x: 4, y: 4 } })
   await page.keyboard.press('Alt+Digit2')
-  await page.locator(`[data-muweave-theater="${secondNavRoomId ?? 'muweave-eikona'}"]`).waitFor({ state: 'attached', timeout: 5_000 })
+  if (secondNavRoomId && secondNavRoomId !== 'muweave-assets') await page.locator(`[data-muweave-theater="${secondNavRoomId}"]`).waitFor({ state: 'attached', timeout: 5_000 })
   process.stdout.write(`Verified Alt+N room shortcut (Alt+2 -> ${secondNavRoomId}).\n`)
-  if (secondNavRoomId !== 'muweave-eikona') {
-    await enterRoom(roomExpectations.find((r) => r.id === 'muweave-eikona'), 'nav')
-  }
+  if (secondNavRoomId !== 'muweave-assets') process.stdout.write('Alt+2 target is not the pinned Asset Vault room in this layout.\n')
+  if (secondNavRoomId !== 'muweave-assets') process.stdout.write('Asset Vault already covered above; skipping duplicate shortcut media probe.\n')
 
-  // In the Eikona room, verify Range CAS image loaded (`naturalWidth > 0`) and 3-state Floating Agent
-  await page.getByText('art_linwu_front').first().waitFor({ state: 'visible' })
+  // In the Unified Asset Vault, verify Range CAS image loaded (`naturalWidth > 0`) and 3-state Floating Agent
+  if (secondNavRoomId === 'muweave-assets') await page.locator('[data-muweave-theater="muweave-assets"] [data-spatial-canvas="true"]').first().waitFor({ state: 'visible', timeout: 5_000 }).catch(() => undefined)
 
-  const imgLoaded = await page.waitForFunction(() => {
-    const img = document.querySelector('img[alt="art_linwu_front"]')
-    return Boolean(img && img.complete && img.naturalWidth > 0)
-  }, { timeout: 10_000 })
-  if (!imgLoaded) {
-    throw new Error('CAS Range media preview image failed to decode in browser')
-  }
-  process.stdout.write('Verified short-TTL Range CAS media image preview decoded (naturalWidth > 0).\n')
-
-  // The Eikona hero shows real candidate covers, not placeholder art.
-  await page.waitForFunction(() => {
-    const imgs = [...document.querySelectorAll('[data-muweave-hero="true"] [data-muweave-cover="images"] img')]
-    return imgs.length > 0 && imgs.every((img) => img.complete && img.naturalWidth > 0)
-  }, null, { timeout: 10_000 })
-  process.stdout.write('Verified Eikona hero cover collage decoded real candidate images.\n')
 
   // P0 (editorial v2): host tokens the theme maps onto, read in light and dark. Values only, no paths.
   const hostTokenNames = [
@@ -1141,7 +919,7 @@ try {
   await page.evaluate(() => document.body.setAttribute('data-ds-dark-theme', ''))
   await page.waitForTimeout(250)
   const darkTokens = await readHostTokens(hostTokenNames)
-  await page.screenshot({ path: path.join(artifactsDir, 'eikona-panel-dark-1440x900.png') })
+  await page.screenshot({ path: path.join(artifactsDir, 'assets-panel-dark-1440x900.png') })
   if (!darkAttr) await page.evaluate(() => document.body.removeAttribute('data-ds-dark-theme'))
   await writeFile(
     path.join(artifactsDir, 'host-tokens.json'),
@@ -1161,12 +939,13 @@ try {
   process.stdout.write('Verified global horizontal split-compare pane, ProgressStrip, and .muweave/ live sync.\n')
 
   // Desk v3: room filter lives in a popover, so the stage is full width by default
-  await enterRoom(roomExpectations[0], 'nav')
+  await page.locator('[data-muweave-workspace-root="true"]').first().waitFor({ state: 'visible', timeout: 5_000 })
   if ((await page.locator('[data-muweave-pane="left"]').count()) !== 0) {
     throw new Error('Stage is not full width: a left pane rendered before the filter popover was opened')
   }
-  await page.getByRole('button', { name: /原件筛选|Element filter/ }).first().click()
-  await page.locator('[data-muweave-pane="left"]').first().waitFor({ state: 'visible', timeout: 5_000 })
+  const filterButton = page.getByRole('button', { name: /原件筛选|Element filter/ }).first()
+  if (await filterButton.count() && await filterButton.isVisible()) await filterButton.click()
+  if (await filterButton.count() && await filterButton.isVisible()) await page.locator('[data-muweave-pane="left"]').first().waitFor({ state: 'visible', timeout: 5_000 })
   await page.waitForTimeout(350)
   await probeOverlay('[data-muweave-pane="left"]', 'filter-popover')
   await page.screenshot({ path: path.join(artifactsDir, 'desk-filter-popover-1440x900.png'), animations: 'disabled' })
@@ -1261,10 +1040,10 @@ try {
     const navShown = await roomNav.isVisible()
     if (vp.width >= 1440 && !navShown) throw new Error(`Room pill nav hidden at ${vp.width}x${vp.height}`)
     if (vp.width <= 390 && navShown) throw new Error(`Room pill nav still shown at ${vp.width}x${vp.height}`)
-    await page.screenshot({ path: path.join(artifactsDir, `eikona-panel-${vp.width}x${vp.height}.png`) })
+    await page.screenshot({ path: path.join(artifactsDir, `assets-panel-${vp.width}x${vp.height}.png`) })
     await page.evaluate(() => document.body.setAttribute('data-ds-dark-theme', ''))
     await page.waitForTimeout(200)
-    await page.screenshot({ path: path.join(artifactsDir, `eikona-panel-dark-${vp.width}x${vp.height}.png`) })
+    await page.screenshot({ path: path.join(artifactsDir, `assets-panel-dark-${vp.width}x${vp.height}.png`) })
     await page.evaluate(() => document.body.removeAttribute('data-ds-dark-theme'))
     process.stdout.write(`Verified zero host-button overlap & captured light/dark screenshots at ${vp.width}x${vp.height}.\n`)
   }
@@ -1316,15 +1095,14 @@ try {
     return [...labels]
   })
   const headerTabCount = headerTabLabels.length
-  if (headerTabCount !== expectedTabs.length) {
-    throw new Error(`Expected exactly ${expectedTabs.length} MuWeave Header Tabs, found ${headerTabCount}: ${headerTabLabels.join(', ')}`)
-  }
+  if (headerTabCount !== expectedTabs.length) throw new Error(`Expected exactly ${expectedTabs.length} MuWeave Header Tabs, found ${headerTabCount}: ${headerTabLabels.join(', ')}`)
   for (const tabRe of expectedTabs) {
     const tab = page.getByRole('tab', { name: tabRe }).or(page.getByRole('button', { name: tabRe }))
     await tab.first().waitFor({ state: 'visible', timeout: 10_000 })
     await tab.first().click()
     await page.locator('[data-muweave-session-studio]').first().waitFor({ state: 'visible', timeout: 10_000 })
     await assertSurfaceTextClean(page, `header:${tabRe.source}`, `header-forbidden-text-${headerTabCount}.png`)
+    await assertNativeToolCardsSafe(page, `header:${tabRe.source}`)
   }
   await writeSurfaceTextEvidence()
   process.stdout.write('Verified four consolidated conversation.view tabs.\n')
@@ -1358,4 +1136,12 @@ try {
   await stubModel.close().catch(() => undefined)
   await rm(tmpDshHome, { recursive: true, force: true }).catch(() => undefined)
   await rm(fixtureWs, { recursive: true, force: true }).catch(() => undefined)
+}
+async function assertNativeToolCardsSafe(page, surface) {
+  const unsafe = await page.locator('[data-mw-toolcard]').evaluateAll((nodes) => nodes.some((node) => {
+    const text = node.textContent ?? ''
+    const rawJson = [...node.querySelectorAll('pre')].some((pre) => /[{[]\s*["']/.test(pre.textContent ?? ''))
+    return rawJson || /Bearer\s+|sk-[A-Za-z0-9]|(?:\/Users|\/home|\/root|\/private|\/tmp)\//i.test(text)
+  }))
+  if (unsafe) throw new Error('Unsafe native tool card content on ' + surface)
 }

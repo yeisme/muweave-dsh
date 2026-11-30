@@ -17,12 +17,12 @@ See detailed file boundaries and machine-checkable assertions in `docs/design/re
 - [x] **WO-1.9**: Update docs (`tab-room-mapping.md`), `inner-e2e-runner.mjs`, add `smoke-3082.mjs`, and verify live `~/.dsh-test` (`3082`) Phase 1 deployment & Playwright smoke (`host.info` `protocolRevision=11`, 4 header tabs, 8 rooms, zero forbidden terms).
 
 ## Phase 2 — Guided Production + Native Tool Cards + Unified Asset Vault
-- [ ] **WO-2.1**: Implement `core/src/projections/` (`measured`, `production-index`, `guided`, `impact`, `cost-meta`, `vault`, `histogram`)
-- [ ] **WO-2.2**: Host RPC (`guided.*`, `impact.preview`, `vault.*`) + unified tool `definitions.ts` + MCP updates
-- [ ] **WO-2.3**: Native `tool.call.toolview` cards in `dsh-muweave-kit` (6 target keys + 3 compat keys + `presentationMeta` sanitization)
-- [ ] **WO-2.4**: Guided UI in `dsh-muweave-workbench` (`GuidedDock`, `HeroScaffold`, `HeroStatusChip`, `guided.*` templates, `anchors[]` batch estimate)
-- [ ] **WO-2.5**: Unified Asset Vault in `dsh-muweave-assets` (absorb `dsh-muweave-eikona` & `drama/assets-view`, 7 Sooty/Refto interactions, retire `dsh-muweave-eikona`)
-- [ ] **WO-2.6**: Shared versioned media URL cache + `toneSource` provenance
+- [x] **WO-2.1**: Implement `core/src/projections/` (`measured`, `production-index`, `guided`, `impact`, `cost-meta`, `vault`, `histogram`)
+- [x] **WO-2.2**: Host RPC (`guided.*`, `impact.preview`, `vault.*`) + unified tool `definitions.ts` + MCP updates
+- [x] **WO-2.3**: Native `tool.call.toolview` cards in `dsh-muweave-kit` (6 target keys + 3 compat keys + `presentationMeta` sanitization)
+- [x] **WO-2.4**: Guided UI in `dsh-muweave-workbench` (`GuidedDock`, `HeroScaffold`, `HeroStatusChip`, `guided.*` templates, `anchors[]` batch estimate)
+- [x] **WO-2.5**: Unified Asset Vault in `dsh-muweave-assets` (absorb `dsh-muweave-eikona` & `drama/assets-view`, 7 Sooty/Refto interactions, retire `dsh-muweave-eikona`)
+- [x] **WO-2.6**: Shared versioned media URL cache + `toneSource` provenance
 - [ ] **WO-2.7**: Phase 2 E2E, docs, ratcheted budget update, and `3082` verification
 
 ## Phase 3 — Unified Product-Grade Spatial Canvas

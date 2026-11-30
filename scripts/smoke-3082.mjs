@@ -18,6 +18,8 @@ export const EXPECTED_HEADER_TABS = [
   { zh: '剧本与分镜', en: 'Script & Shots' },
 ]
 export const REGISTERED_ROOMS = PLUGINS.map(function (plugin) { return plugin.roomId }).concat(['muweave-modules'])
+export const EXPECTED_PLUGIN_COUNT = 6
+export const EXPECTED_ROOM_COUNT = 7
 
 const stamp = new Date().toISOString().replace(/[-:.TZ]/g, '')
 const evidenceDir = path.join('temp', 'integration-test-runs', 'smoke-3082-' + stamp)
@@ -102,6 +104,63 @@ async function assertForbiddenText(page, surface, screenshotPath) {
   }
 }
 
+async function assertToolCardsSafe(page, surface) {
+  const result = await page.locator('[data-mw-toolcard]').evaluateAll(function (nodes) {
+    return nodes.map(function (node) {
+      const text = node.textContent || ''
+      return {
+        hasRawJsonPre: Array.from(node.querySelectorAll('pre')).some(function (pre) { return /[{[]\s*[\"']/.test(pre.textContent || '') }),
+        sensitive: /(?:Bearer\s+|sk-[A-Za-z0-9]|(?:\/Users|\/home|\/root|\/private|\/tmp)\/)/i.test(text),
+      }
+    })
+  })
+  if (result.some(function (item) { return item.hasRawJsonPre || item.sensitive })) throw new Error('Unsafe native tool card content on ' + surface)
+}
+
+async function assertWorkbenchGuided(page) {
+  const theater = page.locator('[data-muweave-theater="muweave-workbench"]')
+  const root = await theater.count() ? theater : page.locator('[data-muweave-session-studio]')
+  const text = await root.innerText()
+  for (const label of ['引导', '诊断', '项目绑定']) if (!text.includes(label)) throw new Error('Workbench is missing guided segment ' + label)
+  if ((await root.locator('[data-stage-axis="true"] [data-stage-axis-row]').count()) !== 6) throw new Error('Workbench guided axis must expose six milestones')
+  await assertToolCardsSafe(page, 'workbench')
+}
+
+async function assertAssetVault(page) {
+  const root = page.locator('[data-muweave-theater="muweave-assets"]')
+  const search = root.locator('[data-assets-search="true"]').first()
+  await search.waitFor({ state: 'visible', timeout: 10_000 })
+  await search.fill('林雾')
+  await root.locator('[data-asset-card]').first().waitFor({ state: 'visible', timeout: 10_000 })
+  await root.locator('[data-mw-triage="true"]').waitFor({ state: 'visible', timeout: 5_000 })
+  await root.locator('[data-mw-pocket]').first().waitFor({ state: 'visible', timeout: 5_000 })
+  const viewPopover = root.locator('[data-mw-view-popover="true"]').first()
+  await viewPopover.waitFor({ state: 'visible', timeout: 5_000 })
+  await viewPopover.getByRole('button', { name: 'View' }).click()
+  await viewPopover.locator('[role="dialog"]').waitFor({ state: 'visible', timeout: 5_000 })
+  await root.locator('[data-mw-vault-segment="candidates"]').click()
+  const embeddedGallery = root.locator('[data-mw-embedded-gallery="true"]').first()
+  await embeddedGallery.waitFor({ state: 'visible', timeout: 10_000 })
+  await embeddedGallery.locator('[data-spatial-canvas="true"]').first().waitFor({ state: 'visible', timeout: 10_000 })
+  await embeddedGallery.locator('img[alt="art_linwu_front"]').first().waitFor({ state: 'visible', timeout: 15_000 })
+  await embeddedGallery.locator('img[alt="art_linwu_front"]').first().evaluate(async (img) => {
+    await img.decode()
+    if (img.naturalWidth <= 0) throw new Error('CAS Range media preview image failed to decode in browser')
+  })
+  await embeddedGallery.locator('[data-mw-gallery-subtab="masters"]').first().click()
+  await embeddedGallery.locator('[data-continuity-bible-card="true"]').first().waitFor({ state: 'visible', timeout: 5_000 })
+  await embeddedGallery.locator('[data-mw-gallery-subtab="gallery"]').first().click()
+  const candidate = root.locator('[data-mw-candidate]').first()
+  await candidate.waitFor({ state: 'visible', timeout: 5_000 })
+  await candidate.click()
+  const batchBar = root.locator('[data-mw-batch-bar="true"]')
+  await batchBar.waitFor({ state: 'visible', timeout: 5_000 })
+  await batchBar.getByRole('button', { name: /2-up|4-up/ }).first().click()
+  await batchBar.getByRole('button', { name: /Pocket/ }).click()
+  await root.locator('[data-mw-batch-receipt="true"]').waitFor({ state: 'visible', timeout: 10_000 })
+  await assertToolCardsSafe(page, 'assets')
+}
+
 async function dismissStartupDialogs(page) {
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const dialog = page.locator('[role="dialog"], [aria-modal="true"]').first()
@@ -141,6 +200,8 @@ async function run() {
   if (!token) throw new Error('3082 launch token is unavailable')
   const cookies = await exchangeCookie(token)
   const info = await readHostInfo(cookies)
+  if (PLUGINS.length !== EXPECTED_PLUGIN_COUNT) throw new Error('3082 smoke requires exactly 6 plugins')
+  if (REGISTERED_ROOMS.length !== EXPECTED_ROOM_COUNT || REGISTERED_ROOMS.includes('muweave-eikona')) throw new Error('3082 smoke requires 7 rooms with Unified Asset Vault')
   await mkdir(evidenceDir, { recursive: true })
   const chromeCandidates = [
     process.env.CHROME_PATH,
@@ -186,6 +247,9 @@ async function run() {
       if (await staleBanner.count()) throw new Error('Stale-host blocking banner is visible')
       await tabLocator.click()
       await page.locator('[data-muweave-session-studio]').first().waitFor({ state: 'visible', timeout: 10_000 })
+      await assertToolCardsSafe(page, 'header:' + tab.zh)
+      if (tab.zh === '做剧总览') await assertWorkbenchGuided(page)
+      if (tab.zh === '资产库') await assertAssetVault(page)
       await assertForbiddenText(page, 'header:' + tab.zh, path.join(evidenceDir, 'tab-' + (index + 1) + '-forbidden.png'))
       await page.screenshot({ path: path.join(evidenceDir, 'tab-' + (index + 1) + '.png'), animations: 'disabled' })
     }
@@ -206,6 +270,8 @@ async function run() {
         await menu.locator('[role="menuitemradio"][data-room-id="' + roomId + '"]').click()
         await page.locator('[data-muweave-theater="' + roomId + '"]').waitFor({ state: 'attached', timeout: 15_000 })
       }
+      if (roomId === 'muweave-workbench') await assertWorkbenchGuided(page)
+      if (roomId === 'muweave-assets') await assertAssetVault(page)
       if (await staleBanner.count()) throw new Error('Stale-host blocking banner is visible')
       await assertForbiddenText(page, 'room:' + roomId, path.join(evidenceDir, 'room-' + (index + 1) + '-forbidden.png'))
       await page.screenshot({ path: path.join(evidenceDir, 'room-' + (index + 1) + '.png'), animations: 'disabled' })

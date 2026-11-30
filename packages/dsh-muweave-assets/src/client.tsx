@@ -191,7 +191,20 @@ export function AssetsMainPage({
       rpc.call<{ bible?: { characterAnchors?: Array<{ name?: string; wardrobe?: string; immutableTraits?: string }> } }>(BIBLE_GET, {}).catch(() => ({ ok: false as const })),
     ])
 
-    const allEls = elRes.ok && Array.isArray(elRes.data?.elements) ? elRes.data.elements : []
+    const summaryEls = elRes.ok && Array.isArray(elRes.data?.elements) ? elRes.data.elements : []
+    // Candidate piles and Vault triage need the candidate rows carried by the
+    // detail payload. Keep the index request cheap, then hydrate only Eikona
+    // candidate groups before deriving the shared ProductionIndex.
+    const candidateDetails = await Promise.all(
+      summaryEls
+        .filter((element) => element.kind === 'eikona.candidate_group')
+        .map(async (element) => {
+          const detail = await rpc.call<{ element?: MuweaveElementV1 }>('bundle.element.get', { elementId: element.elementId })
+          return detail.ok && detail.data?.element ? detail.data.element : undefined
+        }),
+    )
+    const detailById = new Map(candidateDetails.filter((element): element is MuweaveElementV1 => Boolean(element)).map((element) => [element.elementId, element]))
+    const allEls = summaryEls.map((element) => detailById.get(element.elementId) ?? element)
     setElements(allEls)
 
     if (bibleRes.ok && Array.isArray(bibleRes.data?.bible?.characterAnchors)) {
