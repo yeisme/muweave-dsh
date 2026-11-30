@@ -36,7 +36,7 @@ import {
 import { buildStagedAgentItems, copyAgentLinks, SpatialCanvas, stageAgentRefsToFloatingAgent, type SpatialBindDropTarget, type SpatialCanvasItem, type SpatialHeroDetailContext, type SpatialLayoutMode } from '@yeisme/dsh-muweave-core/client/spatial'
 import { SPATIAL_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/spatial.css'
 import { WORKBENCH_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/workbench.css'
-import { GUIDED_CSS_CHUNK } from '../../dsh-muweave-core/src/client/styles/guided.css'
+import { GUIDED_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/guided.css'
 import { GuidedDock, MuweaveHeroFrame, HeroStatusChip } from './guided'
 import type { HeroSessionWorkspace } from './guided/HeroScaffold'
 import { ProjectPanel, type ProjectRow } from './project-panel'
@@ -1306,13 +1306,12 @@ export function apply(ctx: DshClientContextLike): void {
     const byId = sessions?.list?.getSnapshot().byId ?? {}
     const row = Object.values(byId).find((candidate) => (candidate.retainedBy?.mainView ?? 0) > 0)
     const workspaceItems = workspaces?.list?.getSnapshot().items ?? []
-    return <MuweaveHeroFrame {...props} blank={row?.blank === true} retainedBy={row?.retainedBy} agentPreset={row?.projectionValues?.agentPreset} uiWorkspace={uiWorkspace as HeroSessionWorkspace | undefined} workspaceId={row?.cwd ?? workspaceItems[0]?.workspaceId} />
+    return <MuweaveHeroFrame {...props} blank={row?.blank === true} retainedBy={row?.retainedBy} agentPreset={row?.projectionValues?.agentPreset} uiWorkspace={uiWorkspace as HeroSessionWorkspace | undefined} workspaceId={workspaceItems[0]?.workspaceId} />
   }
   const HeroStatusBound = (props: any) => {
     const runtime = sessionRuntime(props)
     if (runtime.row?.projectionValues?.agentPreset !== 'muweave-creator') return null
-    const label = runtime.row?.cwd ? 'MuWeave · 已关联 ' + runtime.row.cwd : 'MuWeave · 已关联'
-    return <HeroStatusChip onClick={() => props?.openView?.('muweave-workbench', '')}>{label}</HeroStatusChip>
+    return <HeroStatusChip onClick={() => props?.openView?.('muweave-workbench', '')}>MuWeave · 已关联</HeroStatusChip>
   }
   ctx.effect(() => {
     const disposers: Array<(() => void) | void> = []
