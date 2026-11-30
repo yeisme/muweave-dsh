@@ -982,6 +982,8 @@ export function apply(ctx: DshClientContextLike): void {
     CompanionComponent: ScheduleCompanionPane,
     styleChunks: [SCHEDULE_CSS_CHUNK],
   })
-  const MoreAction = () => <button type="button" className="mw-dsh-btn" data-muweave-more="true" onClick={() => openTheater(ctx.layout, { roomId: 'muweave-schedule' })}>更多</button>
+  let layout = typeof ctx.inject === 'function' ? undefined : ctx.layout
+  if (typeof ctx.inject === 'function') ctx.inject(['layout'], (sub) => { layout = sub.layout })
+  const MoreAction = () => <button type="button" className="mw-dsh-btn" data-muweave-more="true" onClick={() => openTheater(layout, { roomId: 'muweave-schedule' })}>更多</button>
   ctx.effect(() => ctx.slots.inject('conversation.session.header.views.actions', () => ctx.slots.register({ name: 'conversation.session.header.views.actions', id: 'muweave.more', locale: SCHEDULE_LOCALE_NS }, MoreAction)), 'muweave-schedule: more action')
 }

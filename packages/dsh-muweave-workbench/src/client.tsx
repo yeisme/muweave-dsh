@@ -1235,15 +1235,15 @@ export function apply(ctx: DshClientContextLike): void {
     styleChunks: [SPATIAL_CSS_CHUNK, WORKBENCH_CSS_CHUNK, GUIDED_CSS_CHUNK],
     sessionView: { id: 'muweave-workbench', order: 20, label: () => tFn()('roomTitle'), mode: 'main' },
   })
-  let sessions = ctx.sessions
-  let workspaces = ctx.workspaces
-  let uiWorkspace = ctx.uiWorkspace
+  let sessions = typeof ctx.inject === 'function' ? undefined : ctx.sessions
+  let workspaces = typeof ctx.inject === 'function' ? undefined : ctx.workspaces
+  let uiWorkspace = typeof ctx.inject === 'function' ? undefined : ctx.uiWorkspace
   const bindRuntime = (sub: DshClientContextLike) => {
     sessions = sub.sessions ?? sessions
     workspaces = sub.workspaces ?? workspaces
     uiWorkspace = sub.uiWorkspace ?? uiWorkspace
   }
-  if (ctx.inject) ctx.inject(['sessions', 'workspaces', 'uiWorkspace'], bindRuntime)
+  if (typeof ctx.inject === 'function') ctx.inject(['sessions', 'workspaces', 'uiWorkspace'], bindRuntime)
   const sessionRuntime = (props: any) => {
     const sid = props?.muweaveSessionId ?? props?.sessionId
     const byId = sessions?.list?.getSnapshot().byId ?? {}

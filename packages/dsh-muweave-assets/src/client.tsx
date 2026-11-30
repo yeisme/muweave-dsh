@@ -18,15 +18,17 @@ import {
 } from '@yeisme/dsh-muweave-core/client'
 import { publishMuweaveDataChanged } from '@yeisme/dsh-muweave-core/client'
 import { VAULT_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/vault.css'
+import { SPATIAL_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/spatial.css'
+import { isEditableTarget, keyBinding, matchKey } from '@yeisme/dsh-muweave-core/client'
 import { buildProductionIndex, deriveCandidatePiles, deriveSubjectPockets, deriveTriageCounts, type ProductionIndex } from '@yeisme/dsh-muweave-core/projections'
 import { BatchBar } from './vault/batch-bar'
+import { EIKONA_DICT_EN, EIKONA_DICT_ZH, VaultGalleryPage } from './vault/eikona-gallery'
 import { ReadinessBadge } from './vault/readiness'
 import { TriageSlices } from './vault/triage'
 import { VaultViewPopover } from './vault/view-popover'
 import { readVaultPrefs, writeVaultPrefs, type VaultSubView, type VaultViewPrefsV1 } from './vault/state'
 import { matchesPinyinInitials } from './vault/pinyin'
-export { VaultGalleryPage as EikonaMainPage, VaultGalleryCompanionPane } from './vault/eikona-gallery'
-export { VaultGalleryPage } from './vault/eikona-gallery'
+export { VaultGalleryPage as EikonaMainPage, VaultGalleryCompanionPane, VaultGalleryPage } from './vault/eikona-gallery'
 
 export const name = '@yeisme/dsh-muweave-assets'
 export const inject: readonly string[] = ['slots', 'locale', 'sidebarRightTabs']
@@ -155,7 +157,28 @@ export function AssetsMainPage({
   const [prefs, setPrefs] = useState<VaultViewPrefsV1>(() => readVaultPrefs('default'))
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [triageSlice, setTriageSlice] = useState<string | undefined>()
+  const [undoToast, setUndoToast] = useState<{ batchId: string; revision: string; label: string } | null>(null)
   const lang = coreT('langCode')
+  const galleryT = useCallback((key: string) => {
+    const dict = (lang === 'en' ? EIKONA_DICT_EN : EIKONA_DICT_ZH) as Record<string, string>
+    return dict[key] ?? key
+  }, [lang])
+  useEffect(() => {
+    if (!undoToast) return
+    const timer = setTimeout(() => setUndoToast(null), 5000)
+    const onKeyDown = (ev: KeyboardEvent) => {
+      const undoBinding = keyBinding('vault-undo')
+      if (!undoBinding || ev.defaultPrevented || isEditableTarget(ev.target) || !matchKey(ev, undoBinding)) return
+      ev.preventDefault()
+      void rpc.call('vault.batch.undo', { batchId: undoToast.batchId, expectedRevision: undoToast.revision }).then(() => {
+        setUndoToast(null)
+        publishMuweaveDataChanged({ source: 'vault.batch.undo' })
+        setReceipt('已撤销批量操作')
+      })
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => { clearTimeout(timer); window.removeEventListener('keydown', onKeyDown) }
+  }, [rpc, undoToast])
   const productionIndex = useMemo<ProductionIndex>(() => buildProductionIndex({ bundle: { elements }, jobs: [] }), [elements])
   const triage = useMemo(() => deriveTriageCounts(productionIndex), [productionIndex])
   const pockets = useMemo(() => deriveSubjectPockets(productionIndex), [productionIndex])
@@ -414,7 +437,28 @@ export function AssetsMainPage({
                   <div className="mw-row" data-gap="xs">{pile.candidateIds.slice(0, 4).map((id) => <button key={id} type="button" className="mw-chip" aria-pressed={selected.has(id)} data-mw-candidate={id} onClick={() => setSelected((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next })}>{id}</button>)}</div>
                 </section>
               ))}
-              <BatchBar count={selected.size} onCompare={() => undefined} onStage={() => undefined} onApply={async (op) => { const result = await rpc.call<{ undoable?: boolean }>('vault.batch.apply', { batchId: `vault-${Date.now()}`, expectedRevision: productionIndex.revision, ops: [{ op, itemIds: [...selected], ...(op === 'pocket.assign' ? { pocketId: 'favorites' } : { archived: true }) }] }); publishMuweaveDataChanged({ source: 'vault.batch.apply' }); return result.ok ? { undoable: result.data?.undoable !== false } : undefined }} />
+              <BatchBar
+                count={selected.size}
+                onCompare={(mode) => setReceipt(`已切换候选对比视图：${mode} (${selected.size})`)}
+                onStage={() => {
+                  const picked = vaultAssets.filter((a) => selected.has(a.id))
+                  for (const asset of picked) {
+                    stageItemToFloatingAgent({ kind: 'element', ref: asset.id, label: asset.title, serializedLine: `[MuWeaveAsset id=${asset.id} ref=${asset.sourceRef} kind=${asset.kind}] ${asset.title}` })
+                  }
+                  setReceipt(`已发送 ${picked.length || selected.size} 项至悬浮助手`)
+                }}
+                onApply={async (op) => {
+                  const batchId = `vault-${Date.now()}`
+                  const result = await rpc.call<{ revision?: string; batch?: { undoable?: boolean } }>('vault.batch.apply', { batchId, expectedRevision: productionIndex.revision, ops: [{ op, itemIds: [...selected], ...(op === 'pocket.assign' ? { pocketId: 'favorites' } : { archived: true }) }] })
+                  publishMuweaveDataChanged({ source: 'vault.batch.apply' })
+                  if (result.ok && result.data?.batch?.undoable !== false) {
+                    setUndoToast({ batchId, revision: String(result.data?.revision ?? productionIndex.revision), label: op })
+                  }
+                  return result.ok ? { undoable: result.data?.batch?.undoable !== false } : undefined
+                }}
+              />
+              {undoToast ? <div className="mw-vault-toast" role="status" data-mw-vault-toast="true"><span>已完成批量操作 ({undoToast.label})</span><button type="button" className="mw-dsh-btn" data-size="sm" onClick={() => void rpc.call('vault.batch.undo', { batchId: undoToast.batchId, expectedRevision: undoToast.revision }).then(() => { setUndoToast(null); publishMuweaveDataChanged({ source: 'vault.batch.undo' }) })}>撤销 (⌘Z)</button></div> : null}
+              <VaultGalleryPage rpc={rpc} t={galleryT} coreT={coreT} embedded />
             </div>
           ),
         },
@@ -510,7 +554,7 @@ export function apply(ctx: DshClientContextLike): void {
     } as Parameters<typeof registerMuweaveCreatorPlugin>[1]['pane'],
     MainComponent: AssetsMainPage,
     CompanionComponent: AssetsCompanionPane,
-    styleChunks: [VAULT_CSS_CHUNK],
+    styleChunks: [SPATIAL_CSS_CHUNK, VAULT_CSS_CHUNK],
     sessionView: { id: 'muweave-assets', order: 22, label: () => tFn()('roomTitle'), mode: 'main' },
   })
 }

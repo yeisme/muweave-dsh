@@ -26,6 +26,7 @@ import {
   stageItemToFloatingAgent,
   usePendingFocusRef,
   useProjectCovers,
+  type CreatorStageTabSpec,
   type DshClientContextLike,
   type MuweaveAgentRefV1,
   type MuweaveElementSummaryV1,
@@ -495,11 +496,14 @@ export function VaultGalleryPage({
   rpc,
   t,
   coreT,
+  embedded = false,
 }: {
   rpc: MuweaveRpcClient
   t: (k: string) => string
   coreT: MuweaveTranslator
+  embedded?: boolean
 }) {
+  const [embeddedTab, setEmbeddedTab] = useState('gallery')
   const [elements, setElements] = useState<MuweaveElementSummaryV1[]>([])
   const [details, setDetails] = useState<Record<string, MuweaveElementV1>>({})
   const [bundleMeta, setBundleMeta] = useState<{ projectId?: string; revision?: number }>({})
@@ -1132,73 +1136,7 @@ export function VaultGalleryPage({
     )
   }
 
-  return (
-    <WorkspaceShell
-      title={t('panelTitle')}
-      rpc={rpc}
-      t={coreT}
-      onSyncRequested={loadEikona}
-      notice={notice}
-      onDismissNotice={() => setNotice(null)}
-      immersiveCanvas={galleryTabActive && galleryLayoutMode === 'infinite'}
-      hero={
-        <RoomHero
-          eyebrow={t('heroEyebrow')}
-          title={firstGroup?.title ?? t('heroEmptyTitle')}
-          lede={t('heroLede')}
-          stats={[
-            { icon: 'image', value: candidateTotal, label: t('candidateCount') },
-            { icon: 'inbox', value: candidateGroups.length, label: t('statGroups') },
-            { icon: 'star', value: masterBindings.length, label: t('statMasters') },
-            { icon: 'sliders', value: scoreCards.length, label: t('statScores') },
-          ]}
-          actions={
-            firstGroup ? (
-              <PillButton
-                icon="at"
-                onClick={() =>
-                  stageAgentRefsToFloatingAgent(
-                    [
-                      {
-                        elementId: firstGroup.elementId,
-                        owner: 'eikona',
-                        sourceRef: normalizeSafeSourceRef(firstGroup.sourceRef, `eikona://runs/${firstGroup.elementId}`),
-                        title: firstGroup.title,
-                        domain: 'eikona',
-                        kind: 'eikona.candidate_group',
-                      },
-                    ],
-                    { lang: lang === 'en' ? 'en' : 'zh' },
-                  )
-                }
-              >
-                {t('referGroup')}
-              </PillButton>
-            ) : null
-          }
-          cover={<CoverCollage covers={covers} posterTitle={t('roomTitle')} posterMeta="Eikona" />}
-        />
-      }
-      headerActions={
-        <>
-          <Segmented<'2' | '4'>
-            label={t('gridLabel')}
-            value={String(gridCols) as '2' | '4'}
-            onChange={(v) => setGridCols(v === '2' ? 2 : 4)}
-            options={[
-              { value: '2', label: t('compare2Up') },
-              { value: '4', label: t('compare4Up') },
-            ]}
-          />
-          <IconButton
-            icon={zoomed ? 'zoomOut' : 'zoomIn'}
-            label={zoomed ? t('zoomReset') : t('zoomIn')}
-            pressed={zoomed}
-            onClick={() => setZoomed((z) => !z)}
-          />
-        </>
-      }
-      stageTabs={[
+  const stageTabs: CreatorStageTabSpec[] = [
         {
           id: 'gallery',
           label: () => t('tabGallery'),
@@ -2340,10 +2278,95 @@ export function VaultGalleryPage({
             </section>
           ),
         },
-      ]}
+      ]
+  if (embedded) {
+    const active = stageTabs.find((tab) => tab.id === embeddedTab) ?? stageTabs[0]!
+    return (
+      <div className="mw-stack" data-gap="md" data-mw-embedded-gallery="true">
+        <div className="mw-row" data-gap="xs" role="tablist">
+          {stageTabs.map((tab) => (
+            <button key={tab.id} type="button" className="mw-dsh-btn" data-size="sm" data-variant={active.id === tab.id ? 'primary' : 'quiet'} aria-selected={active.id === tab.id} data-mw-gallery-subtab={tab.id} onClick={() => setEmbeddedTab(tab.id)}>
+              {tab.label()}
+            </button>
+          ))}
+        </div>
+        {notice ? <div className="mw-status" role="status" data-tone={notice.tone ?? 'info'}>{notice.text}</div> : null}
+        {active.render({ splitMode: 'single', onPinCompare: () => undefined })}
+      </div>
+    )
+  }
+  return (
+    <WorkspaceShell
+      title={t('panelTitle')}
+      rpc={rpc}
+      t={coreT}
+      onSyncRequested={loadEikona}
+      notice={notice}
+      onDismissNotice={() => setNotice(null)}
+      immersiveCanvas={galleryTabActive && galleryLayoutMode === 'infinite'}
+      hero={
+        <RoomHero
+          eyebrow={t('heroEyebrow')}
+          title={firstGroup?.title ?? t('heroEmptyTitle')}
+          lede={t('heroLede')}
+          stats={[
+            { icon: 'image', value: candidateTotal, label: t('candidateCount') },
+            { icon: 'inbox', value: candidateGroups.length, label: t('statGroups') },
+            { icon: 'star', value: masterBindings.length, label: t('statMasters') },
+            { icon: 'sliders', value: scoreCards.length, label: t('statScores') },
+          ]}
+          actions={
+            firstGroup ? (
+              <PillButton
+                icon="at"
+                onClick={() =>
+                  stageAgentRefsToFloatingAgent(
+                    [
+                      {
+                        elementId: firstGroup.elementId,
+                        owner: 'eikona',
+                        sourceRef: normalizeSafeSourceRef(firstGroup.sourceRef, `eikona://runs/${firstGroup.elementId}`),
+                        title: firstGroup.title,
+                        domain: 'eikona',
+                        kind: 'eikona.candidate_group',
+                      },
+                    ],
+                    { lang: lang === 'en' ? 'en' : 'zh' },
+                  )
+                }
+              >
+                {t('referGroup')}
+              </PillButton>
+            ) : null
+          }
+          cover={<CoverCollage covers={covers} posterTitle={t('roomTitle')} posterMeta="Eikona" />}
+        />
+      }
+      headerActions={
+        <>
+          <Segmented<'2' | '4'>
+            label={t('gridLabel')}
+            value={String(gridCols) as '2' | '4'}
+            onChange={(v) => setGridCols(v === '2' ? 2 : 4)}
+            options={[
+              { value: '2', label: t('compare2Up') },
+              { value: '4', label: t('compare4Up') },
+            ]}
+          />
+          <IconButton
+            icon={zoomed ? 'zoomOut' : 'zoomIn'}
+            label={zoomed ? t('zoomReset') : t('zoomIn')}
+            pressed={zoomed}
+            onClick={() => setZoomed((z) => !z)}
+          />
+        </>
+      }
+      stageTabs={stageTabs}
     />
   )
 }
+
+export { zh as EIKONA_DICT_ZH, en as EIKONA_DICT_EN }
 
 export function VaultGalleryCompanionPane({
   rpc,
