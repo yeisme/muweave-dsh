@@ -13,7 +13,7 @@ import {
 } from '@yeisme/dsh-muweave-core'
 
 describe('MuWeave MCP Server (local stdio + remote Streamable HTTP)', () => {
-  it('supports MCP JSON-RPC 2.0, exposes 21 safe tools (no job.approve), 10 resources, and 3 prompts', async () => {
+  it('supports MCP JSON-RPC 2.0, exposes 23 safe tools (no job.approve), 11 resources, and 3 prompts', async () => {
     const ws = await mkdtemp(path.join(tmpdir(), 'muweave-mcp-core-'))
     const dataDir = path.join(ws, 'plugin-data')
     try {
@@ -51,7 +51,7 @@ describe('MuWeave MCP Server (local stdio + remote Streamable HTTP)', () => {
       // tools/list: 21 tools, NEVER exposes job.approve
       const toolsRes = await server.handleJsonRpc({ jsonrpc: '2.0', id: 4, method: 'tools/list' })
       const tools = (toolsRes?.result as { tools: Array<{ name: string }> }).tools
-      expect(tools).toHaveLength(21)
+      expect(tools).toHaveLength(23)
       expect(tools.some((t) => t.name === 'muweave_ref_resolve')).toBe(true)
       expect(tools.some((t) => /approve/i.test(t.name))).toBe(false)
 
@@ -132,10 +132,10 @@ describe('MuWeave MCP Server (local stdio + remote Streamable HTTP)', () => {
       const diagText = (diagCall?.result as { content: Array<{ text: string }> }).content[0]!.text
       expect(JSON.parse(diagText)).toHaveProperty('migrationReport.schema', 'muweave.migration-report.v1')
 
-      // resources/list & resources/read (all 10)
+      // resources/list & resources/read (all 11)
       const resList = await server.handleJsonRpc({ jsonrpc: '2.0', id: 9, method: 'resources/list' })
       const resources = (resList?.result as { resources: Array<{ uri: string }> }).resources
-      expect(resources).toHaveLength(10)
+      expect(resources).toHaveLength(11)
       for (const r of resources) {
         const readRes = await server.handleJsonRpc({
           jsonrpc: '2.0',

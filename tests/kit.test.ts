@@ -5,6 +5,9 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import YAML from 'yaml'
 import { apply as applyKitHost, MUWEAVE_RUNTIME_SKILLS } from '@yeisme/dsh-muweave-kit'
+import { MCP_TOOLS } from '@yeisme/dsh-muweave-core'
+import { TOOL_DEFINITION_MAP } from '@yeisme/dsh-muweave-core/tools'
+import { containsHostPath, findPlaintextCredential } from '@yeisme/muweave-bundle/consumer'
 
 /**
  * Locates the host's own `ptc.patch.yml` so the parity check follows the dsh actually installed,
@@ -50,6 +53,20 @@ function findHostPtcPreset(): string | undefined {
 }
 
 describe('@yeisme/dsh-muweave-kit PTC preset parity, scoped runtime skills, and tools', () => {
+  it('shares MCP parameter objects and sanitizes presentation metadata', () => {
+    const sharedNames = ['muweave_bundle_sync', 'muweave_capability_estimate', 'muweave_drama_qc_report', 'muweave_ref_resolve', 'muweave_drama_shots_list', 'muweave_drama_review_set', 'muweave_drama_export', 'muweave_project_diagnose']
+    for (const name of sharedNames) {
+      const mcp = MCP_TOOLS.find((tool) => tool.name === name)
+      expect(mcp?.inputSchema).toBe(TOOL_DEFINITION_MAP.get(name)?.parameters)
+      const meta = TOOL_DEFINITION_MAP.get(name)!.output.presentationMeta(
+        { token: 'sk-test', authorization: 'Bearer secret', cwd: '/Users/alice/project', promptExcerpt: 'private prompt' },
+        { token: 'sk-result', path: '/Users/alice/result', promptExcerpt: 'private result' },
+      )
+      expect(findPlaintextCredential(meta)).toBeUndefined()
+      expect(containsHostPath(meta)).toBe(false)
+    }
+  })
+
   it('keeps preset-muweave-creator child rows aligned with the installed dsh ptc.patch.yml', async () => {
     const kitPatchPath = path.resolve(import.meta.dirname, '../packages/dsh-muweave-kit/cordis.patch.yml')
     const kitRaw = await readFile(kitPatchPath, 'utf8')
@@ -134,11 +151,12 @@ describe('@yeisme/dsh-muweave-kit PTC preset parity, scoped runtime skills, and 
       'muweave_task_delegate',
       'muweave_task_status',
       'muweave_task_trace',
-      'muweave_sync_bundle',
+      'muweave_bundle_sync',
       'muweave_validate_eikona_spec',
       'muweave_capability_catalog',
       'muweave_capability_estimate',
       'muweave_job_request',
+      'muweave_drama_qc_report',
       'muweave_job_status',
       'muweave_schedule_list',
       'muweave_schedule_plan',
