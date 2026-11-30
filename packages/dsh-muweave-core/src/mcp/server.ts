@@ -14,6 +14,7 @@ import type {
   ShotReviewRecordV1,
   WorkspaceTabsResultV1,
 } from '../protocol'
+import { isChartId, type ChartModel } from '../projections'
 import { LEGACY_PRESET_DEPRECATION, TAB_PRESET_IDS, isLegacyVisualPreset, normalizeWorkspaceTabPresetId } from '../tabs-presets'
 import { MUWEAVE_TOOL_NAMES } from '../tools/names'
 import { TOOL_SCHEMAS } from '../tools/definitions'
@@ -395,6 +396,12 @@ export const MCP_RESOURCE_TEMPLATES: readonly McpResourceTemplateDefinition[] = 
     uriTemplate: 'muweave://element/{elementId}',
     name: 'Materialized MuWeave Element',
     description: 'Read a sanitized materialized .muweave/ element or sub-item reference by elementId (optional query params: artifact, run, handle, asset, shot, scene, sha256).',
+    mimeType: 'application/json',
+  },
+  {
+    uriTemplate: 'muweave://chart/{chartId}',
+    name: 'Production Chart Projection',
+    description: 'Read a read-only production decision ChartModel (c1_color_script..c8_cost_ledger, optional query param: episodeRef).',
     mimeType: 'application/json',
   },
 ]
@@ -897,6 +904,33 @@ export function createMuweaveMcpServer(options: CreateMuweaveMcpServerOptions = 
         return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(body, null, 2) }] }
       }
       default: {
+        if (uri.startsWith('muweave://chart/')) {
+          let chartId = ''
+          let episodeRef: string | undefined
+          try {
+            const parsed = new URL(uri)
+            if (parsed.hostname !== 'chart') return null
+            chartId = decodeURIComponent(parsed.pathname.replace(/^\/+/, ''))
+            const ep = parsed.searchParams.get('episodeRef')?.trim()
+            if (ep) episodeRef = ep
+          } catch {
+            return null
+          }
+          if (!isChartId(chartId)) return null
+          const res = await bridge.call('charts.projection', {
+            charts: [chartId],
+            ...(episodeRef ? { episodeRef } : {}),
+          })
+          if (!res.ok) {
+            const body = sanitizeOutput({ error: res.error })
+            return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(body, null, 2) }] }
+          }
+          const models = (res.data as { models?: Record<string, ChartModel> }).models ?? {}
+          const model = models[chartId]
+          if (!model) return null
+          const body = sanitizeOutput(model)
+          return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(body, null, 2) }] }
+        }
         if (uri.startsWith(MUWEAVE_AGENT_REF_SCHEME)) {
           const parsed = parseAgentRefUris(uri)
           if (parsed.length !== 1 || parsed[0]!.rawUri !== uri) {

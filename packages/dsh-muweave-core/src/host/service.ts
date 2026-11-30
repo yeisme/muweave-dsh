@@ -100,6 +100,7 @@ import { handleHostInfoAction } from './handlers/host-info'
 import { handleGuidedAction } from './handlers/guided'
 import { handleImpactAction } from './handlers/impact'
 import { handleVaultAction } from './handlers/vault'
+import { handleChartsAction } from './handlers/charts'
 
 export interface DshRequestLike {
   method?: string
@@ -1065,6 +1066,7 @@ export class CreatorHostService {
     if (action.startsWith('guided.')) return (await handleGuidedAction(this as any, action, payload))!
     if (action.startsWith('impact.')) return (await handleImpactAction(this as any, action, payload))!
     if (action.startsWith('vault.')) return (await handleVaultAction(this as any, action, payload))!
+    if (action.startsWith('charts.')) return (await handleChartsAction(this as any, action, payload))!
     if (this.capabilities.isCapabilityAction(action)) return this.capabilities.handle(action, payload)
     if (this.botTask.isBotTaskAction(action)) return (await handleBotAction(this as any, action, payload))!
     const ctx = this as any

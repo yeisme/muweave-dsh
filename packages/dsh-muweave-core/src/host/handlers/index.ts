@@ -12,5 +12,7 @@ export const HOST_HANDLER_PREFIXES = {
   canvas: ['canvas.'],
   tabs: ['workspace.tabs.'],
   bot: ['bot.', 'bot.session.', 'task.', 'event.'],
+  vault: ['vault.'],
+  charts: ['charts.'],
   hostInfo: ['host.info'],
 } as const

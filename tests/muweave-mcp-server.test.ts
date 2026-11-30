@@ -149,12 +149,47 @@ describe('MuWeave MCP Server (local stdio + remote Streamable HTTP)', () => {
         expect(findPlaintextCredential(text)).toBeUndefined()
       }
 
-      // resources/templates/list & dynamic muweave://element/... resource read
+      // resources/templates/list & dynamic muweave://element/... + muweave://chart/... resource reads
       const tplList = await server.handleJsonRpc({ jsonrpc: '2.0', id: 901, method: 'resources/templates/list' })
       const templates = (tplList?.result as { resourceTemplates: Array<{ uriTemplate: string }> }).resourceTemplates
+      expect(templates).toHaveLength(2)
       expect(templates).toEqual(
-        expect.arrayContaining([expect.objectContaining({ uriTemplate: 'muweave://element/{elementId}' })]),
+        expect.arrayContaining([
+          expect.objectContaining({ uriTemplate: 'muweave://element/{elementId}' }),
+          expect.objectContaining({ uriTemplate: 'muweave://chart/{chartId}' }),
+        ]),
       )
+
+      const chartIds = [
+        'c1_color_script',
+        'c2_pacing',
+        'c3_readiness',
+        'c4_asset_health',
+        'c5_dual_timeline',
+        'c6_character_share',
+        'c7_take_quality',
+        'c8_cost_ledger',
+      ] as const
+      for (const chartId of chartIds) {
+        const chartRead = await server.handleJsonRpc({
+          jsonrpc: '2.0',
+          id: `chart_${chartId}`,
+          method: 'resources/read',
+          params: { uri: `muweave://chart/${chartId}` },
+        })
+        const chartText = (chartRead?.result as { contents: Array<{ text: string }> }).contents[0]!.text
+        expect(JSON.parse(chartText)).toMatchObject({ id: chartId, v: 1 })
+        expect(containsHostPath(chartText)).toBe(false)
+        expect(findPlaintextCredential(chartText)).toBeUndefined()
+      }
+
+      const badChartRead = await server.handleJsonRpc({
+        jsonrpc: '2.0',
+        id: 'chart_unknown',
+        method: 'resources/read',
+        params: { uri: 'muweave://chart/nonexistent_chart' },
+      })
+      expect(badChartRead?.error?.code).toBe(-32002)
 
       const dynUri = 'muweave://element/eikona-candidates-run_rain_watch_01?artifact=art_lin_shen_01&run=run_rain_watch_01'
       const dynRead = await server.handleJsonRpc({

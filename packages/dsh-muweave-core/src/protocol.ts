@@ -194,6 +194,7 @@ export const RPC_ACTIONS = [
   'vault.overlay.get',
   'vault.batch.apply',
   'vault.batch.undo',
+  'charts.projection',
 ] as const
 
 export const RETIRED_RPC_ACTIONS = [
@@ -873,5 +874,31 @@ export * from './capability-protocol'
 export type {
   DataGapReason, DataGap, Measured, FourAxes, VaultOverlayV1, VaultOp, VaultBatchV1,
   CostMetaV1, GuidedProjectionV1, ImpactPreviewV1, HistogramResultV1,
+  ChartId, ChartNavViewId, ChartNavTarget, ChartDatumRef, ChartAnomaly, ChartEmptyState,
+  ChartModel, ChartAction, ChartThresholds, ChartOptions, ChartDataMap,
+  C1ColorScriptData, C1ColorCell, C1SceneBand,
+  C2PacingData, C2PacingPoint, C2SceneMarker,
+  C3ReadinessData, C3ReadinessRow, C3SceneAggregateRow, C3ColumnKey, C3CellState,
+  C4AssetHealthData, C4AssetItem, C4FunnelStage, C4AxisKey,
+  C5DualTimelineData, C5TimelineSceneNode, C5SetupPayoffArc,
+  C6CharacterShareData, C6CharacterSlice, C6CooccurrenceEdge,
+  C7TakeQualityData, C7CandidatePoint, C7ReworkHotspot, C7ScoreBucket,
+  C8CostLedgerData, C8CurrencySummary, C8JobRow,
 } from './projections'
 export * from './projections'
+
+export interface ChartsProjectionInputV1 {
+  workspaceId?: string
+  charts: import('./projections').ChartId[]
+  episodeRef?: string
+  sinceRevision?: string
+  measuredTones?: Record<string, MuweaveOklchToneV1>
+}
+
+export type ChartsProjectionResultV1 =
+  | { unchanged: true; revision: string }
+  | {
+      unchanged?: false
+      revision: string
+      models: Partial<Record<import('./projections').ChartId, import('./projections').ChartModel>>
+    }

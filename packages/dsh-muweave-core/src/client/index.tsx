@@ -874,6 +874,13 @@ export {
 } from './animatic-player'
 export { ToolRunCard } from './tool-run-card'
 export {
+  useMeasuredTones,
+  measureRgbaAverageOklch,
+  clearMeasuredToneCache,
+  type MeasuredToneProbeTarget,
+  type UseMeasuredTonesOptions,
+} from './use-measured-tones'
+export {
   useToolCatalog,
   groupToolCatalog,
   toolCatalogIntent,
