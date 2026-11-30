@@ -1,5 +1,25 @@
 export const VAULT_CSS = `
 
+/* Unified Vault interaction surfaces */
+.mw-vault-segments, .mw-vault-pockets, .mw-vault-batch-bar, .mw-vault-triage { display: flex; align-items: center; gap: var(--mw-s-1); flex-wrap: wrap; }
+.mw-vault-segments button, .mw-vault-triage button, .mw-vault-batch-bar button { border: 1px solid var(--mw-line); border-radius: var(--mw-r-2); background: var(--mw-fill-1); color: var(--mw-label); padding: var(--mw-s-1) var(--mw-s-2); }
+.mw-vault-segments button[aria-selected="true"] { background: var(--mw-fill-2); color: var(--mw-label); }
+.mw-vault-pockets { gap: var(--mw-vault-gap, var(--mw-s-2)); }
+.mw-vault-pockets button { display: inline-flex; align-items: center; gap: var(--mw-s-1); border: 1px solid var(--mw-line); border-radius: var(--mw-r-2); background: var(--mw-fill-1); color: var(--mw-label); padding: var(--mw-s-2); }
+.mw-vault-readiness { display: inline-flex; gap: 0.125rem; }
+.mw-vault-readiness i { width: 0.375rem; height: 0.375rem; border-radius: 50%; background: var(--mw-line-strong); }
+.mw-vault-readiness i[data-state="ready"] { background: var(--mw-ok); }
+.mw-vault-readiness i[data-state="blocked"] { background: var(--mw-bad); }
+.mw-vault-readiness i[data-state="pending"] { background: var(--mw-warn); }
+.mw-vault-triage { align-items: stretch; }
+.mw-vault-triage button { display: grid; gap: 0.125rem; text-align: left; }
+.mw-vault-view { position: relative; }
+.mw-vault-view-panel { position: absolute; z-index: var(--mw-z-overlay); right: 0; display: grid; gap: var(--mw-s-2); min-width: 12rem; padding: var(--mw-s-3); border: 1px solid var(--mw-line); border-radius: var(--mw-r-2); background: var(--mw-card); box-shadow: var(--mw-elev-2); }
+.mw-vault-view-panel label { display: grid; gap: var(--mw-s-1); }
+.mw-vault-pile { display: grid; gap: var(--mw-s-2); padding: var(--mw-s-3); border: 1px solid var(--mw-line); border-radius: var(--mw-r-2); background: var(--mw-card); }
+.mw-vault-batch-bar { position: sticky; bottom: var(--mw-s-3); z-index: var(--mw-z-overlay); padding: var(--mw-s-2); border: 1px solid var(--mw-line); border-radius: var(--mw-r-2); background: var(--mw-glass-solid); }
+@media (prefers-reduced-motion: reduce) { .mw-vault-batch-bar { transition: none; } }
+
 /* ---------- Plugin: Eikona ---------- */
 
 .ek-thumb {

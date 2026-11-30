@@ -20,6 +20,7 @@ const SHORTCUT_GROUP_META: Record<KeymapScope, { titleZh: string; titleEn: strin
   palette: { titleZh: '命令面板', titleEn: 'Command Palette' },
   stage: { titleZh: '工作台阶段', titleEn: 'Workbench Stage' },
   spatial: { titleZh: '空间画布', titleEn: 'Spatial Canvas' },
+  vault: { titleZh: '资产库审阅', titleEn: 'Vault Review' },
 }
 
 function isEnglish(t: ShortcutsHelpModalProps['t']): boolean {

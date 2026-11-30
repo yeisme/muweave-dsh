@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react'
 
-export type KeymapScope = 'global' | 'palette' | 'stage' | 'spatial'
+export type KeymapScope = 'global' | 'palette' | 'stage' | 'spatial' | 'vault'
 
 export interface KeyBinding {
   id: string
@@ -39,6 +39,14 @@ export const MUWEAVE_KEYMAP: readonly KeyBinding[] = [
   // Spatial reference canvas v10 accelerators (Alt+1..9 room switching and Desk v8 stage scope remain untouched).
   { id: 'spatial-reset', keys: ['mod+0'], scope: 'spatial', labelZh: '定位选中项 / 回到画布中心', labelEn: 'Focus selection / reset canvas' },
   { id: 'spatial-toggle-infinite', keys: ['shift+i'], scope: 'spatial', labelZh: '切换无限画布', labelEn: 'Toggle infinite canvas' },
+  { id: 'vault-prev', keys: ['ArrowLeft'], scope: 'vault', labelZh: '上一个资产', labelEn: 'Previous asset' },
+  { id: 'vault-next', keys: ['ArrowRight'], scope: 'vault', labelZh: '下一个资产', labelEn: 'Next asset' },
+  { id: 'vault-compare', keys: ['c'], scope: 'vault', labelZh: '切换 2-up / 4-up', labelEn: 'Toggle 2-up / 4-up' },
+  { id: 'vault-accept', keys: ['a'], scope: 'vault', labelZh: '采纳候选', labelEn: 'Accept candidate' },
+  { id: 'vault-reject', keys: ['x'], scope: 'vault', labelZh: '驳回候选', labelEn: 'Reject candidate' },
+  { id: 'vault-agent', keys: ['@'], scope: 'vault', labelZh: '发给 Agent', labelEn: 'Send to Agent' },
+  { id: 'vault-hero-close', keys: ['Escape'], scope: 'vault', labelZh: '退出 Hero', labelEn: 'Exit Hero' },
+  { id: 'vault-undo', keys: ['mod+z'], scope: 'vault', labelZh: '撤销最近一批', labelEn: 'Undo latest batch' },
 ] as const
 
 /** Looks a binding up by id; the stage surfaces read their keys from here instead of redeclaring them. */
@@ -103,7 +111,7 @@ export function matchKey(event: KeyboardEvent, binding: KeyBinding): boolean {
 }
 
 export function groupBindings(bindings: readonly KeyBinding[]): Record<KeymapScope, KeyBinding[]> {
-  const grouped: Record<KeymapScope, KeyBinding[]> = { global: [], palette: [], stage: [], spatial: [] }
+  const grouped: Record<KeymapScope, KeyBinding[]> = { global: [], palette: [], stage: [], spatial: [], vault: [] }
   for (const binding of bindings) grouped[binding.scope].push(binding)
   return grouped
 }

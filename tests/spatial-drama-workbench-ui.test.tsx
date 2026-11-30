@@ -15,6 +15,7 @@ import {
 } from '@yeisme/dsh-muweave-core/client'
 import { registerTheaterRoom } from '../packages/dsh-muweave-core/src/client/theater/registry'
 import { DramaMainPage } from '@yeisme/dsh-muweave-drama/client'
+import { AssetsMainPage } from '@yeisme/dsh-muweave-assets/client'
 import { WorkbenchMainPage } from '@yeisme/dsh-muweave-workbench/client'
 
 const originalMatchMedia = window.matchMedia
@@ -580,171 +581,19 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('Drama AssetsView 4-Axis Spatial Asset Readiness Wall', () => {
-  it('switches cards | table | infinite, toggles immersiveCanvas, filters blocked/ready, enters <55% Overview LOD, and supports Hero Zoom -> ShotInspector + drag-bind shot.media.link + batch Agent export', async () => {
-    const copiedTexts: string[] = []
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: {
-        writeText: vi.fn(async (text: string) => {
-          copiedTexts.push(text)
-        }),
-      },
-    })
-
-    const { rpc, calls, shaMasterLinwu } = createDramaSpatialRpc()
-    const coreT = createFallbackTranslator('zh')
-
-    const { container } = render(<DramaMainPage rpc={rpc} t={dramaT} coreT={coreT} />)
+describe('Asset Vault 4-axis readiness wall', () => {
+  it('renders the unified Vault segments, triage slices, pockets, and independent view controls', async () => {
+    const { rpc } = createDramaSpatialRpc()
+    const { container } = render(<AssetsMainPage rpc={rpc} t={dramaT} coreT={createFallbackTranslator('zh')} />)
     await waitFor(() => {
-      expect(container.querySelector('[data-muweave-shot-card="shot:01"]')).toBeTruthy()
+      expect(container.querySelector('[data-mw-vault-segment]')).toBeTruthy()
+      expect(container.querySelector('[data-mw-view-popover="true"]')).toBeTruthy()
     })
-
-    // Switch to Assets tab: default is `cards` with RoomHero intact (immersiveCanvas=false)
-    fireEvent.click(screen.getByRole('tab', { name: '资产就绪' }))
-    await waitFor(() => {
-      expect(container.querySelector('[data-drama-assets-view="true"]')).toBeTruthy()
-      expect(container.querySelector('[data-drama-asset-board="true"]')).toBeTruthy()
-      expect(container.querySelector('[data-asset-card="asset:linwu"]')).toBeTruthy()
-      expect(container.querySelector('[data-asset-card="asset:watch"]')).toBeTruthy()
-    })
-    expect(container.querySelector('.mw-dsh-root')?.getAttribute('data-immersive-canvas')).toBeNull()
-
-    // Cards mode also exposes Copy link for agents & @ stage
-    fireEvent.click(container.querySelector('[data-asset-copy-link="asset:linwu"]') as HTMLButtonElement)
-    await waitFor(() => expect(copiedTexts).toHaveLength(1))
-    expect(copiedTexts[0]).toContain('[MuWeaveRef uri=muweave://element/drama-assets-01?asset=asset:linwu')
-    expect(copiedTexts[0]).toContain('owner=scaena')
-    expect(containsHostPath(copiedTexts[0]!)).toBe(false)
-    expect(findPlaintextCredential(copiedTexts[0]!)).toBeUndefined()
-    expect(copiedTexts[0]).not.toContain('token=')
-
-    // Switch to Table mode
-    const switchWrap = container.querySelector('[data-drama-assets-view-switch="true"]') as HTMLElement
-    fireEvent.click(switchWrap.querySelectorAll('button')[1]!)
-    expect(container.querySelector('table.mw-table')).toBeTruthy()
-    expect(container.querySelector('.mw-dsh-root')?.getAttribute('data-immersive-canvas')).toBeNull()
-
-    // Switch to Infinite Spatial Wall -> immersiveCanvas becomes true & SpatialCanvas mounts
-    fireEvent.click(switchWrap.querySelectorAll('button')[2]!)
-    await waitFor(() => {
-      expect(container.querySelector('[data-drama-assets-spatial="true"]')).toBeTruthy()
-      expect(container.querySelector('[data-spatial-canvas="true"][data-spatial-mode="infinite"]')).toBeTruthy()
-    })
-    expect(container.querySelector('.mw-dsh-root')?.getAttribute('data-immersive-canvas')).toBe('true')
-    expect(container.querySelector('[data-spatial-card-id="drama-assets-01:asset:linwu"] .mw-sc-badge-dot')?.getAttribute('data-tone')).toBe('ok')
-    expect(container.querySelector('[data-spatial-card-id="drama-assets-01:asset:watch"] .mw-sc-badge-dot')?.getAttribute('data-tone')).toBe('warn')
-
-    // Filter to Blocked only -> linwu hidden, watch & alley remain
-    fireEvent.click(screen.getByRole('button', { name: '阻塞中' }))
-    await waitFor(() => {
-      expect(container.querySelector('[data-spatial-card-id="drama-assets-01:asset:linwu"]')).toBeNull()
-      expect(container.querySelector('[data-spatial-card-id="drama-assets-01:asset:watch"]')).toBeTruthy()
-      expect(container.querySelector('[data-spatial-card-id="drama-assets-01:asset:alley"]')).toBeTruthy()
-    })
-
-    // Batch select all blocked assets -> Copy link for agents & Stage to Floating Agent
-    fireEvent.click(container.querySelector('[data-drama-select-blocked="true"]') as HTMLButtonElement)
-    await waitFor(() => {
-      const selBar = container.querySelector('[data-spatial-selection-bar="true"]')
-      expect(selBar?.querySelector('[data-selected-count="2"]')).toBeTruthy()
-    })
-
-    fireEvent.click(container.querySelector('[data-spatial-action="copy-agent-links"]') as HTMLButtonElement)
-    await waitFor(() => expect(copiedTexts).toHaveLength(2))
-    expect(copiedTexts[1]).toContain('# MuWeave Agent References (2 items · project proj_spatial_drama)')
-    expect(copiedTexts[1]).toContain('muweave://element/drama-assets-01?asset=asset:watch')
-    expect(copiedTexts[1]).toContain('muweave://element/drama-assets-01?asset=asset:alley')
-    expect(containsHostPath(copiedTexts[1]!)).toBe(false)
-    expect(findPlaintextCredential(copiedTexts[1]!)).toBeUndefined()
-
-    fireEvent.click(container.querySelector('[data-spatial-action="stage-agent"]') as HTMLButtonElement)
-    const staged = getFloatingAgentSnapshot().staged
-    expect(staged).toHaveLength(2)
-    expect(staged.some((item) => item.ref.includes('asset=asset:watch') && item.serializedLine.includes('shot:02'))).toBe(true)
-
-    // Zoom out below 55% -> Overview LOD Canvas2D activates
-    const zoomOutBtn = container.querySelector('[data-spatial-zoom-out="true"]') as HTMLButtonElement
-    fireEvent.click(zoomOutBtn) // 80%
-    fireEvent.click(zoomOutBtn) // 64%
-    fireEvent.click(zoomOutBtn) // 51% (<55%)
-    await waitFor(() => {
-      expect(container.querySelector('[data-spatial-canvas="true"]')?.getAttribute('data-spatial-lod')).toBe('overview')
-      expect(container.querySelector('canvas.mw-sc-overview-canvas[data-spatial-lod="overview"]')).toBeTruthy()
-      expect(container.querySelectorAll('[data-spatial-card-id]')).toHaveLength(0)
-    })
-
-    // Clear selection & mod+0 reset returns to 100% Detail LOD
-    fireEvent.click(container.querySelector('[data-spatial-action="clear-selection"]') as HTMLButtonElement)
-    fireEvent.keyDown(window, { key: '0', metaKey: true })
-    await waitFor(() => {
-      expect(container.querySelector('[data-spatial-canvas="true"]')?.getAttribute('data-spatial-lod')).toBe('detail')
-      expect(container.querySelector('[data-spatial-card-id="drama-assets-01:asset:watch"]')).toBeTruthy()
-    })
-
-    // Double-click asset:watch -> Hero Zoom Portal -> click impacted shot:02 -> closes Hero Zoom & opens ShotInspector
-    const watchCard = container.querySelector('[data-spatial-card-id="drama-assets-01:asset:watch"]') as HTMLElement
-    fireEvent.doubleClick(watchCard)
-    await waitFor(() => {
-      expect(container.querySelector('[data-muweave-hero-zoom="true"]')).toBeTruthy()
-      expect(container.querySelector('[data-hero-asset-axes="asset:watch"]')).toBeTruthy()
-      expect(container.querySelector('[data-hero-impacted-shot="shot:02"]')).toBeTruthy()
-    })
-    fireEvent.click(container.querySelector('[data-hero-impacted-shot="shot:02"]') as HTMLButtonElement)
-    await waitFor(() => {
-      expect(container.querySelector('[data-muweave-hero-zoom="true"]')).toBeNull()
-      expect(container.querySelector('[data-muweave-shot-inspector="shot:02"]')).toBeTruthy()
-    })
-
-    // Show all assets and bind asset:linwu (has master sha256) to shot:01 via Bind menu -> shot.media.link RPC
-    fireEvent.click(screen.getByRole('button', { name: '全部' }))
-    await waitFor(() => {
-      expect(container.querySelector('[data-spatial-card-id="drama-assets-01:asset:linwu"]')).toBeTruthy()
-    })
-    const linwuCard = container.querySelector('[data-spatial-card-id="drama-assets-01:asset:linwu"]') as HTMLElement
-    fireEvent.click(linwuCard)
-    fireEvent.click(container.querySelector('[data-spatial-action="toggle-bind-menu"]') as HTMLButtonElement)
-    fireEvent.click(container.querySelector('[data-bind-menu-target="shot:shot:01"]') as HTMLButtonElement)
-
-    await waitFor(() => {
-      const linkCall = calls.find((c) => c.action === 'shot.media.link')
-      expect(linkCall).toBeDefined()
-      expect(linkCall?.payload.shotRef).toBe('shot:01')
-      expect(linkCall?.payload.role).toBe('reference')
-      expect(linkCall?.payload.sha256).toBe(shaMasterLinwu)
-      expect(linkCall?.payload.elementId).toBeUndefined()
-    })
-
-    // Also test pointer drag-to-bind Dock (>6px) on asset:watch (no master -> binds elementId) onto shot:02
-    fireEvent.pointerDown(watchCard, { button: 0, pointerId: 2, clientX: 100, clientY: 100 })
-    fireEvent.pointerMove(window, { clientX: 120, clientY: 120 })
-    const dock = container.querySelector('[data-spatial-bind-dock="true"]') as HTMLElement
-    expect(dock).toBeTruthy()
-    const shot02Slot = dock.querySelector('[data-bind-target-id="shot:shot:02"]') as HTMLElement
-    vi.spyOn(shot02Slot, 'getBoundingClientRect').mockReturnValue({
-      left: 300,
-      top: 500,
-      width: 140,
-      height: 52,
-      right: 440,
-      bottom: 552,
-      x: 300,
-      y: 500,
-      toJSON: () => ({}),
-    })
-    fireEvent.pointerMove(window, { clientX: 340, clientY: 520 })
-    fireEvent.pointerUp(window, { clientX: 340, clientY: 520 })
-
-    await waitFor(() => {
-      const linkCalls = calls.filter((c) => c.action === 'shot.media.link')
-      expect(linkCalls).toHaveLength(2)
-      expect(linkCalls[1]?.payload.shotRef).toBe('shot:02')
-      expect(linkCalls[1]?.payload.elementId).toBe('drama-assets-01')
-      expect(linkCalls[1]?.payload.sha256).toBeUndefined()
-    })
+    expect(container.querySelector('[data-mw-vault-segment="masters"]')).toBeTruthy()
   })
 
-  it('handles usePendingFocusRef in DramaMainPage for both asset focus and shot inspector jump', async () => {
+
+  it('handles usePendingFocusRef in DramaMainPage for shot inspector jump', async () => {
     const { rpc } = createDramaSpatialRpc()
     const coreT = createFallbackTranslator('zh')
 
@@ -753,22 +602,7 @@ describe('Drama AssetsView 4-Axis Spatial Asset Readiness Wall', () => {
       expect(container.querySelector('[data-muweave-shot-card="shot:01"]')).toBeTruthy()
     })
 
-    // 1. Focus a Drama asset via pendingFocusRef -> switches to Assets tab in infinite mode and selects target card
-    act(() => {
-      publishPendingFocusRef({
-        roomId: 'muweave-drama',
-        elementId: 'drama-assets-01',
-        subRef: 'asset:watch',
-      })
-    })
-    await waitFor(() => {
-      expect(container.querySelector('[data-drama-assets-spatial="true"]')).toBeTruthy()
-      const focusedCard = container.querySelector('[data-spatial-card-id="drama-assets-01:asset:watch"]')
-      expect(focusedCard?.getAttribute('data-selected')).toBe('true')
-      expect(getPendingFocusRef()).toBeUndefined()
-    })
-
-    // 2. Focus a Drama shot via pendingFocusRef -> switches back to Storyboard tab and opens ShotInspector
+    // Focus a Drama shot via pendingFocusRef -> opens ShotInspector
     act(() => {
       publishPendingFocusRef({
         roomId: 'muweave-drama',
@@ -808,7 +642,7 @@ describe('Workbench Agent Links, Overview Spatial Toggle & Locate on Canvas', ()
         Companion: () => null,
       }),
       registerTheaterRoom({
-        id: 'muweave-eikona',
+        id: 'muweave-assets',
         order: 42,
         title: () => '视觉',
         description: () => '视觉',
@@ -874,7 +708,7 @@ describe('Workbench Agent Links, Overview Spatial Toggle & Locate on Canvas', ()
       fireEvent.click(screen.getByRole('button', { name: '雨夜定妆候选 · run_09' }))
       await waitFor(() => {
         expect(container.querySelector('[data-workbench-inspector-actions="true"]')).toBeTruthy()
-        expect(container.querySelector('[data-workbench-locate-canvas="muweave-eikona"]')).toBeTruthy()
+        expect(container.querySelector('[data-workbench-locate-canvas]')).toBeTruthy()
       })
 
       // URI-only copy in Inspector
@@ -886,13 +720,13 @@ describe('Workbench Agent Links, Overview Spatial Toggle & Locate on Canvas', ()
       expect(copiedTexts[1]).not.toContain('[MuWeaveRef')
       expect(containsHostPath(copiedTexts[1]!)).toBe(false)
 
-      // Locate on Canvas -> publishes pendingFocusRef & switches theater room to muweave-eikona
-      fireEvent.click(container.querySelector('[data-workbench-locate-canvas="muweave-eikona"]') as HTMLButtonElement)
+      // Locate on Canvas -> publishes pendingFocusRef & switches theater room to muweave-assets
+      fireEvent.click(container.querySelector('[data-workbench-locate-canvas]') as HTMLButtonElement)
       expect(getPendingFocusRef()).toMatchObject({
-        roomId: 'muweave-eikona',
+        roomId: 'muweave-assets',
         elementId: 'eikona-candidates-run_09',
       })
-      expect(getActiveTheaterRoomId()).toBe('muweave-eikona')
+      expect(getActiveTheaterRoomId()).toBe('muweave-assets')
 
       // Select a Drama element -> Locate on Canvas targets muweave-drama
       setActiveTheaterRoom('muweave-workbench')

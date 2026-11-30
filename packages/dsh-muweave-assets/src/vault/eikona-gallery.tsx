@@ -40,12 +40,12 @@ import { copyAgentLinks, getSharedSpatialMediaQueue, SpatialCanvas, stageAgentRe
 import { SPATIAL_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/spatial.css'
 import { VAULT_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/vault.css'
 
-export const name = '@yeisme/dsh-muweave-eikona'
+export const name = '@yeisme/dsh-muweave-assets'
 export const inject: readonly string[] = ['slots', 'locale', 'sidebarRightTabs']
 
-export const EIKONA_PANEL_ID = 'muweave-eikona'
-export const EIKONA_COMPANION_ID = 'muweave-eikona/companion'
-export const EIKONA_LOCALE_NS = 'muweaveEikona'
+export const VAULT_PANEL_ID = 'muweave-assets'
+export const VAULT_COMPANION_ID = 'muweave-assets/companion'
+export const VAULT_LOCALE_NS = 'muweaveAssets'
 
 const DETAIL_FETCH_BATCH_SIZE = 16
 const WATERFALL_INITIAL_WINDOW = 60
@@ -240,7 +240,7 @@ const en: Record<keyof typeof zh, string> = {
   bibleStageAgent: '@ Stage to Assistant',
 }
 
-export function EikonaIcon({ size = 16, active = false }: { size?: number; active?: boolean }) {
+export function AssetsVaultIcon({ size = 16, active = false }: { size?: number; active?: boolean }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true" data-active={active ? 'true' : 'false'}>
       <rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" strokeWidth="1.4" />
@@ -491,7 +491,7 @@ async function fetchElementsInBatches(
   return map
 }
 
-export function EikonaMainPage({
+export function VaultGalleryPage({
   rpc,
   t,
   coreT,
@@ -734,7 +734,7 @@ export function EikonaMainPage({
   useEffect(() => {
     if (!pendingFocus) return
     if (pendingFocus.nonce === handledFocusNonceRef.current) return
-    if (pendingFocus.roomId && pendingFocus.roomId !== EIKONA_PANEL_ID) return
+    if (pendingFocus.roomId && pendingFocus.roomId !== VAULT_PANEL_ID) return
     if (allSpatialItems.length === 0) return
 
     let targetElementId = pendingFocus.elementId
@@ -2345,7 +2345,7 @@ export function EikonaMainPage({
   )
 }
 
-export function EikonaCompanionPane({
+export function VaultGalleryCompanionPane({
   rpc,
   t,
   coreT,
@@ -2358,21 +2358,23 @@ export function EikonaCompanionPane({
 }
 
 export function apply(ctx: DshClientContextLike): void {
-  const tFn = () => ctx.locale.bind(EIKONA_LOCALE_NS)
+  const tFn = () => ctx.locale.bind(VAULT_LOCALE_NS)
   registerMuweaveCreatorPlugin(ctx, {
-    pluginNamespace: EIKONA_LOCALE_NS,
+    pluginNamespace: VAULT_LOCALE_NS,
     dictionaries: { zh, en },
     pane: {
-      pluginId: 'muweave-eikona',
-      panelId: EIKONA_PANEL_ID,
+      pluginId: 'muweave-assets',
+      panelId: VAULT_PANEL_ID,
       order: 42,
       title: () => tFn()('panelTitle'),
       roomTitle: () => tFn()('roomTitle'),
       domains: ['eikona'],
-      icon: EikonaIcon,
+      icon: AssetsVaultIcon,
     },
-    MainComponent: EikonaMainPage,
-    CompanionComponent: EikonaCompanionPane,
+    MainComponent: VaultGalleryPage,
+    CompanionComponent: VaultGalleryCompanionPane,
     styleChunks: [SPATIAL_CSS_CHUNK, VAULT_CSS_CHUNK],
   })
 }
+
+export const EikonaMainPage = VaultGalleryPage

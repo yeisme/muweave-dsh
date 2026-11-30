@@ -170,7 +170,7 @@ const en: Record<keyof typeof zh, string> = {
 }
 
 function targetRoomForKind(kind: CanvasNodeKind): string {
-  if (kind === 'character' || kind === 'asset') return 'muweave-eikona'
+  if (kind === 'character' || kind === 'asset') return 'muweave-assets'
   if (kind === 'scene') return 'muweave-script'
   if (kind === 'shot') return 'muweave-drama'
   return 'muweave-workbench'

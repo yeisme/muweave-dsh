@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
 import {
   CompanionList,
   EmptyState,
@@ -16,7 +16,17 @@ import {
   type MuweaveRpcClient,
   type MuweaveTranslator,
 } from '@yeisme/dsh-muweave-core/client'
+import { publishMuweaveDataChanged } from '@yeisme/dsh-muweave-core/client'
 import { VAULT_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/vault.css'
+import { buildProductionIndex, deriveCandidatePiles, deriveSubjectPockets, deriveTriageCounts, type ProductionIndex } from '@yeisme/dsh-muweave-core/projections'
+import { BatchBar } from './vault/batch-bar'
+import { ReadinessBadge } from './vault/readiness'
+import { TriageSlices } from './vault/triage'
+import { VaultViewPopover } from './vault/view-popover'
+import { readVaultPrefs, writeVaultPrefs, type VaultSubView, type VaultViewPrefsV1 } from './vault/state'
+import { matchesPinyinInitials } from './vault/pinyin'
+export { VaultGalleryPage as EikonaMainPage, VaultGalleryCompanionPane } from './vault/eikona-gallery'
+export { VaultGalleryPage } from './vault/eikona-gallery'
 
 export const name = '@yeisme/dsh-muweave-assets'
 export const inject: readonly string[] = ['slots', 'locale', 'sidebarRightTabs']
@@ -141,7 +151,16 @@ export function AssetsMainPage({
   const [query, setQuery] = useState<string>('')
   const [selectedShotByAsset, setSelectedShotByAsset] = useState<Record<string, string>>({})
   const [receipt, setReceipt] = useState<string>('')
+  const [segment, setSegment] = useState<VaultSubView>('masters')
+  const [prefs, setPrefs] = useState<VaultViewPrefsV1>(() => readVaultPrefs('default'))
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+  const [triageSlice, setTriageSlice] = useState<string | undefined>()
   const lang = coreT('langCode')
+  const productionIndex = useMemo<ProductionIndex>(() => buildProductionIndex({ bundle: { elements }, jobs: [] }), [elements])
+  const triage = useMemo(() => deriveTriageCounts(productionIndex), [productionIndex])
+  const pockets = useMemo(() => deriveSubjectPockets(productionIndex), [productionIndex])
+  const piles = useMemo(() => deriveCandidatePiles(productionIndex), [productionIndex])
+  const updatePrefs = (next: VaultViewPrefsV1) => { setPrefs(next); writeVaultPrefs('default', next) }
 
   const loadAll = useCallback(async () => {
     const [elRes, bibleRes] = await Promise.all([
@@ -236,7 +255,7 @@ export function AssetsMainPage({
     return vaultAssets.filter((a) => {
       if (category !== 'all' && a.category !== category) return false
       if (!q) return true
-      return `${a.title} ${a.sourceRef} ${a.kind}`.toLowerCase().includes(q)
+      return matchesPinyinInitials(`${a.title} ${a.sourceRef} ${a.kind}`, q)
     })
   }, [vaultAssets, category, query])
 
@@ -272,6 +291,8 @@ export function AssetsMainPage({
       rpc={rpc}
       t={coreT}
       onSyncRequested={loadAll}
+      chrome="toolbar"
+      headerActions={<><div className="mw-vault-segments" role="tablist" data-mw-segment={segment}>{(['masters', 'candidates', 'usage'] as const).map((id) => <button key={id} type="button" role="tab" aria-selected={segment === id} data-mw-vault-segment={id} onClick={() => { setSegment(id); document.getElementById('mw-tab-' + id)?.click() }}>{id}</button>)}</div><VaultViewPopover value={prefs} onChange={updatePrefs} /></>}
       hero={
         <RoomHero
           eyebrow={t('heroEyebrow')}
@@ -286,10 +307,12 @@ export function AssetsMainPage({
       }
       stageTabs={[
         {
-          id: 'catalog',
-          label: () => t('tabCatalog'),
+          id: 'masters',
+          label: () => 'Masters',
           render: () => (
-            <div className="mw-ast-shell mw-stack" data-gap="md" data-assets-catalog="true">
+            <div className="mw-ast-shell mw-stack" data-gap="md" data-assets-catalog="true" data-mw-vault-segment="masters" style={{ '--mw-vault-gap': `${prefs.spacing / 16}rem`, '--mw-vault-card-size': `${prefs.size / 16}rem` } as CSSProperties}>
+              <TriageSlices counts={triage} onSelect={setTriageSlice} />
+              <div className="mw-vault-pockets" data-mw-pockets={prefs.pockets}>{pockets.map((pocket) => <button key={pocket.pocketId} type="button" data-mw-pocket={pocket.pocketId} onClick={() => setTriageSlice(pocket.pocketId)}><span>{pocket.label}</span><b>{pocket.count}</b><ReadinessBadge compact /></button>)}</div>
               <div className="mw-ast-filter mw-spread">
                 <div className="mw-row" data-gap="xs" role="group">
                   {categories.map((cat) => (
@@ -377,6 +400,21 @@ export function AssetsMainPage({
                   ))}
                 </div>
               )}
+            </div>
+          ),
+        },
+        {
+          id: 'candidates',
+          label: () => 'Candidates',
+          render: () => (
+            <div className="mw-vault-candidates mw-stack" data-mw-vault-segment="candidates" data-mw-candidate-piles={piles.length}>
+              {piles.length === 0 ? <EmptyState>No candidate piles.</EmptyState> : piles.map((pile) => (
+                <section key={pile.pileId} className="mw-vault-pile" data-mw-pile={pile.pileId}>
+                  <div className="mw-spread"><strong>{pile.groupId}</strong><span className="mw-chip" data-mw-pile-count={pile.count}>{pile.count}</span></div>
+                  <div className="mw-row" data-gap="xs">{pile.candidateIds.slice(0, 4).map((id) => <button key={id} type="button" className="mw-chip" aria-pressed={selected.has(id)} data-mw-candidate={id} onClick={() => setSelected((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next })}>{id}</button>)}</div>
+                </section>
+              ))}
+              <BatchBar count={selected.size} onCompare={() => undefined} onStage={() => undefined} onApply={async (op) => { const result = await rpc.call<{ undoable?: boolean }>('vault.batch.apply', { batchId: `vault-${Date.now()}`, expectedRevision: productionIndex.revision, ops: [{ op, itemIds: [...selected], ...(op === 'pocket.assign' ? { pocketId: 'favorites' } : { archived: true }) }] }); publishMuweaveDataChanged({ source: 'vault.batch.apply' }); return result.ok ? { undoable: result.data?.undoable !== false } : undefined }} />
             </div>
           ),
         },

@@ -17,7 +17,6 @@ const ZH_TEST_DICT: Record<string, string> = {
   panelTitle: '做剧分镜与生产台 (Scaena)',
   roomTitle: '分镜生产',
   tabStoryboard: '分镜表',
-  tabAssets: '资产就绪',
   tabTimeline: '剪辑时间线',
   tabSideBySide: '剧本 ↔ 分镜',
   colOrder: '序',
@@ -96,10 +95,6 @@ const ZH_TEST_DICT: Record<string, string> = {
   filterAllScenes: '全部场次',
   noShotsForScene: '该场次暂无拆解镜头',
   mediaRolesFilled: '轨就绪',
-  assetFilterLabel: '资产就绪筛选',
-  assetFilterAll: '全部',
-  assetFilterBlocked: '阻塞中',
-  assetFilterReady: '就绪',
   noAssetsForFilter: '当前筛选条件下无资产',
   impactedShots: '受影响镜头',
   filterReviewAll: '全部审片状态',
@@ -574,7 +569,7 @@ describe('Drama Production Room v2 UI', () => {
     })
   })
 
-  it('toggles collapsible AnimaticPlayer, exports rough-cut packages on multi-track timeline, and links side-by-side + assets', async () => {
+  it('toggles collapsible AnimaticPlayer, exports rough-cut packages on multi-track timeline, and links side-by-side', async () => {
     const { rpc, calls } = createDramaStudioRpc()
     const coreT = createFallbackTranslator('zh')
 
@@ -627,23 +622,6 @@ describe('Drama Production Room v2 UI', () => {
       expect(container.querySelector('[data-sidebyside-shot="shot:01"]')).toBeTruthy()
     })
 
-    // Switch to Assets tab: filter blocked assets and click impacted shot chip
-    fireEvent.click(screen.getByRole('tab', { name: '资产就绪' }))
-    await waitFor(() => {
-      expect(container.querySelector('[data-asset-card="asset:linwu"]')).toBeTruthy()
-      expect(container.querySelector('[data-asset-card="asset:watch"]')).toBeTruthy()
-    })
-    fireEvent.click(screen.getByRole('button', { name: '阻塞中' }))
-    await waitFor(() => {
-      expect(container.querySelector('[data-asset-card="asset:linwu"]')).toBeNull()
-      expect(container.querySelector('[data-asset-card="asset:watch"]')).toBeTruthy()
-    })
-    const impactedShotChip = container.querySelector('[data-asset-impacts="asset:watch"] [data-impacted-shot="shot:02"]') as HTMLButtonElement
-    expect(impactedShotChip).toBeTruthy()
-    fireEvent.click(impactedShotChip)
-    await waitFor(() => {
-      expect(container.querySelector('[data-muweave-shot-inspector="shot:02"]')).toBeTruthy()
-    })
   })
 
   it('supports Episode Readiness Strip filtering, Batch Review + @ staging, and ShotInspector keyboard accelerators', async () => {

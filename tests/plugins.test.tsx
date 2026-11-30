@@ -5,7 +5,7 @@ import path from 'node:path'
 import vm from 'node:vm'
 import { createFallbackTranslator, createMuweaveRpcClient } from '@yeisme/dsh-muweave-core/client'
 import { WorkbenchMainPage } from '@yeisme/dsh-muweave-workbench/client'
-import { EikonaMainPage } from '@yeisme/dsh-muweave-eikona/client'
+import { VaultGalleryPage } from '@yeisme/dsh-muweave-assets/client'
 import { DramaMainPage } from '@yeisme/dsh-muweave-drama/client'
 
 const DSH_BROWSER_SEED_EXTERNALS = [
@@ -250,7 +250,7 @@ describe('MuWeave DSH Plugin UI & Lazy-CJS Bundle Purity', () => {
     })
     unmount()
 
-    render(<EikonaMainPage rpc={rpc} t={(k) => k} coreT={coreT} />)
+    render(<VaultGalleryPage rpc={rpc} t={(k) => k} coreT={coreT} />)
     await waitFor(() => {
       expect(screen.getByText('art_a')).toBeTruthy()
     })
@@ -319,8 +319,8 @@ describe('MuWeave DSH Plugin UI & Lazy-CJS Bundle Purity', () => {
     await waitFor(() => {
       expect(screen.getByText(/shot:01/)).toBeTruthy()
     })
-    fireEvent.click(screen.getByText('tabAssets'))
-    expect(screen.getByText('axisFreeze: frozen')).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: 'tabStoryboard' }))
+    expect(screen.getByText(/shot:01/)).toBeTruthy()
     const compareTab = screen.getByRole('tab', { name: 'tabSideBySide' })
     expect(compareTab.id).toBe('mw-tab-compare')
     fireEvent.click(compareTab)
@@ -333,7 +333,7 @@ describe('MuWeave DSH Plugin UI & Lazy-CJS Bundle Purity', () => {
     const rootDir = path.resolve(import.meta.dirname, '..')
     const pluginDirs = [
       'dsh-muweave-workbench',
-      'dsh-muweave-eikona',
+      'dsh-muweave-assets',
       'dsh-muweave-drama',
       'dsh-muweave-kit',
     ]

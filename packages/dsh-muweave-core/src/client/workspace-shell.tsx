@@ -59,10 +59,13 @@ export interface WorkspaceShellProps {
   stage?: CapabilityStage | readonly CapabilityStage[]
   /** When true (e.g. Infinite spatial canvas), collapses RoomHero and maximizes full-viewport stage height. */
   immersiveCanvas?: boolean
+  /** Compact toolbar chrome used by dense rooms such as the Asset Vault. */
+  chrome?: 'full' | 'toolbar'
 }
 
 /** Rooms that lead with one stage; rooms not listed (总览, 工具箱) show every capability. */
 const ROOM_STAGE: Record<string, CapabilityStage> = {
+  'muweave-assets': 'visual',
   'muweave-eikona': 'visual',
   'muweave-script': 'script',
   'muweave-drama': 'storyboard',
@@ -102,6 +105,7 @@ export function WorkspaceShell({
   hero,
   stage,
   immersiveCanvas = false,
+  chrome: chromeMode = 'full',
 }: WorkspaceShellProps) {
   const rootRef = useRef<HTMLDivElement | null>(null)
   const viewBtnRef = useRef<HTMLDivElement | null>(null)
@@ -112,6 +116,7 @@ export function WorkspaceShell({
   const [compareSecondary, setCompareSecondary] = useState<ReactNode | null>(null)
   const [containerWidth, setContainerWidth] = useState<number>(1200)
   const chrome = useContext(theaterChromeContext())
+  const compactToolbar = chromeMode === 'toolbar'
   const [syncing, setSyncing] = useState(false)
   const syncInFlight = useRef(false)
   const [syncedAt, setSyncedAt] = useState<string | undefined>(undefined)
@@ -446,7 +451,7 @@ export function WorkspaceShell({
         <main className="mw-dsh-col" data-muweave-pane="stage">
           <div className="mw-dsh-stage-scroll">
             {projectBar ? <div className="mw-stage-projectbar">{projectBar}</div> : null}
-            {immersiveCanvas ? null : hero}
+            {immersiveCanvas || compactToolbar ? null : hero}
             <div className="mw-dsh-stagebar">
               {stageTabs.length > 1 ? (
                 <div className="mw-dsh-tablist" role="tablist" aria-label={title}>

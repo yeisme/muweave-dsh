@@ -260,7 +260,7 @@ const ROOM_QUICK_CHIPS: Record<string, readonly QuickPromptChip[]> = {
     { id: 'script-hook', labelZh: '精修前3秒钩子', labelEn: 'Polish 3s hook', promptZh: '请检查本集开场前 3 秒钩子与核心冲突，给出更有张力的竖屏短剧改写建议。', promptEn: 'Review and sharpen the opening 3-second hook and conflict for vertical drama.' },
     { id: 'script-breakdown', labelZh: '按本场拆解 9:16 分镜', labelEn: 'Break down 9:16 shots', promptZh: '请按当前剧本场次拆解 9:16 竖屏分镜表，注明景别、运镜与建议时长。', promptEn: 'Break down the current script scene into a 9:16 vertical storyboard with timing.' },
   ],
-  'muweave-eikona': [
+  'muweave-assets': [
     { id: 'eikona-style-census', labelZh: '对比选中参考图画风一致性', labelEn: 'Compare visual style consistency', promptZh: '请对比当前选中的参考图，分析画风、色板断层与角色造型一致性，并给出建议保留的母版候选。', promptEn: 'Compare selected reference images for visual style, palette drift, and character consistency.' },
     { id: 'eikona-turnaround', labelZh: '角色三视图配方', labelEn: 'Character turnaround', promptZh: '请为当前主角生成一致性角色三视图提示词配方（正面/侧面/背面）。', promptEn: 'Draft a consistent 3-view character turnaround prompt recipe.' },
     { id: 'eikona-sunburst', labelZh: '核对 Sunburst 规格', labelEn: 'Check Sunburst spec', promptZh: '请核对当前视觉候选的 Sunburst 像素尺寸（WxH）与画幅比例是否合规。', promptEn: 'Verify Sunburst WxH pixel dimensions and aspect ratios for current candidates.' },

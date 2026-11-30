@@ -33,6 +33,7 @@ export const TABS_PRESETS: Readonly<Record<WorkspaceTabPresetId, TabsPresetDefin
 export const TAB_PRESET_IDS = Object.keys(TABS_PRESETS) as readonly WorkspaceTabPresetId[]
 
 export const ROOM_REDIRECTS: Readonly<Record<string, string | null>> = {
+  'muweave-eikona': 'muweave-assets',
   'muweave-draft': 'muweave-canvas',
   'muweave-script': 'muweave-drama',
   'muweave-stage3d': null,
@@ -45,7 +46,7 @@ export interface StageTabRedirect {
   readonly params?: Readonly<Record<string, string>>
 }
 
-/** Phase 1 targets. Later phases own the Eikona, Assets and Canvas segment migrations. */
+/** Legacy room and segment migrations stay data-only so old presets reopen in the unified vault. */
 export const STAGE_TAB_REDIRECTS: Readonly<Record<string, StageTabRedirect | null>> = {
   'muweave-workbench:overview': { room: 'muweave-workbench', segment: 'guide' },
   'muweave-workbench:bind-wizard': { room: 'muweave-workbench', segment: 'binding' },
@@ -56,6 +57,10 @@ export const STAGE_TAB_REDIRECTS: Readonly<Record<string, StageTabRedirect | nul
   'muweave-script:scene-cards': { room: 'muweave-drama', segment: 'scenes', params: { view: 'scene-cards' } },
   'muweave-script:context-graph': { room: 'muweave-drama', segment: 'scenes', params: { view: 'context-graph' } },
   'muweave-script:candidate-diff': { room: 'muweave-drama', segment: 'scenes', params: { view: 'candidate-diff' } },
+  'muweave-eikona:gallery': { room: 'muweave-assets', segment: 'candidates' },
+  'muweave-eikona:masters': { room: 'muweave-assets', segment: 'masters' },
+  'muweave-eikona:usage': { room: 'muweave-assets', segment: 'usage' },
+  'muweave-eikona:gallery-compare': { room: 'muweave-assets', segment: 'candidates', params: { view: 'compare' } },
   'muweave-drama:timeline': { room: 'muweave-drama', segment: 'handoff' },
   'muweave-drama:side-by-side': { room: 'muweave-drama', segment: 'compare' },
   'muweave-stage3d:director-stage': null,

@@ -16,7 +16,7 @@ describe('formatKeyHint', () => {
   })
 
   it('keeps bindings in the supported scopes without the retired calendar alias', () => {
-    expect(Object.keys(groupBindings(MUWEAVE_KEYMAP))).toEqual(['global', 'palette', 'stage', 'spatial'])
+    expect(Object.keys(groupBindings(MUWEAVE_KEYMAP))).toEqual(['global', 'palette', 'stage', 'spatial', 'vault'])
     expect(MUWEAVE_KEYMAP.some((binding) => binding.id === 'calendar-go')).toBe(false)
   })
 })

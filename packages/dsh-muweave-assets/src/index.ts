@@ -1,8 +1,4 @@
-import {
-  mountSharedMuweaveHostRoutes,
-  type CreatorHostServiceOptions,
-  type DshHostContextLike,
-} from '@yeisme/dsh-muweave-core'
+import { mountSharedMuweaveHostRoutes, type CreatorHostServiceOptions, type DshHostContextLike } from '@yeisme/dsh-muweave-core'
 
 export const name = '@yeisme/dsh-muweave-assets'
 export const inject = ['connection']

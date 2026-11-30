@@ -9,7 +9,7 @@ import {
 } from '@yeisme/dsh-muweave-core/client'
 import { getFloatingAgentSnapshot } from '../packages/dsh-muweave-core/src/client/floating-agent'
 import { DramaMainPage } from '@yeisme/dsh-muweave-drama/client'
-import { EikonaMainPage } from '@yeisme/dsh-muweave-eikona/client'
+import { VaultGalleryPage } from '@yeisme/dsh-muweave-assets/client'
 
 afterEach(() => {
   cleanup()
@@ -317,7 +317,7 @@ describe('MuWeave DSH v8 QC Gate, Safe-Zone Overlay, Review Deck Import & Contin
       return Response.json({ ok: true, generation: 1, data: {} })
     })
 
-    render(<EikonaMainPage rpc={rpc} t={(k) => k} coreT={createFallbackTranslator('zh')} />)
+    render(<VaultGalleryPage rpc={rpc} t={(k) => k} coreT={createFallbackTranslator('zh')} />)
 
     fireEvent.click(screen.getByRole('tab', { name: 'tabMasters' }))
     await waitFor(() => {

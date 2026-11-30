@@ -38,8 +38,8 @@ const legacyConfig = {
   presetId: 'director',
   pinnedRoomIds: ['muweave-workbench', 'muweave-script', 'muweave-drama', 'muweave-stage3d', 'muweave-draft'],
   roomOrder: [
-    'muweave-workbench', 'muweave-script', 'muweave-eikona', 'muweave-drama', 'muweave-draft',
-    'muweave-canvas', 'muweave-stage3d', 'muweave-audio', 'muweave-assets', 'muweave-kit', 'muweave-schedule',
+    'muweave-workbench', 'muweave-script', 'muweave-assets', 'muweave-drama', 'muweave-draft',
+  'muweave-canvas', 'muweave-stage3d', 'muweave-audio', 'muweave-kit', 'muweave-schedule',
   ],
   hiddenRoomIds: [],
   revision: '3',
@@ -47,8 +47,8 @@ const legacyConfig = {
 } as const
 
 const migratedOrder = [
-  'muweave-workbench', 'muweave-drama', 'muweave-eikona', 'muweave-canvas',
-  'muweave-assets', 'muweave-kit', 'muweave-schedule',
+  'muweave-workbench', 'muweave-drama', 'muweave-assets', 'muweave-canvas',
+  'muweave-kit', 'muweave-schedule',
 ]
 
 function room(id: string, order: number): TheaterRoom {
@@ -138,6 +138,7 @@ it('shares preset objects and limits room redirects to Phase 1', () => {
   expect(TABS_PRESETS.full_studio.pinnedRoomIds).toEqual([])
   expect(TABS_PRESETS.writer.pinnedRoomIds).toEqual(['muweave-workbench', 'muweave-drama', 'muweave-canvas'])
   expect(ROOM_REDIRECTS).toEqual({
+    'muweave-eikona': 'muweave-assets',
     'muweave-draft': 'muweave-canvas',
     'muweave-script': 'muweave-drama',
     'muweave-stage3d': null,
