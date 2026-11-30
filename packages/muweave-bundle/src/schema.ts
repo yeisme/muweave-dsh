@@ -150,6 +150,8 @@ export interface MuweaveMediaBlobRefV1 {
   aspectRatio?: number
   /** Optional deterministic OKLCH average tone for <55% Overview LOD placeholder tiles. */
   dominantTone?: MuweaveOklchToneV1
+  /** Provenance of dominantTone. Digest-derived tones are placeholders only. */
+  toneSource?: 'owner' | 'digest_placeholder'
   label?: string
 }
 

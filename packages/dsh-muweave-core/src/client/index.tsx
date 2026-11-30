@@ -625,6 +625,7 @@ export {
   type StageSplitMode,
 }
 export { ALLOWLISTED_CLI_CARDS_BROWSER, BUILTIN_CREATOR_TEMPLATES } from '../host-safe-catalog'
+export { clearSharedMediaCache, sharedMediaCache, type SharedMediaCache, type SharedMediaEntry } from './media-cache'
 export * from '../protocol'
 export {
   Callout,
