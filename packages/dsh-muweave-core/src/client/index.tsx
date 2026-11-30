@@ -1,4 +1,4 @@
-import { useEffect, type ComponentType } from 'react'
+import { useCallback, useEffect, useState, type ComponentType, type ReactNode } from 'react'
 import { parseAgentRefUris } from '@yeisme/muweave-bundle/consumer'
 import type { TheaterRoomGroup } from '../protocol'
 import { inferTheaterRoomGroup } from './theater/module-manager'
@@ -31,8 +31,9 @@ import {
   type DshInputTriggerSourceLike,
 } from './triggers'
 import { appendSessionLog, elementIdFromRef } from './session-log'
-import { MuweaveSurfaceProvider, encodeFocusToken, stageRefsForSurface, useConversationFocus, type MuweaveSurface, type MuweaveViewId } from './surface'
+import { MuweaveSurfaceProvider, decodeFocusToken, encodeFocusToken, stageRefsForSurface, useConversationFocus, type DecodedFocusToken, type MuweaveSurface, type MuweaveViewId } from './surface'
 import { consumePendingConversationRoute, navigateConversationView, registerConversationOpenView } from './view-router'
+import { registerOnce } from './register-once'
 import {
   THEATER_COMPANION_ID,
   THEATER_PANEL_ID,
@@ -122,6 +123,15 @@ export interface DshClientContextLike {
   uiWorkspace?: {
     openSession?(sessionId: string): void
     startSession?(workspaceId: string | undefined, options?: { agentPreset?: string; prompt?: string }): Promise<unknown> | unknown
+  }
+  uiConversation?: {
+    userText?: {
+      register(rule: {
+        id: string
+        match: RegExp
+        render: (match: RegExpMatchArray) => ReactNode
+      }): DshDisposer
+    }
   }
 }
 
@@ -533,7 +543,11 @@ export function registerMuweaveCreatorPlugin(
     }) => {
       const sessionId = props.muweaveSessionId ?? props.sessionId ?? ''
       const viewId = view.id as MuweaveViewId
-      useConversationFocus(props, viewId)
+      const [resolvedFocus, setResolvedFocus] = useState<DecodedFocusToken | null>(null)
+      const clearResolvedFocus = useCallback(() => setResolvedFocus(null), [])
+      useConversationFocus(props, viewId, (decoded) => {
+        if (decoded) setResolvedFocus(decoded)
+      })
       const surface: MuweaveSurface = {
         kind: 'conversation',
         sessionId,
@@ -548,9 +562,17 @@ export function registerMuweaveCreatorPlugin(
         request: props.viewRequest ?? null,
         completeRequest: props.completeViewRequest ?? (() => undefined),
         inputActions: props.inputActions,
+        resolvedFocus,
+        clearResolvedFocus,
       }
       useEffect(() => props.openView ? registerConversationOpenView(sessionId, props.openView) : undefined, [sessionId, props.openView])
-      useEffect(() => { consumePendingConversationRoute(sessionId, viewId) }, [sessionId, viewId])
+      useEffect(() => {
+        const pending = consumePendingConversationRoute(sessionId, viewId)
+        if (pending?.focus) {
+          const decoded = decodeFocusToken(pending.focus)
+          if (decoded) setResolvedFocus(decoded)
+        }
+      }, [sessionId, viewId])
       return <div className="mw-session-studio-view" data-muweave-session-studio={view.id}><MuweaveSurfaceProvider value={surface}><options.MainComponent rpc={rpc} t={(k) => pluginTRef.current(k)} coreT={coreT} /></MuweaveSurfaceProvider></div>
     }
     ctx.effect(
@@ -596,6 +618,62 @@ export function registerMuweaveCreatorPlugin(
   } else if (ctx.inputTriggers?.registerSource) {
     const triggerSvc = ctx.inputTriggers
     ctx.effect(() => joinTheaterSeat('triggers', claimTriggers(triggerSvc)), `${pane.pluginId}: triggers`)
+  }
+
+  // Optional feature-detected user-text rule turning `[MuWeaveRef ...]` into clickable focus pills.
+  const registerUserTextRule = (userText: { register(rule: { id: string; match: RegExp; render: (match: RegExpMatchArray) => ReactNode }): DshDisposer }) =>
+    registerOnce('muweave.usertext.refs', () => {
+      try {
+        return userText.register({
+          id: 'muweave.ref.capsule',
+          match: /\[MuWeaveRef\b[^\]]*?\buri=(muweave:\/\/element\/[^\s\]]+)[^\]]*\]/g,
+          render: (match) => {
+            const uri = match[1] ?? ''
+            const parsed = parseAgentRefUris(uri)[0]
+            const isDramaOwner = /\bowner=(?:auctra|scaena)\b/.test(match[0]) || Boolean(parsed?.shotRef || parsed?.sceneRef)
+            const targetView: MuweaveViewId = isDramaOwner ? 'muweave-drama' : 'muweave-canvas'
+            const sid = resolveCreatorSessionId(optHandles)
+            return (
+              <button
+                type="button"
+                className="mw-chip mw-chip-focus"
+                data-muweave-usertext-ref={uri}
+                onClick={() => {
+                  if (!navigateConversationView(sid, { view: targetView, focus: uri })) {
+                    openTheater(optHandles.layout, { roomId: targetView, ref: uri })
+                  }
+                }}
+              >
+                <span>{parsed?.elementId ?? uri}</span>
+              </button>
+            )
+          },
+        })
+      } catch {
+        return undefined
+      }
+    })
+
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['uiConversation'], (sub) => {
+      try {
+        const userText = sub.uiConversation?.userText
+        if (userText?.register) {
+          sub.effect(() => registerUserTextRule(userText), `${pane.pluginId}: userText`)
+        }
+      } catch {
+        // rc.2 hosts without uiConversation stay silently no-op
+      }
+    })
+  } else {
+    try {
+      const userText = ctx.uiConversation?.userText
+      if (userText?.register) {
+        ctx.effect(() => registerUserTextRule(userText), `${pane.pluginId}: userText`)
+      }
+    } catch {
+      // Optional seat unavailable
+    }
   }
 }
 
@@ -667,6 +745,7 @@ export {
   useConversationFocus,
   useMuweaveSurface,
   useOptionalMuweaveSurface,
+  type DecodedFocusToken,
   type MuweaveFocusToken,
   type MuweaveNavTarget,
   type MuweaveSurface,

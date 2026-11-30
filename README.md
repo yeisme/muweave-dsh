@@ -34,7 +34,7 @@ Phase 2 收敛为统一资产入口。资产库承接视觉候选、空间墙、
 | `@yeisme/dsh-muweave-core` | 共享宿主、CLI、MCP 与前端底座 | `/api/muweave-dsh/rpc` 总线、Range 媒体流、审片/粗剪/连续性圣经/自定义 Bridge 存储、自动质检、NLE/字幕/离线审片包导出器、`muweave` CLI、MCP Server、共享 UI 与 `--mw-*` 视觉令牌 |
 | `@yeisme/dsh-muweave-workbench` | 插件 1（做剧总览） | `.muweave/` 总览、项目诊断、绑定向导与引导工作台 |
 | `@yeisme/dsh-muweave-drama` | 插件 2（剧本与分镜） | 场次与双时间轴、分镜表、6 轨 `ShotInspector`、审片、质检与交付导出 |
-| `@yeisme/dsh-muweave-canvas` | 插件 3（创作画布） | 空间画布、节点清单、`flow` 分镜故事流与 Mermaid 导出 |
+| `@yeisme/dsh-muweave-canvas` | 插件 3（创作画布） | 双模式空间画布（`wall` 参考墙聚类 / `flow` 分镜故事流泳道与连线）、固定坐标与便签持久化、Lasso `@` 引用与共享 Mermaid 导出 |
 | `@yeisme/dsh-muweave-assets` | 插件 4（统一资产库） | 视觉候选空间墙、母版与连续性圣经、跨领域中央资产目录、4 轴就绪点与跨集引用矩阵 |
 | `@yeisme/dsh-muweave-kit` | 插件 5（工具箱） | `muweave-creator` 预设、19 个原生工具、`tool.call.toolview` 工具卡、中文 `/` 技能与 CLI/MCP 接入向导 |
 | `@yeisme/dsh-muweave-schedule` | 插件 6（排期） | 发布排期月历、待排池搜索与项目作用域排期 |

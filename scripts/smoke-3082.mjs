@@ -126,6 +126,27 @@ async function assertWorkbenchGuided(page) {
   await assertToolCardsSafe(page, 'workbench')
 }
 
+async function assertCanvasStudio(page) {
+  const theater = page.locator('[data-muweave-theater="muweave-canvas"]')
+  const root = (await theater.count()) ? theater : page.locator('[data-muweave-session-studio]')
+  await root.getByRole('tab', { name: /^(参考墙|Reference Wall)$/ }).first().waitFor({ state: 'visible', timeout: 10_000 })
+  const flowTab = root.getByRole('tab', { name: /^(分镜故事流|Story Flow)$/ }).first()
+  await flowTab.waitFor({ state: 'visible', timeout: 10_000 })
+  await root.locator('[data-canvas-mode="wall"] [data-spatial-canvas="true"]').first().waitFor({ state: 'visible', timeout: 10_000 })
+  await flowTab.click()
+  await root.locator('[data-muweave-canvas-flow="true"] [data-spatial-canvas="true"]').first().waitFor({ state: 'visible', timeout: 10_000 })
+  const outlineToggle = root.locator('[data-canvas-outline-toggle="true"]').first()
+  await outlineToggle.waitFor({ state: 'visible', timeout: 5_000 })
+  await outlineToggle.click()
+  await root.locator('[data-canvas-outline="true"]').first().waitFor({ state: 'visible', timeout: 5_000 })
+  await root.locator('[data-canvas-mermaid="true"]').first().click()
+  const mermaidOut = await root.locator('[data-canvas-mermaid-output="true"]').first().innerText()
+  if (!mermaidOut.includes('flowchart LR')) throw new Error('Canvas outline Mermaid export did not emit flowchart LR')
+  await outlineToggle.click()
+  await root.getByRole('tab', { name: /^(参考墙|Reference Wall)$/ }).first().click()
+  await assertToolCardsSafe(page, 'canvas')
+}
+
 async function assertAssetVault(page) {
   const theater = page.locator('[data-muweave-theater="muweave-assets"]')
   const root = (await theater.count()) ? theater : page.locator('[data-muweave-session-studio]')
@@ -260,6 +281,7 @@ async function run() {
       await page.locator('[data-muweave-session-studio]').first().waitFor({ state: 'visible', timeout: 10_000 })
       await assertToolCardsSafe(page, 'header:' + tab.zh)
       if (tab.zh === '做剧总览') await assertWorkbenchGuided(page)
+      if (tab.zh === '创作画布') await assertCanvasStudio(page)
       if (tab.zh === '资产库') await assertAssetVault(page)
       await assertForbiddenText(page, 'header:' + tab.zh, path.join(evidenceDir, 'tab-' + (index + 1) + '-forbidden.png'))
       await page.screenshot({ path: path.join(evidenceDir, 'tab-' + (index + 1) + '.png'), animations: 'disabled' })
@@ -282,6 +304,7 @@ async function run() {
         await page.locator('[data-muweave-theater="' + roomId + '"]').waitFor({ state: 'attached', timeout: 15_000 })
       }
       if (roomId === 'muweave-workbench') await assertWorkbenchGuided(page)
+      if (roomId === 'muweave-canvas') await assertCanvasStudio(page)
       if (roomId === 'muweave-assets') await assertAssetVault(page)
       if (await staleBanner.count()) throw new Error('Stale-host blocking banner is visible')
       await assertForbiddenText(page, 'room:' + roomId, path.join(evidenceDir, 'room-' + (index + 1) + '-forbidden.png'))

@@ -899,6 +899,11 @@ export const SPATIAL_CSS = `
 
 
 
+.mw-sc-card[data-focus-highlight="true"],
+.mw-sc-wf-card[data-focus-highlight="true"] {
+  box-shadow: 0 0 0 2px var(--mw-label), var(--mw-elev-3);
+}
+
 .mw-hero-backdrop {
   position: absolute;
   inset: 0;

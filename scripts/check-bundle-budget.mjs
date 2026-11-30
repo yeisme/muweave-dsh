@@ -13,7 +13,8 @@ function readArchiveFile(archive, member) {
 
 async function checkBundles() {
   const budgets = JSON.parse(await readFile(path.join(rootDir, 'scripts/bundle-budget.json'), 'utf8'))
-  const budgetName = PLUGINS.length > 7 ? 'baseline_10' : PLUGINS.length > 6 ? 'phase1' : 'phase2'
+  const fallbackBudget = PLUGINS.length > 7 ? 'baseline_10' : PLUGINS.length > 6 ? 'phase1' : 'phase2'
+  const budgetName = PLUGINS.length <= 6 && typeof budgets.active === 'string' && budgets[budgets.active] ? budgets.active : fallbackBudget
   const { maxPluginBytes, maxTotalBytes } = budgets[budgetName]
   if (![maxPluginBytes, maxTotalBytes].every((limit) => Number.isSafeInteger(limit) && limit > 0)) {
     throw new Error('Invalid bundle budget for ' + budgetName)

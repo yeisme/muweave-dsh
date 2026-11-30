@@ -61,6 +61,8 @@ export interface WorkspaceShellProps {
   immersiveCanvas?: boolean
   /** Compact toolbar chrome used by dense rooms such as the Asset Vault. */
   chrome?: 'full' | 'toolbar'
+  activeTabId?: string
+  onTabChange?: (tabId: string) => void
 }
 
 /** Rooms that lead with one stage; rooms not listed (总览, 工具箱) show every capability. */
@@ -106,11 +108,18 @@ export function WorkspaceShell({
   stage,
   immersiveCanvas = false,
   chrome: chromeMode = 'full',
+  activeTabId: controlledTabId,
+  onTabChange,
 }: WorkspaceShellProps) {
   const rootRef = useRef<HTMLDivElement | null>(null)
   const viewBtnRef = useRef<HTMLDivElement | null>(null)
   const filterBtnRef = useRef<HTMLDivElement | null>(null)
-  const [activeTabId, setActiveTabId] = useState<string>(stageTabs[0]?.id ?? 'default')
+  const [uncontrolledTabId, setUncontrolledTabId] = useState<string>(stageTabs[0]?.id ?? 'default')
+  const activeTabId = controlledTabId ?? uncontrolledTabId
+  const setActiveTabId = (id: string) => {
+    if (controlledTabId === undefined) setUncontrolledTabId(id)
+    onTabChange?.(id)
+  }
   const [splitMode, setSplitMode] = useState<StageSplitMode>('single')
   const [showRight, setShowRight] = useState<boolean>(false)
   const [compareSecondary, setCompareSecondary] = useState<ReactNode | null>(null)
