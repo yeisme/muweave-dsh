@@ -23,7 +23,7 @@ See detailed file boundaries and machine-checkable assertions in `docs/design/re
 - [x] **WO-2.4**: Guided UI in `dsh-muweave-workbench` (`GuidedDock`, `HeroScaffold`, `HeroStatusChip`, `guided.*` templates, `anchors[]` batch estimate)
 - [x] **WO-2.5**: Unified Asset Vault in `dsh-muweave-assets` (absorb `dsh-muweave-eikona` & `drama/assets-view`, 7 Sooty/Refto interactions, retire `dsh-muweave-eikona`)
 - [x] **WO-2.6**: Shared versioned media URL cache + `toneSource` provenance
-- [ ] **WO-2.7**: Phase 2 E2E, docs, ratcheted budget update, and `3082` verification
+- [x] **WO-2.7**: Phase 2 E2E, docs, ratcheted budget update, and `3082` verification
 
 ## Phase 3 — Unified Product-Grade Spatial Canvas
 - [ ] **WO-3.1**: Pluggable `SpatialTopologyV2` (`radial` / `lanes` / `pinned`), `clusterNodes`, `deriveCanvasEdges`

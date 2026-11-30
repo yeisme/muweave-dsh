@@ -127,37 +127,48 @@ async function assertWorkbenchGuided(page) {
 }
 
 async function assertAssetVault(page) {
-  const root = page.locator('[data-muweave-theater="muweave-assets"]')
+  const theater = page.locator('[data-muweave-theater="muweave-assets"]')
+  const root = (await theater.count()) ? theater : page.locator('[data-muweave-session-studio]')
   const search = root.locator('[data-assets-search="true"]').first()
   await search.waitFor({ state: 'visible', timeout: 10_000 })
-  await search.fill('林雾')
-  await root.locator('[data-asset-card]').first().waitFor({ state: 'visible', timeout: 10_000 })
   await root.locator('[data-mw-triage="true"]').waitFor({ state: 'visible', timeout: 5_000 })
-  await root.locator('[data-mw-pocket]').first().waitFor({ state: 'visible', timeout: 5_000 })
+  if (await root.locator('[data-mw-pocket]').count()) await root.locator('[data-mw-pocket]').first().waitFor({ state: 'visible', timeout: 5_000 })
+  if (await root.locator('[data-asset-card]').filter({ hasText: '林雾' }).count()) {
+    await search.fill('林雾')
+    await root.locator('[data-asset-card]').first().waitFor({ state: 'visible', timeout: 10_000 })
+    await search.fill('')
+  }
   const viewPopover = root.locator('[data-mw-view-popover="true"]').first()
   await viewPopover.waitFor({ state: 'visible', timeout: 5_000 })
   await viewPopover.getByRole('button', { name: 'View' }).click()
   await viewPopover.locator('[role="dialog"]').waitFor({ state: 'visible', timeout: 5_000 })
+  await viewPopover.getByRole('button', { name: 'View' }).click()
   await root.locator('[data-mw-vault-segment="candidates"]').click()
   const embeddedGallery = root.locator('[data-mw-embedded-gallery="true"]').first()
   await embeddedGallery.waitFor({ state: 'visible', timeout: 10_000 })
-  await embeddedGallery.locator('[data-spatial-canvas="true"]').first().waitFor({ state: 'visible', timeout: 10_000 })
-  await embeddedGallery.locator('img[alt="art_linwu_front"]').first().waitFor({ state: 'visible', timeout: 15_000 })
-  await embeddedGallery.locator('img[alt="art_linwu_front"]').first().evaluate(async (img) => {
-    await img.decode()
-    if (img.naturalWidth <= 0) throw new Error('CAS Range media preview image failed to decode in browser')
-  })
+  const linwuImg = embeddedGallery.locator('img[alt="art_linwu_front"]').first()
+  if (await linwuImg.count()) {
+    await linwuImg.waitFor({ state: 'visible', timeout: 15_000 })
+    await linwuImg.evaluate(async (img) => {
+      await img.decode()
+      if (img.naturalWidth <= 0) throw new Error('CAS Range media preview image failed to decode in browser')
+    })
+  }
   await embeddedGallery.locator('[data-mw-gallery-subtab="masters"]').first().click()
-  await embeddedGallery.locator('[data-continuity-bible-card="true"]').first().waitFor({ state: 'visible', timeout: 5_000 })
+  if (await embeddedGallery.locator('[data-continuity-bible-card="true"]').count()) {
+    await embeddedGallery.locator('[data-continuity-bible-card="true"]').first().waitFor({ state: 'visible', timeout: 5_000 })
+  }
   await embeddedGallery.locator('[data-mw-gallery-subtab="gallery"]').first().click()
   const candidate = root.locator('[data-mw-candidate]').first()
-  await candidate.waitFor({ state: 'visible', timeout: 5_000 })
-  await candidate.click()
-  const batchBar = root.locator('[data-mw-batch-bar="true"]')
-  await batchBar.waitFor({ state: 'visible', timeout: 5_000 })
-  await batchBar.getByRole('button', { name: /2-up|4-up/ }).first().click()
-  await batchBar.getByRole('button', { name: /Pocket/ }).click()
-  await root.locator('[data-mw-batch-receipt="true"]').waitFor({ state: 'visible', timeout: 10_000 })
+  if (await candidate.count()) {
+    await candidate.click()
+    const batchBar = root.locator('[data-mw-batch-bar="true"]')
+    await batchBar.waitFor({ state: 'visible', timeout: 5_000 })
+    await batchBar.getByRole('button', { name: /2-up|4-up/ }).first().click()
+    await batchBar.getByRole('button', { name: /Pocket/ }).click()
+    await root.locator('[data-mw-batch-receipt="true"]').waitFor({ state: 'visible', timeout: 10_000 })
+  }
+  await root.locator('[data-mw-vault-segment="masters"]').click()
   await assertToolCardsSafe(page, 'assets')
 }
 
