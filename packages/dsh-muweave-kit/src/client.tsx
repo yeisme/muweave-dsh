@@ -20,6 +20,8 @@ import {
   type TemplateCatalogEntryV1,
 } from '@yeisme/dsh-muweave-core/client'
 import { KIT_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/kit.css'
+import { TOOLVIEW_CSS_CHUNK } from '../../dsh-muweave-core/src/client/styles/toolview.css'
+import { TOOL_CARD_COMPONENTS, TOOL_CARD_KEYS, type ToolCallOwnerProps } from './toolviews/index'
 
 export const name = '@yeisme/dsh-muweave-kit'
 export const inject: readonly string[] = ['slots', 'locale', 'sidebarRightTabs']
@@ -1240,6 +1242,15 @@ export function apply(ctx: DshClientContextLike): void {
     },
     MainComponent: KitMainPage,
     CompanionComponent: KitCompanionPane,
-    styleChunks: [KIT_CSS_CHUNK],
+    styleChunks: [KIT_CSS_CHUNK, TOOLVIEW_CSS_CHUNK],
   })
+  ctx.effect(() => {
+    const disposers: Array<(() => void | Promise<void>) | void> = []
+    for (const key of TOOL_CARD_KEYS) {
+      const Card = TOOL_CARD_COMPONENTS[key]
+      if (!Card) continue
+      disposers.push(ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key, locale: KIT_LOCALE_NS }, Card as (props: ToolCallOwnerProps) => JSX.Element)))
+    }
+    return () => { for (const disposer of disposers.reverse()) void disposer?.() }
+  }, 'muweave-kit: tool.call.toolview')
 }
