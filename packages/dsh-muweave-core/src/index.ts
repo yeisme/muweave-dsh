@@ -1,4 +1,5 @@
 export * from './protocol'
+export * from './projections'
 export * from './host'
 export * from './drama-review-store'
 export * from './drama-cut-store'
