@@ -1,2 +1,28 @@
-export const TOOLVIEW_CSS = ``
-export const TOOLVIEW_CSS_CHUNK = { id: "toolview", css: TOOLVIEW_CSS } as const
+export const TOOLVIEW_CSS = [
+  '.mw-toolcard { display: grid; gap: var(--mw-s-3); padding: var(--mw-s-4); color: var(--mw-label); background: var(--mw-card); border: 1px solid var(--mw-line); border-radius: var(--mw-r-3); box-shadow: var(--mw-shadow-1); font: 0.875rem/1.4 var(--mw-font); }',
+  '.mw-toolcard[data-density=compact] { gap: var(--mw-s-2); padding: var(--mw-s-3); }',
+  '.mw-toolcard__header, .mw-toolcard__row, .mw-toolcard__actions { display: flex; align-items: center; gap: var(--mw-s-2); }',
+  '.mw-toolcard__header { justify-content: space-between; }',
+  '.mw-toolcard__title { font-weight: 650; }',
+  '.mw-toolcard__muted { color: var(--mw-label-2); }',
+  '.mw-toolcard__error { color: var(--mw-bad); }',
+  '.mw-toolcard__button { padding: var(--mw-s-2) var(--mw-s-3); color: var(--mw-label); background: var(--mw-fill-1); border: 1px solid var(--mw-line-strong); border-radius: var(--mw-r-2); cursor: pointer; transition: background var(--mw-dur-fast) var(--mw-ease-out); }',
+  '.mw-toolcard__button:hover { background: var(--mw-fill-2); }',
+  '.mw-toolcard__button:focus-visible { outline: 2px solid var(--mw-accent); outline-offset: 1px; }',
+  '.mw-toolcard__button[data-primary=true] { color: var(--mw-on-accent); background: var(--mw-accent); border-color: var(--mw-accent); }',
+  '.mw-toolcard__button:disabled { opacity: 0.55; cursor: default; }',
+  '.mw-toolcard__lights { display: flex; gap: var(--mw-s-2); }',
+  '.mw-toolcard__light { width: 0.75rem; height: 0.75rem; border-radius: var(--mw-r-pill); background: var(--mw-neutral); }',
+  '.mw-toolcard__light[data-tone=ok] { background: var(--mw-ok); }',
+  '.mw-toolcard__light[data-tone=warn] { background: var(--mw-warn); }',
+  '.mw-toolcard__light[data-tone=bad] { background: var(--mw-bad); }',
+  '.mw-toolcard__list { display: grid; gap: var(--mw-s-2); margin: 0; padding: 0; list-style: none; }',
+  '.mw-toolcard__capsule, .mw-toolcard__shot { display: flex; align-items: center; justify-content: space-between; gap: var(--mw-s-2); min-width: 0; padding: var(--mw-s-2); background: var(--mw-fill-1); border-radius: var(--mw-r-2); }',
+  '.mw-toolcard__filmstrip { display: flex; gap: var(--mw-s-2); overflow-x: auto; padding-block: var(--mw-s-1); }',
+  '.mw-toolcard__shot { flex: 0 0 7rem; min-height: 3rem; flex-direction: column; align-items: flex-start; }',
+  '.mw-toolcard__badge { display: inline-flex; align-items: center; padding: 0 var(--mw-s-2); color: var(--mw-label-2); background: var(--mw-fill-2); border-radius: var(--mw-r-pill); font-size: 0.75rem; }',
+  '.mw-toolcard__progress { height: 0.25rem; overflow: hidden; background: var(--mw-fill-2); border-radius: var(--mw-r-pill); }',
+  '.mw-toolcard__progress > span { display: block; width: var(--mw-toolcard-progress, 0%); height: 100%; background: var(--mw-accent); transition: width var(--mw-dur-base) var(--mw-ease-out); }',
+  '@media (prefers-reduced-motion: reduce) { .mw-toolcard__button, .mw-toolcard__progress > span { transition: none; } }',
+].join('\n')
+export const TOOLVIEW_CSS_CHUNK = { id: 'toolview', css: TOOLVIEW_CSS } as const
