@@ -600,7 +600,8 @@ export function WorkbenchMainPage({
     const tabs = document.querySelectorAll<HTMLButtonElement>('[data-muweave-workspace-root="true"] [role="tab"]')
     const bindLabel = t('tabBindWizard')
     for (const tab of tabs) {
-      if (tab.textContent?.trim() === bindLabel) {
+      const label = tab.textContent?.trim()
+      if (label === '项目绑定' || label === bindLabel) {
         tab.click()
         return
       }
@@ -1187,11 +1188,6 @@ export function WorkbenchMainPage({
           { id: 'guide', label: () => '引导', render: renderOverview },
           { id: 'diagnosis', label: () => '诊断', render: renderDiagnosis },
           {
-            id: 'overview',
-            label: () => t('tabOverview'),
-            render: renderOverview,
-          },
-          {
             id: 'binding',
             label: () => '项目绑定',
             render: () => (
@@ -1199,49 +1195,6 @@ export function WorkbenchMainPage({
                 <SectionHead title={t('tabBindWizard')} meta={t('bindHint')} />
                 <div className="mw-form-grid"><label className="mw-field"><span>{t('bindTargetLabel')}</span><select className="mw-input" value={bindTarget} onChange={(e) => setBindTarget(e.target.value)}>{BIND_TARGETS.map((bt) => <option key={bt.value} value={bt.value}>{bt.label}</option>)}</select></label><label className="mw-field"><span>{t('bindRefLabel')}</span><input className="mw-input" value={bindRef} onChange={(e) => setBindRef(e.target.value)} placeholder={t('bindRefPlaceholder')} /></label></div>
                 <button type="submit" className="mw-dsh-btn" data-variant="primary" disabled={!bindRef.trim()}>{t('bindSubmit')}</button>
-              </form>
-            ),
-          },
-          {
-            id: 'bind-wizard',
-            label: () => t('tabBindWizard'),
-            render: () => (
-              <form
-                className="mw-dsh-card mw-stack"
-                data-flat="true"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  void handleBindSubmit()
-                }}
-              >
-                <SectionHead title={t('tabBindWizard')} meta={t('bindHint')} />
-                <div className="mw-form-grid">
-                  <label className="mw-field">
-                    <span>{t('bindTargetLabel')}</span>
-                    <select className="mw-input" value={bindTarget} onChange={(e) => setBindTarget(e.target.value)}>
-                      {BIND_TARGETS.map((bt) => (
-                        <option key={bt.value} value={bt.value}>
-                          {bt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="mw-field">
-                    <span>{t('bindRefLabel')}</span>
-                    <input
-                      className="mw-input"
-                      type="text"
-                      placeholder={t('bindRefPlaceholder')}
-                      value={bindRef}
-                      onChange={(e) => setBindRef(e.target.value)}
-                    />
-                  </label>
-                </div>
-                <div className="mw-row">
-                  <button type="submit" className="mw-dsh-btn" data-variant="primary" disabled={!bindRef.trim()}>
-                    {t('bindSubmit')}
-                  </button>
-                </div>
               </form>
             ),
           },
