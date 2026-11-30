@@ -370,7 +370,7 @@ export async function prepareFixtureWorkspace({ dir, candidateCount = 320, inclu
               shot_ref: 'shot:ep01:s01:01',
               order: 1,
               planned_duration_micros: 3500000,
-              cells: { camera: '9:16 竖屏特写推镜', focus: '旧怀表反光', asset: 'asset:char:linwu' },
+              cells: { camera: '9:16 竖屏特写推镜', focus: '旧怀表反光', asset: 'asset:char:linwu', characters: ['char:linwu', 'char:shenzhou'] },
               restricted_fields: ['dialogue_raw'],
             },
             {
@@ -378,7 +378,7 @@ export async function prepareFixtureWorkspace({ dir, candidateCount = 320, inclu
               shot_ref: 'shot:ep01:s01:02',
               order: 2,
               planned_duration_micros: 3000000,
-              cells: { camera: '9:16 中景跟拍', focus: '黑伞人群穿梭', asset: 'asset:char:shenzhou' },
+              cells: { camera: '9:16 中景跟拍', focus: '黑伞人群穿梭', asset: 'asset:char:shenzhou', characters: ['char:linwu', 'char:shenzhou'] },
               restricted_fields: ['dialogue_raw'],
             },
             {
@@ -386,7 +386,7 @@ export async function prepareFixtureWorkspace({ dir, candidateCount = 320, inclu
               shot_ref: 'shot:ep01:s02:01',
               order: 3,
               planned_duration_micros: 4000000,
-              cells: { camera: '9:16 过肩构图', focus: '钟表铺暗室门缝', asset: 'asset:scene:clockshop_darkroom' },
+              cells: { camera: '9:16 过肩构图', focus: '钟表铺暗室门缝', asset: 'asset:scene:clockshop_darkroom', characters: ['char:linwu'] },
               restricted_fields: ['dialogue_raw'],
             },
           ],

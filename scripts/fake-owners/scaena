@@ -18,7 +18,7 @@ if (args[0] === '--version') {
         shot_ref: 'shot:ep01:s01:01',
         order: 1,
         planned_duration_micros: 3500000,
-        cells: { camera: '9:16 竖屏特写推镜', focus: '旧怀表反光' },
+        cells: { camera: '9:16 竖屏特写推镜', focus: '旧怀表反光', characters: ['char:linwu', 'char:shenzhou'] },
         restricted_fields: ['dialogue_raw'],
       },
     ],

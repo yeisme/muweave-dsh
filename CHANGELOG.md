@@ -2,6 +2,12 @@
 
 All notable milestones of the MuWeave DSH Creator Plugin Suite & `.muweave/` workspace bundle are documented here.
 
+## v11 Phase 4 — Actionable Decision Charts (2026-11-30)
+
+- Added pure projection pipelines for **8 actionable decision charts (`C1`–`C8`)** in `@yeisme/dsh-muweave-core/projections` (`C1` Color Script + OKLCH client pixel tone measurement excluding `digest_placeholder`, `C2` Pacing Curve, `C3` Shot Readiness Matrix with marquee selection, `C4` Asset Health Funnel, `C5` Dual Timeline, `C6` Character Share & Co-occurrence, `C7` Take Quality & Repeated-Job `parentJobId` lineage without fabricating retry counts, `C8` Episode Cost & Elapsed Ledger with multi-unit `CostMetaV1` honesty and `"统计窗口：最近 200 个作业"` header).
+- Added `charts.projection` host RPC (`muweave/batch_limit_exceeded` when `charts.length > 8`) and `muweave://chart/{chartId}` MCP resource template covering all 8 `ChartId`s.
+- Built zero-extra-dependency lightweight SVG charts (`C1`–`C8`) in `@yeisme/dsh-muweave-workbench`'s 「决策图表」 stage tab with `Chart-to-Agent` locate/stage (`surface.stageRefs`, never calling `job.approve`), ratcheted `phase4` bundle budget, and Phase 4 Playwright E2E + `3082` live smoke verification.
+
 ## v11 Phase 3 — Unified Product-Grade Spatial Canvas (2026-11-30)
 
 - Refactored `SpatialCanvas` into pluggable `SpatialTopologyV2` layout engines (`radial`, `lanes`, `pinned`), world-coordinate `EdgesLayer` viewport culling, Canvas2D Overview edge rendering & scene bundling (>2,000 edges), and pure `clusterNodes` (`hue` / `score` / `character`) & `deriveCanvasEdges` (`inherits_master`, `first_last_frame`, `impact`, `relation`).

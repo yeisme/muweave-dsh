@@ -31,7 +31,7 @@ See detailed file boundaries and machine-checkable assertions in `docs/design/re
 - [x] **WO-3.3**: Lasso-to-Agent multi-select bar (`surface.stageRefs`), reverse focus (`pendingFocusRef` / focus token), and Phase 3 E2E
 
 ## Phase 4 — Actionable Decision Charts
-- [ ] **WO-4.1**: P0 charts `C1`–`C4` projections, `charts.projection` RPC, and client pixel tone measurement
-- [ ] **WO-4.2**: P0 charts `C1`–`C4` lightweight SVG UI + `Chart-to-Agent` locate/dispatch + static chart checks
-- [ ] **WO-4.3**: P1 charts `C5`–`C8` projections & SVG UI (`CostMetaV1` multi-currency honesty + 200-job window header)
-- [ ] **WO-4.4**: Phase 4 E2E, redacted evidence bundle, final `3082` verification
+- [x] **WO-4.1**: P0 charts `C1`–`C4` projections, `charts.projection` RPC, and client pixel tone measurement
+- [x] **WO-4.2**: P0 charts `C1`–`C4` lightweight SVG UI + `Chart-to-Agent` locate/dispatch + static chart checks
+- [x] **WO-4.3**: P1 charts `C5`–`C8` projections & SVG UI (`CostMetaV1` multi-currency honesty + 200-job window header)
+- [x] **WO-4.4**: Phase 4 E2E, redacted evidence bundle, final `3082` verification

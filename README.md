@@ -1,4 +1,4 @@
-# 幕织 MuWeave · DeepSeek Harness 创作插件矩阵（v11 Phase 2）
+# 幕织 MuWeave · DeepSeek Harness 创作插件矩阵（v11）
 
 一套跑在 [DeepSeek Harness](https://github.com/deepseek-ai/dsh)（下称 DSH）里的三端合一（**DSH 剧场 UI + Creator CLI + 本地/远程 MCP Server**）短剧/漫剧创作工作台：把「做一部漫剧 / 竖屏短剧」的六个阶段——**灵感 → 剧本 → 视觉 → 分镜 → 声音 → 成片交付**——做成一条可审核、可质检、可无损粗剪、可回滚、可排期的流水线，而不是一堆生成按钮。
 
@@ -6,7 +6,7 @@
 
 > **架构边界**：本仓库是编排与交付层（UI / 审核 / 连续性圣经 / 质检 / 无损粗剪 / 空间画布 / 资产库 / 账本 / 能力网关 / CLI / MCP）。`.muweave/` 是可重建的物化元件目录，绝不直接改写 `.eikona/**`、`.auctra/**`、`.scaena/**` 内部数据库。详见 [docs/INTEGRATIONS.md](./docs/INTEGRATIONS.md)。
 
-## 当前能力总览（v11 Phase 2）
+## 当前能力总览（v11）
 
 | 维度 | 当前状态 |
 | --- | --- |
@@ -17,7 +17,7 @@
 | 引擎生态与编排 | 内置 **Custom Engine Bridge**（OpenAI / ComfyUI / CLI Wrapper，零明文密钥 + SSRF/HTTPS 围栏）+ 可选零费用 `MUWEAVE_LOCAL_PREVIEW_ADAPTER=1` + `muweave doctor --capabilities` + 多 Agent 编排断路器与级联取消 |
 | 验证与跨平台 E2E | `pnpm typecheck`、`pnpm test`（覆盖宿主 RPC、Bundle、CLI、MCP、6 插件样式静态门禁与全房间 UI）、`pnpm build`、`pnpm pack:plugins`（6 `.tgz`）与 **macOS + Linux 双平台真机 Playwright E2E**（产出 6 文件脱敏证据包） |
 
-Phase 2 收敛为统一资产入口。资产库承接视觉候选、空间墙、母版与连续性圣经，Workbench 以 `GuidedDock`、`HeroScaffold` 和 6 个里程碑推进生产，Kit 提供 19 个原生工具与 `tool.call.toolview` 工具卡。MCP 暴露 **23 个脱敏工具**与 **11 个静态资源**，旧 `@yeisme/dsh-muweave-eikona` 已退役并统一为 `@yeisme/dsh-muweave-assets`。
+Phase 2 收敛为统一资产入口。资产库承接视觉候选、空间墙、母版与连续性圣经，Workbench 以 `GuidedDock`、`HeroScaffold`、6 个里程碑与 **Phase 4 决策图表台（「决策图表」，`C1`–`C8` 轻量 SVG 图表、`charts.projection` RPC、客户端像素色调测量与 `Chart-to-Agent` 定位/`@` 暂存）**推进生产，Kit 提供 19 个原生工具与 `tool.call.toolview` 工具卡。MCP 暴露 **23 个脱敏工具**、**`muweave://chart/{chartId}` 动态资源模板**与 **11 个静态资源**，旧 `@yeisme/dsh-muweave-eikona` 已退役并统一为 `@yeisme/dsh-muweave-assets`。
 
 ## 现在怎么用（4 条路径）
 
@@ -32,7 +32,7 @@ Phase 2 收敛为统一资产入口。资产库承接视觉候选、空间墙、
 | --- | --- | --- |
 | `@yeisme/muweave-bundle` | 规范 / CLI / SDK | `.muweave/` 物化元件目录编译 CLI（`init`/`bind`/`sync`/`inspect`/`validate`/`doctor`）与浏览器安全只读 Consumer SDK |
 | `@yeisme/dsh-muweave-core` | 共享宿主、CLI、MCP 与前端底座 | `/api/muweave-dsh/rpc` 总线、Range 媒体流、审片/粗剪/连续性圣经/自定义 Bridge 存储、自动质检、NLE/字幕/离线审片包导出器、`muweave` CLI、MCP Server、共享 UI 与 `--mw-*` 视觉令牌 |
-| `@yeisme/dsh-muweave-workbench` | 插件 1（做剧总览） | `.muweave/` 总览、项目诊断、绑定向导与引导工作台 |
+| `@yeisme/dsh-muweave-workbench` | 插件 1（做剧总览） | `.muweave/` 总览、项目诊断、绑定向导、引导工作台与 `C1`–`C8` 决策图表台 |
 | `@yeisme/dsh-muweave-drama` | 插件 2（剧本与分镜） | 场次与双时间轴、分镜表、6 轨 `ShotInspector`、审片、质检与交付导出 |
 | `@yeisme/dsh-muweave-canvas` | 插件 3（创作画布） | 双模式空间画布（`wall` 参考墙聚类 / `flow` 分镜故事流泳道与连线）、固定坐标与便签持久化、Lasso `@` 引用与共享 Mermaid 导出 |
 | `@yeisme/dsh-muweave-assets` | 插件 4（统一资产库） | 视觉候选空间墙、母版与连续性圣经、跨领域中央资产目录、4 轴就绪点与跨集引用矩阵 |

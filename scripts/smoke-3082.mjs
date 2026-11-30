@@ -121,9 +121,36 @@ async function assertWorkbenchGuided(page) {
   const theater = page.locator('[data-muweave-theater="muweave-workbench"]')
   const root = await theater.count() ? theater : page.locator('[data-muweave-session-studio]')
   const text = await root.innerText()
-  for (const label of ['引导', '诊断', '项目绑定']) if (!text.includes(label)) throw new Error('Workbench is missing guided segment ' + label)
+  for (const label of ['引导', '决策图表', '诊断', '项目绑定']) if (!text.includes(label)) throw new Error('Workbench is missing guided segment ' + label)
   await root.locator('[data-stage-axis="true"] [data-stage-axis-row]').first().waitFor({ state: 'visible', timeout: 10_000 })
   if ((await root.locator('[data-stage-axis="true"] [data-stage-axis-row]').count()) !== 6) throw new Error('Workbench guided axis must expose six milestones')
+  const chartsTab = root.locator('#mw-tab-charts').or(root.getByRole('tab', { name: /^(决策图表|Decision Charts)$/ })).first()
+  await chartsTab.click()
+  const chartsHub = root.locator('[data-muweave-charts-hub="true"]').first()
+  await chartsHub.waitFor({ state: 'visible', timeout: 10_000 })
+  for (const chartId of [
+    'c1_color_script', 'c2_pacing', 'c3_readiness', 'c4_asset_health',
+    'c5_dual_timeline', 'c6_character_share', 'c7_take_quality', 'c8_cost_ledger',
+  ]) {
+    await chartsHub.locator('[data-chart-id="' + chartId + '"]').first().waitFor({ state: 'visible', timeout: 10_000 })
+  }
+  const chartsText = await chartsHub.innerText()
+  if (/\bNaN\b/.test(chartsText)) throw new Error('Workbench charts container rendered NaN')
+  const svgNaN = await chartsHub.locator('svg').evaluateAll(function (nodes) {
+    return nodes.some(function (node) { return /\bNaN\b/.test((node.textContent || '') + ' ' + node.outerHTML) })
+  })
+  if (svgNaN) throw new Error('Workbench charts SVG rendered NaN')
+  const c7Text = await chartsHub.locator('[data-chart-id="c7_take_quality"]').first().innerText()
+  if (c7Text.includes('重试次数')) throw new Error('Workbench C7 chart must not contain 重试次数')
+  const c8Text = await chartsHub.locator('[data-chart-id="c8_cost_ledger"]').first().innerText()
+  if (!c8Text.includes('统计窗口：最近 200 个作业')) throw new Error('Workbench C8 chart missing 200-job window notice')
+  if (pageErrors.length || serverErrors.length) throw new Error('Browser diagnostics failed while inspecting Workbench charts')
+  if (await theater.count()) {
+    await page.screenshot({ path: path.join(evidenceDir, 'workbench-charts.png'), animations: 'disabled' })
+  }
+  const guideTab = root.locator('#mw-tab-guide').or(root.getByRole('tab', { name: /^(引导|Guided)$/ })).first()
+  await guideTab.click()
+  await root.locator('[data-stage-axis="true"] [data-stage-axis-row]').first().waitFor({ state: 'visible', timeout: 10_000 })
   await assertToolCardsSafe(page, 'workbench')
 }
 

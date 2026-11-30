@@ -958,6 +958,88 @@ try {
   await chip.waitFor({ state: 'detached', timeout: 10_000 })
   process.stdout.write(`Verified schedule room: planned "${chipText}" onto a day and cleared it again.\n`)
 
+  // Phase 4 (WO-4.4): Workbench 决策图表 (C1–C8) SVG rendering, honesty guards, Chart-to-Agent & locate
+  await enterRoom(roomExpectations.find((r) => r.id === 'muweave-workbench'), 'nav')
+  const wbChartsRoot = page.locator('[data-muweave-theater="muweave-workbench"]').first()
+  const chartsTabBtn = wbChartsRoot.locator('#mw-tab-charts').or(wbChartsRoot.getByRole('tab', { name: /^(决策图表|Decision Charts)$/ })).first()
+  await chartsTabBtn.waitFor({ state: 'visible', timeout: 10_000 })
+  await chartsTabBtn.click()
+  const chartsHub = wbChartsRoot.locator('[data-muweave-charts-hub="true"]').first()
+  await chartsHub.waitFor({ state: 'visible', timeout: 15_000 })
+  const expectedChartTestIds = [
+    'chart-svg-c1', 'chart-svg-c2', 'chart-svg-c3', 'chart-svg-c4',
+    'chart-svg-c5', 'chart-svg-c6', 'chart-svg-c7', 'chart-svg-c8',
+  ]
+  for (const testId of expectedChartTestIds) {
+    const svg = chartsHub.locator(`[data-testid="${testId}"]`).first()
+    await svg.waitFor({ state: 'visible', timeout: 15_000 })
+    const svgText = await svg.evaluate((node) => `${node.textContent ?? ''} ${node.outerHTML}`)
+    if (/\bNaN\b/.test(svgText)) {
+      throw new Error(`Chart SVG ${testId} contains NaN`)
+    }
+  }
+  const chartsHubText = await chartsHub.innerText()
+  if (/\bNaN\b/.test(chartsHubText)) {
+    throw new Error('Workbench charts hub contains NaN text')
+  }
+  const c8Text = await chartsHub.locator('[data-chart-id="c8_cost_ledger"]').first().innerText()
+  if (!c8Text.includes('统计窗口：最近 200 个作业')) {
+    throw new Error(`C8 cost ledger missing 200-job window notice; got: ${c8Text.slice(0, 120)}`)
+  }
+  const c7Text = await chartsHub.locator('[data-chart-id="c7_take_quality"]').first().innerText()
+  if (c7Text.includes('重试次数')) {
+    throw new Error('C7 take quality chart must not contain forbidden label "重试次数"')
+  }
+  await assertSurfaceTextClean(page, 'workbench:charts', 'workbench-charts-forbidden-text.png')
+  await assertNativeToolCardsSafe(page, 'workbench:charts')
+  await page.evaluate(() => document.body.removeAttribute('data-ds-dark-theme'))
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: path.join(artifactsDir, 'workbench-charts-1440x900.png'), animations: 'disabled' })
+
+  const clearQueueBtn = page.locator('[data-muweave-floating-agent] [aria-label*="清空"], [data-muweave-floating-agent] [aria-label*="Clear"]').first()
+  if ((await clearQueueBtn.count()) > 0 && (await clearQueueBtn.isVisible().catch(() => false))) {
+    await clearQueueBtn.click()
+  }
+  const rpcCountBeforeChartActions = rpcLines.length
+  const c1ToC7Selector = [
+    '[data-chart-id="c1_color_script"]',
+    '[data-chart-id="c2_pacing"]',
+    '[data-chart-id="c3_readiness"]',
+    '[data-chart-id="c4_asset_health"]',
+    '[data-chart-id="c5_dual_timeline"]',
+    '[data-chart-id="c6_character_share"]',
+    '[data-chart-id="c7_take_quality"]',
+  ].join(', ')
+  const chartScope = chartsHub.locator(c1ToC7Selector)
+  const anomalyStageBtn = chartScope.locator('[data-chart-anomaly-stage]').first()
+  if ((await anomalyStageBtn.count()) > 0 && (await anomalyStageBtn.isVisible().catch(() => false))) {
+    await anomalyStageBtn.click()
+  } else {
+    const firstDatum = chartScope.locator('[data-chart-datum]').first()
+    await firstDatum.waitFor({ state: 'visible', timeout: 5_000 })
+    await firstDatum.focus()
+    await page.keyboard.press('@')
+  }
+  const chartStagedChip = page.locator('[data-muweave-floating-agent] .mw-chip[data-staged-chip="element"]').last()
+  await chartStagedChip.waitFor({ state: 'visible', timeout: 5_000 })
+  const chartStagedTitle = (await chartStagedChip.getAttribute('title')) ?? ''
+  if (!chartStagedTitle.includes('[MuWeaveRef')) {
+    throw new Error(`Chart-to-Agent staged chip missing [MuWeaveRef ...]; title=${chartStagedTitle}`)
+  }
+
+  const anomalyLocateBtn = chartScope.locator('[data-chart-anomaly-locate]').first()
+  if ((await anomalyLocateBtn.count()) > 0 && (await anomalyLocateBtn.isVisible().catch(() => false))) {
+    await anomalyLocateBtn.click()
+  } else {
+    await chartScope.locator('[data-chart-datum]').first().click()
+  }
+  await page.locator('[data-muweave-theater="muweave-drama"], [data-muweave-theater="muweave-assets"]').first().waitFor({ state: 'attached', timeout: 10_000 })
+  const chartRpcSlice = rpcLines.slice(rpcCountBeforeChartActions)
+  if (chartRpcSlice.some((line) => /\bjob\.approve\b/.test(line))) {
+    throw new Error(`Chart actions unexpectedly triggered job.approve: ${chartRpcSlice.join('\n')}`)
+  }
+  process.stdout.write('Verified Phase 4 Workbench Charts (C1–C8 SVGs, 200-job window, no 重试次数/NaN, Chart-to-Agent & locate, zero job.approve).\n')
+
   // Alt+2 switches straight to the second visible header room in the active modular preset.
   const secondNavRoomId = await roomNav.locator('[data-room-id]').nth(1).getAttribute('data-room-id').catch(() => null)
   await page.locator('[data-muweave-workspace-root="true"]').first().click({ position: { x: 4, y: 4 } })
