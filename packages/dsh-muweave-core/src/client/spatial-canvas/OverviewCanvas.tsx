@@ -12,10 +12,14 @@ import type {
   SpatialCardTopology,
   SpatialRect,
 } from './types'
+import type { CanvasEdge, SpatialTopologyV2 } from './model'
 
 export interface OverviewCanvasProps<T = unknown> {
   items: readonly SpatialCanvasItem<T>[]
   topology: readonly SpatialCardTopology[]
+  topologyV2?: SpatialTopologyV2
+  edges?: readonly CanvasEdge[]
+  idToIndex?: ReadonlyMap<string, number>
   index: SpatialIndex
   camera: CameraState
   density: DensityGeometry
@@ -90,6 +94,9 @@ function resolveBadgeStyle(style: CSSStyleDeclaration | null, tone: MuweaveTone)
 export function OverviewCanvas<T = unknown>({
   items,
   topology,
+  topologyV2,
+  edges = [],
+  idToIndex,
   index,
   camera,
   density,
@@ -164,6 +171,75 @@ export function OverviewCanvas<T = unknown>({
     const zoom = camera.zoom
     const scaledRadius = density.cardRadiusPx * zoom
     const scaledRingOff = density.ringOffsetPx * zoom
+
+    if (edges.length > 0 && idToIndex) {
+      ctx.save()
+      ctx.strokeStyle = hairlineStroke
+      ctx.lineWidth = 1
+      const visibleSet = new Set(visibleIndices)
+      const drawEdge = (sourceIndex: number, targetIndex: number) => {
+        const source = index.getRect(sourceIndex)
+        const target = index.getRect(targetIndex)
+        if (!source || !target) return
+        ctx.beginPath()
+        ctx.moveTo(camera.panX + (source.x + source.width / 2) * zoom, camera.panY + (source.y + source.height / 2) * zoom)
+        ctx.lineTo(camera.panX + (target.x + target.width / 2) * zoom, camera.panY + (target.y + target.height / 2) * zoom)
+        ctx.stroke()
+      }
+      if (edges.length <= 2000) {
+        for (const edge of edges) {
+          const source = idToIndex.get(edge.from)
+          const target = idToIndex.get(edge.to)
+          if (source !== undefined && target !== undefined && (visibleSet.has(source) || visibleSet.has(target))) drawEdge(source, target)
+        }
+      } else {
+        const bundles = new Map<string, { sx: number; sy: number; tx: number; ty: number; count: number }>()
+        for (const edge of edges) {
+          const source = idToIndex.get(edge.from)
+          const target = idToIndex.get(edge.to)
+          if (source === undefined || target === undefined || (!visibleSet.has(source) && !visibleSet.has(target))) continue
+          const sr = index.getRect(source)
+          const tr = index.getRect(target)
+          if (!sr || !tr) continue
+          const sCell = `${Math.floor(sr.x / 800)}:${Math.floor(sr.y / 800)}`
+          const tCell = `${Math.floor(tr.x / 800)}:${Math.floor(tr.y / 800)}`
+          const key = `${sCell}->${tCell}`
+          const sx = sr.x + sr.width / 2
+          const sy = sr.y + sr.height / 2
+          const tx = tr.x + tr.width / 2
+          const ty = tr.y + tr.height / 2
+          const prior = bundles.get(key)
+          if (prior) {
+            const n = prior.count + 1
+            prior.sx = (prior.sx * prior.count + sx) / n
+            prior.sy = (prior.sy * prior.count + sy) / n
+            prior.tx = (prior.tx * prior.count + tx) / n
+            prior.ty = (prior.ty * prior.count + ty) / n
+            prior.count = n
+          } else {
+            bundles.set(key, { sx, sy, tx, ty, count: 1 })
+          }
+        }
+        ctx.beginPath()
+        for (const b of bundles.values()) {
+          ctx.moveTo(camera.panX + b.sx * zoom, camera.panY + b.sy * zoom)
+          ctx.lineTo(camera.panX + b.tx * zoom, camera.panY + b.ty * zoom)
+        }
+        ctx.stroke()
+      }
+      ctx.restore()
+    }
+
+    if (topologyV2?.frames?.length) {
+      ctx.save()
+      ctx.strokeStyle = hairlineStroke
+      ctx.lineWidth = 1
+      for (const frame of topologyV2.frames ?? []) {
+        const rect = frame.rectAt(density.gapPx)
+        ctx.strokeRect(camera.panX + rect.x * zoom, camera.panY + rect.y * zoom, rect.width * zoom, rect.height * zoom)
+      }
+      ctx.restore()
+    }
 
     for (let i = 0; i < visibleIndices.length; i += 1) {
       const idx = visibleIndices[i]!
@@ -244,6 +320,9 @@ export function OverviewCanvas<T = unknown>({
     viewportHeight,
     viewportWidth,
     visibleIndices,
+    edges,
+    idToIndex,
+    topologyV2,
   ])
 
   const hitTestEvent = (ev: MouseEvent<HTMLCanvasElement>): number | undefined => {

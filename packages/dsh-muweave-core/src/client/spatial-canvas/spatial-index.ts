@@ -1,5 +1,6 @@
 import { evalCardRect } from './layout'
 import type { SpatialBounds, SpatialCardTopology, SpatialRect } from './types'
+import type { SpatialTopologyV2 } from './model'
 
 export const SPATIAL_CHUNK_SIZE = 1024
 
@@ -14,17 +15,17 @@ export class SpatialIndex {
   private seenStamp = new Uint32Array(0)
   private stamp = 0
 
-  constructor(topos: readonly SpatialCardTopology[] = [], gapPx = 8, chunkSize = SPATIAL_CHUNK_SIZE) {
+  constructor(topos: readonly SpatialCardTopology[] | SpatialTopologyV2 = [], gapPx = 8, chunkSize = SPATIAL_CHUNK_SIZE) {
     this.chunkSize = chunkSize > 0 ? chunkSize : SPATIAL_CHUNK_SIZE
-    if (topos.length > 0) this.rebuild(topos, gapPx)
+    if ((Array.isArray(topos) ? topos.length : (topos as SpatialTopologyV2).count) > 0) this.rebuild(topos, gapPx)
   }
 
   get size(): number {
     return this.rects.length
   }
 
-  rebuild(topos: readonly SpatialCardTopology[], gapPx: number): void {
-    const n = topos.length
+  rebuild(topos: readonly SpatialCardTopology[] | SpatialTopologyV2, gapPx: number): void {
+    const n = Array.isArray(topos) ? topos.length : (topos as SpatialTopologyV2).count
     this.rects = new Array<SpatialRect>(n)
     this.chunks.clear()
     if (this.seenStamp.length < n) {
@@ -34,7 +35,7 @@ export class SpatialIndex {
 
     const cs = this.chunkSize
     for (let i = 0; i < n; i += 1) {
-      const rect = evalCardRect(topos[i]!, gapPx)
+      const rect = Array.isArray(topos) ? evalCardRect(topos[i]!, gapPx) : ((topos as SpatialTopologyV2).rectAt(i, gapPx) ?? { x: 0, y: 0, width: 0, height: 0 })
       this.rects[i] = rect
       const cx0 = Math.floor(rect.x / cs)
       const cx1 = Math.floor((rect.x + rect.width) / cs)
