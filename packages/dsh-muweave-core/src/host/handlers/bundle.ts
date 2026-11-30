@@ -58,6 +58,7 @@ export async function handleBundleAction(ctx: HostHandlerContext, action: string
       }
 
 
+
       case 'bundle.elements.list': {
         const ws = ctx.resolveWorkspace(payload.workspaceId)
         await common.readBundleManifestFromDisk(ws.dir)
@@ -364,6 +365,15 @@ export async function handleBundleAction(ctx: HostHandlerContext, action: string
             ...(subItem ? { subItem } : {}),
             ...(linkedShots.length > 0 ? { linkedShots } : {}),
             ...(fourAxes ? { fourAxes } : {}),
+            ...(() => {
+              const note = typeof elPayload.continuityNotes === 'string'
+                ? elPayload.continuityNotes
+                : typeof ctx.continuityBibles?.get === 'function'
+                  ? ctx.continuityBibles.get(ws.id)?.complianceDisclosure
+                  : undefined
+              const safe = typeof note === 'string' ? common.stripHostPaths(note).slice(0, 2048) : ''
+              return safe ? { continuityNotes: safe } : {}
+            })(),
           }
 
           const stripped = common.stripHostPaths(rawResolved)

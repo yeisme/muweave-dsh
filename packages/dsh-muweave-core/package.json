@@ -16,6 +16,7 @@
     "./client/styles/*": "./lib/client/styles/*.js",
     "./protocol": "./lib/protocol.js",
     "./projections": "./lib/projections.js",
+    "./tools": "./lib/tools.js",
     "./mcp": "./lib/mcp.js",
     "./package.json": "./package.json"
   },

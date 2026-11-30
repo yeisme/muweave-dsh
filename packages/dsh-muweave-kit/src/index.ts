@@ -7,6 +7,7 @@ import {
 } from '@yeisme/dsh-muweave-core'
 import { validateEikonaGenerationSpec } from '@yeisme/muweave-bundle'
 import { registerBotTools } from './bot-tools'
+import { TOOL_DEFINITION_MAP } from '@yeisme/dsh-muweave-core/tools'
 
 export const name = '@yeisme/dsh-muweave-kit'
 // Top-level inject stays empty so this module can run both at root (`role: 'host'`) AND inside
@@ -35,6 +36,7 @@ export const MUWEAVE_RUNTIME_SKILLS: readonly KitRuntimeSkillDef[] = [
       '3. Check workspace markers (`muweave-bundle doctor --json`) before invoking owner CLIs.',
       '4. For paid generation use only `muweave_capability_catalog` -> `muweave_capability_estimate` -> `muweave_job_request` -> `muweave_job_status`. The job waits for the user to approve in the 生成台 UI; never run owner generate commands (`eikona generate`, `sonora ... generate`) through bash and never claim a job was approved.',
       '5. When the user pastes `[MuWeaveRef uri=muweave://element/...]` lines or `muweave://element/...` URIs, resolve them directly via `muweave_ref_resolve` to inspect sanitized metadata, linked shots, and 4-axis readiness instead of asking the user to export local folders.',
+      '6. At a creative fork use `ask_user_question` with 2–4 structured options. Before changing a frozen master call `muweave_impact_preview`.',
     ].join('\n'),
   },
   {
@@ -48,7 +50,8 @@ export const MUWEAVE_RUNTIME_SKILLS: readonly KitRuntimeSkillDef[] = [
       '- Default live paid model: `openai/gpt-image-2.5-sunburst` on channel `noemi`.',
       '- Always pass `--quality high` and pixel `--size WxH` (e.g. `1152x2048 --aspect 9:16`). Never pass `--size 2k` or bare model names.',
       '- To generate images, estimate with `muweave_capability_estimate` (`eikona.image.generate`) then `muweave_job_request`; tell the user "等待用户在生成台批准". Do not call `eikona generate` from bash.',
-      '- After `eikona review packet` or `eikona assets handoff`, run `muweave-bundle sync --json` to refresh `.muweave/`.',
+      '- After `eikona review packet` or `eikona assets handoff`, run `muweave_bundle_sync` to refresh `.muweave/`.',
+      '- At a creative fork use `ask_user_question` with 2–4 structured options. Before changing a frozen master call `muweave_impact_preview`.',
       '- When the user shares `[MuWeaveRef uri=muweave://element/...]` candidate or master links from the spatial reference wall, call `muweave_ref_resolve` to recover canonical `sourceRef`, `sha256`, dimensions, and shot bindings without requesting local file exports.',
     ].join('\n'),
   },
@@ -74,7 +77,7 @@ export const MUWEAVE_RUNTIME_SKILLS: readonly KitRuntimeSkillDef[] = [
       '',
       '- Verify `.scaena/project.json` exists before running `scaena` commands so empty directories are never initialized.',
       '- Use `scaena storyboard table show <ref> --view summary --json --no-remote` and `--sort=ref_asc` on `asset list`.',
-      '- When given `[MuWeaveRef uri=muweave://element/...]` asset or shot links, call `muweave_ref_resolve` first to inspect 4-axis readiness (`scaenaAdmission`/`subjectFreeze`/`productionAcceptance`/`currentUsability`) and linked shots directly from `.muweave/`.',
+      '- When given `[MuWeaveRef uri=muweave://element/...]` asset or shot links, call `muweave_ref_resolve` first to inspect 4-axis readiness (`scaenaAdmission`/`subjectFreeze`/`productionAcceptance`/`currentUsability`) and linked shots directly from `.muweave/`. At a creative fork use `ask_user_question` with 2–4 structured options.',
     ].join('\n'),
   },
   {
@@ -152,13 +155,9 @@ export function apply(ctx: DshHostContextLike, config: MuweaveKitConfig = {}): v
     subCtx.effect?.(
       () =>
         toolsSvc.register({
-          name: 'muweave_sync_bundle',
+          name: 'muweave_bundle_sync',
           description: 'Synchronize bound Eikona, Auctra, Scaena, and .pi elements into the local .muweave/ materialized bundle.',
-          parameters: {
-            type: 'object',
-            properties: {},
-            additionalProperties: false,
-          },
+          parameters: TOOL_DEFINITION_MAP.get('muweave_bundle_sync')!.parameters,
           output: {
             schema: {
               type: 'object',
@@ -173,6 +172,9 @@ export function apply(ctx: DshHostContextLike, config: MuweaveKitConfig = {}): v
             render(v: { ok: boolean; revision: number; total: number }) {
               return `Synced .muweave/ bundle (revision ${v.revision}, total elements ${v.total})`
             },
+            presentationMeta(args: unknown, value: unknown) {
+              return TOOL_DEFINITION_MAP.get('muweave_bundle_sync')!.output.presentationMeta(args, value)
+            },
           },
           async execute() {
             const res = await service.handleRpcAction('bundle.sync', {})
@@ -181,7 +183,7 @@ export function apply(ctx: DshHostContextLike, config: MuweaveKitConfig = {}): v
             return { ok: true, revision: idx.revision, total: idx.counts.total }
           },
         }),
-      'muweave-kit: tool muweave_sync_bundle',
+      'muweave-kit: tool muweave_bundle_sync',
     )
 
     subCtx.effect?.(
@@ -230,7 +232,9 @@ export function apply(ctx: DshHostContextLike, config: MuweaveKitConfig = {}): v
     )
 
     const reg = (name: string, def: Record<string, unknown>, execute: (args: any) => Promise<unknown>): void => {
-      subCtx.effect?.(() => toolsSvc.register({ name, ...def, execute }), `muweave-kit: tool ${name}`)
+      const shared = TOOL_DEFINITION_MAP.get(name)
+      const merged = shared ? { ...def, description: `${shared.description}${def.description ? ` ${String(def.description)}` : ''}`, parameters: shared.parameters, output: { ...(def.output as Record<string, unknown> | undefined), presentationMeta: shared.output.presentationMeta } } : def
+      subCtx.effect?.(() => toolsSvc.register({ name, ...merged, execute }), `muweave-kit: tool ${name}`)
     }
     const NO_BASH = ' Approval only happens in the MuWeave 生成台 UI by the user; the agent cannot approve and must not try to run owner generate commands through bash.'
     const fail = (res: { error?: { code?: string; message?: string } }) => ({ ok: false, code: res.error?.code ?? 'error', message: res.error?.message ?? 'failed' })
@@ -283,12 +287,24 @@ export function apply(ctx: DshHostContextLike, config: MuweaveKitConfig = {}): v
       description: 'Create a generation job from an estimateId. The job is created in waiting_approval and nothing is submitted to the owner. Tell the user: 等待用户在生成台批准.' + NO_BASH,
       parameters: { type: 'object', properties: { estimateId: { type: 'string' } }, required: ['estimateId'], additionalProperties: false },
       output: { schema: { type: 'object' }, render: jsonOut },
-    }, async (args: { estimateId: string }) => {
-      const idempotencyKey = `agent-${createHash('sha256').update(String(args.estimateId)).digest('hex').slice(0, 24)}`
-      const res = await service.requestJobFromAgent({ estimateId: args.estimateId, idempotencyKey })
+    }, async (args: { estimateId: string; anchor?: Record<string, unknown> }) => {
+      const anchor = (args as any).anchor
+      const idempotencyKey = `agent-${createHash('sha256').update(JSON.stringify({ estimateId: args.estimateId, anchor: anchor ?? null })).digest('hex').slice(0, 24)}`
+      const prior = anchor ? await service.handleRpcAction('job.list', {}) : undefined
+      const parentJobId = prior?.ok ? (prior.data as any).jobs?.find((job: any) => JSON.stringify(job.anchor ?? null) === JSON.stringify(anchor))?.jobId : undefined
+      const res = await service.requestJobFromAgent({ estimateId: args.estimateId, idempotencyKey, ...(parentJobId ? { requester: { parentJobId } } as any : {}) } as any)
       if (!res.ok) return fail(res as never)
       const j = res.data as Record<string, any>
       return { ok: true, jobId: j.jobId, status: j.status, message: '等待用户在生成台批准' }
+    })
+
+    reg('muweave_drama_qc_report', {
+      description: 'Run the read-only drama QC report.',
+      parameters: { type: 'object', properties: { workspaceId: { type: 'string' }, episodeRef: { type: 'string' } }, additionalProperties: false },
+      output: { schema: { type: 'object' }, render: jsonOut },
+    }, async (args: { workspaceId?: string; episodeRef?: string }) => {
+      const res = await service.handleRpcAction('drama.qc.report', args)
+      return res.ok ? { ok: true, ...(res.data as Record<string, unknown>) } : fail(res as never)
     })
 
     reg('muweave_job_status', {
@@ -375,20 +391,17 @@ export function apply(ctx: DshHostContextLike, config: MuweaveKitConfig = {}): v
 
     reg('muweave_drama_shots_list', {
       description: 'List storyboard shots with director review status and 6-track media readiness. Optional filters: sceneRef, status, missing role.',
-      parameters: {
-        type: 'object',
-        properties: {
-          sceneRef: { type: 'string', description: 'Filter by sceneRef, e.g. scene:ep01:s01' },
-          status: { type: 'string', description: 'Filter by review status (draft|in_review|needs_revision|approved|locked)' },
-          missing: { type: 'string', description: 'Filter shots missing a media role (keyframe|reference|video|voice|music|sfx)' },
-        },
-        additionalProperties: false,
-      },
+      parameters: TOOL_DEFINITION_MAP.get('muweave_drama_shots_list')!.parameters,
       output: { schema: { type: 'object' }, render: jsonOut },
-    }, async (args: { sceneRef?: string; status?: string; missing?: string }) => {
+    }, async (args: { workspaceId?: string; sceneRef?: string; episodeRef?: string; reviewStatus?: string; missingRole?: string; status?: string; missing?: string }) => {
+      const reviewStatus = args.reviewStatus ?? args.status
+      const missingRole = args.missingRole ?? args.missing
+      const scope = {
+        ...(typeof args.workspaceId === 'string' ? { workspaceId: args.workspaceId } : {}),
+      }
       const [tablesRes, reviewsRes] = await Promise.all([
-        service.handleRpcAction('bundle.elements.list', { kind: 'drama.storyboard_table' }),
-        service.handleRpcAction('drama.shot.review.list', {}),
+        service.handleRpcAction('bundle.elements.list', { ...scope, kind: 'drama.storyboard_table', ...(typeof args.episodeRef === 'string' ? { episodeRef: args.episodeRef } : {}) }),
+        service.handleRpcAction('drama.shot.review.list', scope),
       ])
       if (!tablesRes.ok) return fail(tablesRes as never)
       const reviewsMap = new Map<string, { status: string; note?: string }>()
@@ -406,19 +419,19 @@ export function apply(ctx: DshHostContextLike, config: MuweaveKitConfig = {}): v
           const shotRef = String(row.shotRef ?? '')
           const sceneRef = String(row.sceneRef ?? '')
           const review = reviewsMap.get(shotRef)
-          const reviewStatus = review?.status ?? 'draft'
+          const actualReviewStatus = review?.status ?? 'draft'
           const linked = Array.isArray(row.linkedMedia) ? (row.linkedMedia as Array<{ role?: string }>) : []
           const linkedRoles = [...new Set(linked.map((m) => String(m.role ?? '')).filter(Boolean))]
           const missingRoles = ALL_MEDIA_ROLES.filter((role) => !linkedRoles.includes(role))
           if (args.sceneRef && sceneRef !== args.sceneRef) continue
-          if (args.status && reviewStatus !== args.status) continue
-          if (args.missing && !missingRoles.includes(args.missing as (typeof ALL_MEDIA_ROLES)[number])) continue
+          if (reviewStatus && actualReviewStatus !== reviewStatus) continue
+          if (missingRole && !missingRoles.includes(missingRole as (typeof ALL_MEDIA_ROLES)[number])) continue
           shots.push({
             shotRef,
             sceneRef,
             order: Number(row.order ?? 0),
             plannedDurationMs: Math.round(Number(row.plannedDurationMicros ?? 0) / 1000),
-            reviewStatus,
+            reviewStatus: actualReviewStatus,
             ...(review?.note ? { reviewNote: review.note } : {}),
             linkedRoles,
             missingRoles,
@@ -430,41 +443,20 @@ export function apply(ctx: DshHostContextLike, config: MuweaveKitConfig = {}): v
 
     reg('muweave_drama_review_set', {
       description: 'Update director review status, note, or tags for one storyboard shot. Local, reversible, spends nothing.',
-      parameters: {
-        type: 'object',
-        properties: {
-          shotRef: { type: 'string', description: 'Shot ref, e.g. shot:ep01:s01:01' },
-          status: { type: 'string', description: 'draft | in_review | needs_revision | approved | locked' },
-          note: { type: 'string', description: 'Optional director review note' },
-          tags: { type: 'array', items: { type: 'string' }, description: 'Optional quick review tags' },
-          expectedRevision: { type: 'number', description: 'Optional optimistic lock revision' },
-        },
-        required: ['shotRef', 'status'],
-        additionalProperties: false,
-      },
+      parameters: TOOL_DEFINITION_MAP.get('muweave_drama_review_set')!.parameters,
       output: { schema: { type: 'object' }, render: jsonOut },
-    }, async (args: { shotRef: string; status: string; note?: string; tags?: string[]; expectedRevision?: number }) => {
+    }, async (args: { workspaceId?: string; shotRef: string; sceneRef?: string; episodeRef?: string; status: string; note?: string; tags?: string[]; expectedRevision?: number }) => {
       const res = await service.handleRpcAction('drama.shot.review.set', { ...args })
       if (!res.ok) return fail(res as never)
-      const record = (res.data as { record?: Record<string, unknown> }).record
-      return { ok: true, record }
+      const review = (res.data as { review?: Record<string, unknown> }).review
+      return { ok: true, review }
     })
 
     reg('muweave_drama_export', {
       description: 'Export a sanitized rough-cut package (cut_manifest_v1, cmx3600_edl, or shotlist_csv) with zero host paths or credentials.',
-      parameters: {
-        type: 'object',
-        properties: {
-          format: { type: 'string', description: 'cut_manifest_v1 | cmx3600_edl | shotlist_csv' },
-          fps: { type: 'number', description: '24 | 25 | 30' },
-          aspectRatio: { type: 'string', description: 'e.g. 9:16 or 16:9' },
-          episodeRef: { type: 'string', description: 'Optional episode ref' },
-        },
-        required: ['format'],
-        additionalProperties: false,
-      },
+      parameters: TOOL_DEFINITION_MAP.get('muweave_drama_export')!.parameters,
       output: { schema: { type: 'object' }, render: jsonOut },
-    }, async (args: { format: string; fps?: number; aspectRatio?: string; episodeRef?: string }) => {
+    }, async (args: { workspaceId?: string; format: string; fps?: number; aspectRatio?: string; episodeRef?: string }) => {
       const res = await service.handleRpcAction('drama.export.manifest', { ...args })
       if (!res.ok) return fail(res as never)
       const exp = res.data as Record<string, unknown>

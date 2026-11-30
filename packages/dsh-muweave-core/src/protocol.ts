@@ -187,6 +187,13 @@ export const RPC_ACTIONS = [
   'adapter.custom.save',
   'adapter.custom.remove',
   'adapter.custom.test',
+  'guided.eligibility',
+  'guided.projection',
+  'guided.checkup',
+  'impact.preview',
+  'vault.overlay.get',
+  'vault.batch.apply',
+  'vault.batch.undo',
 ] as const
 
 export const RETIRED_RPC_ACTIONS = [
@@ -231,6 +238,16 @@ export interface RpcErrorShape {
   operationRef?: string
   details?: Record<string, unknown>
 }
+
+export const MUWEAVE_ERROR_CODES = {
+  notBound: 'muweave/not_bound',
+  revisionConflict: 'muweave/revision_conflict',
+  undoConflict: 'muweave/undo_conflict',
+  notUndoable: 'muweave/not_undoable',
+  workspaceUnknown: 'muweave/workspace_unknown',
+  batchLimitExceeded: 'muweave/batch_limit_exceeded',
+  refNotFound: 'muweave/ref_not_found',
+} as const
 
 export type RpcEnvelope<T = unknown> =
   | { ok: true; generation: number; hostInstanceId?: string; data: T }
@@ -817,6 +834,8 @@ export interface ResolvedAgentRefV1 {
   mediaBlobs?: MuweaveMediaBlobRefV1[]
   subItem?: ResolvedAgentRefSubItemV1
   linkedShots?: string[]
+  /** Sanitized continuity note for the resolved asset, capped by the host at 2 KiB. */
+  continuityNotes?: string
   fourAxes?: {
     scaenaAdmission: string
     subjectFreeze: string

@@ -40,6 +40,7 @@ export const CORE_SUBPATHS = Object.freeze({
   '@yeisme/dsh-muweave-core/client': './packages/dsh-muweave-core/src/client/index.tsx',
   '@yeisme/dsh-muweave-core/protocol': './packages/dsh-muweave-core/src/protocol.ts',
   '@yeisme/dsh-muweave-core/projections': './packages/dsh-muweave-core/src/projections/index.ts',
+  '@yeisme/dsh-muweave-core/tools': './packages/dsh-muweave-core/src/tools/index.ts',
   '@yeisme/dsh-muweave-core': './packages/dsh-muweave-core/src/index.ts',
 })
 

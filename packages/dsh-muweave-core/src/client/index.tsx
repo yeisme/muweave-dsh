@@ -49,6 +49,7 @@ import {
 } from './theater/registry'
 import { TheaterCompanion, TheaterHeaderAction, TheaterPage, useTheaterRooms } from './theater/TheaterPage'
 import { WorkspaceShell, type CreatorPaneSpec, type CreatorStageTabSpec, type StageSplitMode } from './workspace-shell'
+export { publishMuweaveDataChanged, subscribeMuweaveDataChanged, type MuweaveDataChangedDetail } from './data-events'
 
 export type DshDisposer = () => void | Promise<void>
 

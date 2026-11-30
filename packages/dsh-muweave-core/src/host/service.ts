@@ -59,6 +59,9 @@ import {
   type WorkspaceTabsSaveInputV1,
   type HostInfoResultV1,
 } from '../protocol'
+import { buildProductionIndex, type ProductionIndex, type ImpactTarget, type VaultOp, type VaultOverlayV1 } from '../projections'
+import { VaultOverlayStore, VaultOverlayStoreError } from '../vault-overlay-store'
+import { VaultLedgerStore, VaultLedgerStoreError } from '../vault-ledger-store'
 import { CapabilityService } from '../capabilities/service'
 import {
   CUSTOM_ADAPTER_PRESETS,
@@ -94,6 +97,9 @@ import { handleCanvasAction } from './handlers/canvas'
 import { handleTabsAction } from './handlers/tabs'
 import { handleBotAction } from './handlers/bot'
 import { handleHostInfoAction } from './handlers/host-info'
+import { handleGuidedAction } from './handlers/guided'
+import { handleImpactAction } from './handlers/impact'
+import { handleVaultAction } from './handlers/vault'
 
 export interface DshRequestLike {
   method?: string
@@ -440,6 +446,9 @@ export class CreatorHostService {
   private readonly workspaceTabs: WorkspaceTabsStore
   /** Infinite canvas board nodes & edges. */
   private readonly canvasBoards: CanvasBoardStore
+  readonly vaultOverlay: VaultOverlayStore
+  readonly vaultLedger: VaultLedgerStore
+  private productionIndexCache?: { key: string; index: ProductionIndex }
 
   constructor(options: CreatorHostServiceOptions = {}) {
     this.runner = options.runner ?? defaultCliRunner
@@ -463,6 +472,8 @@ export class CreatorHostService {
     this.continuityBibles = new ContinuityBibleStore(this.pluginDataDir)
     this.workspaceTabs = new WorkspaceTabsStore(this.pluginDataDir)
     this.canvasBoards = new CanvasBoardStore(this.pluginDataDir)
+    this.vaultOverlay = new VaultOverlayStore(this.pluginDataDir)
+    this.vaultLedger = new VaultLedgerStore(this.pluginDataDir)
     this.restorePersistedLedgerSync()
     this.capabilities = new CapabilityService({
       pluginDataDir: this.pluginDataDir,
@@ -486,8 +497,11 @@ export class CreatorHostService {
   }
 
   /** Agent tools call this directly; it creates a waiting_approval job and has no approve counterpart. */
-  requestJobFromAgent(input: { estimateId: string; idempotencyKey: string; workspaceId?: string }): Promise<RpcEnvelope<JobRecordV1>> {
-    return this.capabilities.requestJobFromAgent(input).then((env) => stampHost(env, this.hostInstanceId))
+  requestJobFromAgent(input: { estimateId: string; idempotencyKey: string; workspaceId?: string; requester?: { parentJobId?: string } }): Promise<RpcEnvelope<JobRecordV1>> {
+    return this.capabilities.request({ ...input, requestedBy: 'agent' }).then((job) => stampHost(rpcOk(this.generation, job), this.hostInstanceId)).catch((err) => {
+      const message = err instanceof Error ? err.message : 'Job request failed'
+      return stampHost(rpcFail(this.generation, 'capability/request_failed', message, { retryable: false }), this.hostInstanceId)
+    })
   }
 
   /** Stops the job poller; safe to call more than once. */
@@ -502,6 +516,27 @@ export class CreatorHostService {
 
   markStaleServiceDetected(): void {
     this.staleServiceDetected = true
+  }
+
+  async getProductionIndex(workspaceId?: string): Promise<ProductionIndex> {
+    const ws = this.resolveWorkspace(workspaceId)
+    const manifest = await readBundleManifestFromDisk(ws.dir)
+    const bundleIndex = await readBundleIndexFromDisk(ws.dir)
+    const elements = []
+    for (const summary of bundleIndex.elements) elements.push(await readElementFromDisk(ws.dir, summary.elementId))
+    const overlay = this.vaultOverlay.get(bundleIndex.projectId)
+    const jobs = this.capabilities.engine.list(ws.id)
+    const ledgerRevision = this.vaultLedger.list().map((batch) => `${batch.batchId}:${batch.state}:${batch.createdAt}`).join('|')
+    const key = `${bundleIndex.revision}:${ledgerRevision}:${overlay.revision}`
+    if (this.productionIndexCache?.key === key) return this.productionIndexCache.index
+    const index = buildProductionIndex({
+      bundle: { bound: true, index: bundleIndex, elements, manifest },
+      jobs,
+      bible: this.continuityBibles.get(ws.id),
+      overlay,
+    })
+    this.productionIndexCache = { key, index }
+    return index
   }
 
   private restorePersistedLedgerSync(): void {
@@ -836,6 +871,9 @@ export class CreatorHostService {
           ...(err.details ? { details: err.details } : {}),
         }), this.hostInstanceId)
       }
+      if (err instanceof VaultOverlayStoreError || err instanceof VaultLedgerStoreError) {
+        return stampHost(rpcFail(this.generation, err.code, err.message, { retryable: false, ...(err instanceof VaultOverlayStoreError && err.details ? { details: err.details } : {}) }), this.hostInstanceId)
+      }
       throw err
     }
   }
@@ -1024,6 +1062,9 @@ export class CreatorHostService {
   private async dispatchRpcAction(action: string, payload: Record<string, unknown>): Promise<RpcEnvelope<unknown>> {
     if (isRetiredRpcAction(action)) return rpcFail(this.generation, 'muweave/action_retired', 'Action retired in v11', { retryable: false, details: { retiredIn: 'v11', action } })
     if (action === 'host.info') return (await handleHostInfoAction(this as any, action))!
+    if (action.startsWith('guided.')) return (await handleGuidedAction(this as any, action, payload))!
+    if (action.startsWith('impact.')) return (await handleImpactAction(this as any, action, payload))!
+    if (action.startsWith('vault.')) return (await handleVaultAction(this as any, action, payload))!
     if (this.capabilities.isCapabilityAction(action)) return this.capabilities.handle(action, payload)
     if (this.botTask.isBotTaskAction(action)) return (await handleBotAction(this as any, action, payload))!
     const ctx = this as any
