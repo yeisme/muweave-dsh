@@ -55,6 +55,9 @@ import {
 import { computeViewportOverscanPx, resolveLodLevel } from './lod'
 import { getSharedSpatialMediaQueue } from './media-queue'
 import { OverviewCanvas } from './OverviewCanvas'
+import { EdgesLayer } from './edges-layer'
+import { radialLayoutEngine } from './engines/radial'
+import { normalizeCanvasNode, type CanvasNode, type SpatialTopologyV2 } from './model'
 import { SpatialIndex } from './spatial-index'
 import type {
   CameraState,
@@ -114,6 +117,15 @@ interface DragBindDraft {
   active: boolean
   itemIds: string[]
   hoveredTargetId: string | null
+}
+
+interface NodeDragDraft {
+  pointerId: number
+  nodeId: string
+  index: number
+  startX: number
+  startY: number
+  moved: boolean
 }
 
 interface PanDragDraft {
@@ -179,7 +191,7 @@ function findDropTargetAtPoint(
  * Dock with keyboard parity, and fail-closed Agent Reference export (`Copy link for agents` & `@`).
  */
 export function SpatialCanvas<T = unknown>({
-  items,
+  items: rawItems,
   rpc,
   t,
   storageKey,
@@ -203,7 +215,13 @@ export function SpatialCanvas<T = unknown>({
   renderHeroDetail,
   extraToolbarActions,
   emptyLabel,
+  engine,
+  topologyV2: providedTopologyV2,
+  edges = [],
+  renderFrameHeader,
+  onNodeDragEnd,
 }: SpatialCanvasProps<T>) {
+  const items = rawItems as readonly SpatialCanvasItem<T>[]
   const isEn = t('langCode') === 'en'
   const reducedMotion = usePrefersReducedMotion()
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -231,6 +249,7 @@ export function SpatialCanvas<T = unknown>({
   const [heroRestoreEl, setHeroRestoreEl] = useState<HTMLElement | null>(null)
   const [marquee, setMarquee] = useState<MarqueeDraft | null>(null)
   const [dragBind, setDragBind] = useState<DragBindDraft | null>(null)
+  const [nodeDrag, setNodeDrag] = useState<NodeDragDraft | null>(null)
   const [copyFeedback, setCopyFeedback] = useState<CopyFeedbackState | null>(null)
   const [isPanning, setIsPanning] = useState(false)
   const [spacePressed, setSpacePressed] = useState(false)
@@ -260,6 +279,11 @@ export function SpatialCanvas<T = unknown>({
 
   // Layout topology & spatial index
   const topology = useMemo(() => buildRadialTopology(items, SPATIAL_CARD_BASE_WIDTH), [items])
+  const topologyV2 = useMemo<SpatialTopologyV2>(() => {
+    if (providedTopologyV2) return providedTopologyV2
+    const nodes = items.map((item) => normalizeCanvasNode(item as SpatialCanvasItem<T> & Partial<CanvasNode<T>>))
+    return (engine ?? radialLayoutEngine).build(nodes, { cardWidth: SPATIAL_CARD_BASE_WIDTH })
+  }, [engine, items, providedTopologyV2])
   const topoById = useMemo(() => {
     const map = new Map<string, number>()
     for (let i = 0; i < topology.length; i += 1) {
@@ -267,8 +291,8 @@ export function SpatialCanvas<T = unknown>({
     }
     return map
   }, [topology])
-  const spatialIndex = useMemo(() => new SpatialIndex(topology, gapPx), [topology, gapPx])
-  const contentBounds = useMemo(() => computeContentBounds(topology, gapPx), [topology, gapPx])
+  const spatialIndex = useMemo(() => new SpatialIndex(topologyV2, gapPx), [gapPx, topologyV2])
+  const contentBounds = useMemo(() => topologyV2.boundsAt(gapPx), [gapPx, topologyV2])
   const density = useMemo(
     () => computeDensityMetrics(gapPx, mode === 'infinite' ? camera.zoom : 1),
     [gapPx, mode, camera.zoom],
@@ -409,9 +433,8 @@ export function SpatialCanvas<T = unknown>({
         const centerWorld = screenToWorld(cur, width / 2, height / 2)
         const hitIdx = spatialIndex.queryPoint(centerWorld.x, centerWorld.y)
         if (hitIdx !== undefined) {
-          const topo = topology[hitIdx]!
-          const beforeRect = evalCardRect(topo, prevGap)
-          const afterRect = evalCardRect(topo, nextGap)
+          const beforeRect = topologyV2.rectAt(hitIdx, prevGap) ?? evalCardRect(topology[hitIdx]!, prevGap)
+          const afterRect = topologyV2.rectAt(hitIdx, nextGap) ?? evalCardRect(topology[hitIdx]!, nextGap)
           const adjusted = adjustCameraForGapChange(cur, beforeRect, afterRect)
           cameraRef.current = adjusted
           setCamera(adjusted)
@@ -420,7 +443,7 @@ export function SpatialCanvas<T = unknown>({
       gapRef.current = nextGap
       setGapPxState(nextGap)
     },
-    [spatialIndex, topology],
+    [spatialIndex, topology, topologyV2],
   )
 
   /** Dual-semantic `mod+0` reset: selected -> fly to selection bbox; none -> fly to origin (0,0) zoom=1. */
@@ -428,7 +451,11 @@ export function SpatialCanvas<T = unknown>({
     (overrideSelectedIds?: ReadonlySet<string>) => {
       const activeSel = overrideSelectedIds ?? selectedIdsRef.current
       const { width, height } = viewportSizeRef.current
-      const selBounds = computeSelectionBounds(topology, activeSel, gapRef.current)
+      let selBounds: ReturnType<typeof computeSelectionBounds>
+      const selectedRects = Array.from(activeSel).map((id) => { const idx = topoById.get(id); return idx === undefined ? undefined : spatialIndex.getRect(idx) }).filter((rect): rect is SpatialRect => Boolean(rect))
+      if (selectedRects.length) {
+        const minX = Math.min(...selectedRects.map((rect) => rect.x)); const minY = Math.min(...selectedRects.map((rect) => rect.y)); const maxX = Math.max(...selectedRects.map((rect) => rect.x + rect.width)); const maxY = Math.max(...selectedRects.map((rect) => rect.y + rect.height)); selBounds = { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY }
+      } else selBounds = computeSelectionBounds(topology, activeSel, gapRef.current)
       const target = computeModZeroTarget({
         viewportWidth: width,
         viewportHeight: height,
@@ -437,7 +464,7 @@ export function SpatialCanvas<T = unknown>({
       })
       animateCameraTo(target)
     },
-    [animateCameraTo, topology],
+    [animateCameraTo, spatialIndex, topoById, topology],
   )
 
   // Reverse focus from @ chip / Workbench jump
@@ -612,7 +639,7 @@ export function SpatialCanvas<T = unknown>({
   // Selection helpers
   const selectedItems = useMemo(() => {
     if (selectedIds.size === 0) return [] as SpatialCanvasItem<T>[]
-    return items.filter((it) => selectedIds.has(it.id))
+    return items.filter((it) => selectedIds.has(it.id) && Boolean(it.agentRef))
   }, [items, selectedIds])
 
   const selectItem = useCallback(
@@ -687,9 +714,12 @@ export function SpatialCanvas<T = unknown>({
   // Copy Agent Links & Stage to Agent actions
   const handleCopyAgentLinks = useCallback(
     async (targetItems: readonly SpatialCanvasItem<T>[], copyMode: AgentLinkCopyMode = 'structured') => {
-      if (targetItems.length === 0) return
+      const refs = targetItems
+        .map((it) => it.agentRef)
+        .filter((ref): ref is NonNullable<SpatialCanvasItem<T>['agentRef']> => Boolean(ref))
+      if (refs.length === 0) return
       const res = await copyAgentLinks(
-        targetItems.map((it) => it.agentRef),
+        refs,
         { mode: copyMode, projectId, revision },
       )
       if (!res.ok) {
@@ -736,12 +766,13 @@ export function SpatialCanvas<T = unknown>({
 
   const handleStageToAgent = useCallback(
     (targetItems: readonly SpatialCanvasItem<T>[]) => {
-      if (targetItems.length === 0) return
+      const refItems = targetItems.filter((it) => Boolean(it.agentRef))
+      if (refItems.length === 0) return
       if (onStageToAgent) {
-        onStageToAgent(targetItems)
+        onStageToAgent(refItems)
       } else {
         stageAgentRefsToFloatingAgent(
-          targetItems.map((it) => it.agentRef),
+          refItems.map((it) => it.agentRef),
           { lang: isEn ? 'en' : 'zh' },
         )
       }
@@ -811,9 +842,16 @@ export function SpatialCanvas<T = unknown>({
 
   // Card pointer down -> initiate potential drag-to-bind (>6px threshold)
   const handleCardPointerDown = (itemId: string, ev: ReactPointerEvent<HTMLElement>) => {
-    if (ev.button !== 0 || spaceDownRef.current || dropTargets.length === 0) return
+    if (ev.button !== 0 || spaceDownRef.current) return
     const targetEl = ev.target instanceof Element ? ev.target : null
     if (targetEl?.closest('button, input, a')) return
+    const itemIndex = topoById.get(itemId)
+    const itemNode = itemIndex === undefined ? undefined : (items[itemIndex] as SpatialCanvasItem<T> & Partial<CanvasNode<T>>)
+    if (onNodeDragEnd && itemIndex !== undefined && (mode === 'infinite' || Boolean(itemNode?.pinned))) {
+      setNodeDrag({ pointerId: ev.pointerId, nodeId: itemId, index: itemIndex, startX: ev.clientX, startY: ev.clientY, moved: false })
+      return
+    }
+    if (dropTargets.length === 0) return
     const draggedIds = selectedIdsRef.current.has(itemId)
       ? Array.from(selectedIdsRef.current)
       : [itemId]
@@ -831,7 +869,7 @@ export function SpatialCanvas<T = unknown>({
 
   // Global pointermove / pointerup listeners for Pan, Marquee, and Drag-to-Bind
   useEffect(() => {
-    if (!isPanning && !marquee && !dragBind) return undefined
+    if (!isPanning && !marquee && !dragBind && !nodeDrag) return undefined
 
     const onMove = (ev: PointerEvent) => {
       if (panDragRef.current) {
@@ -884,6 +922,11 @@ export function SpatialCanvas<T = unknown>({
             : null,
         )
       }
+
+      if (nodeDrag) {
+        const moved = nodeDrag.moved || Math.hypot(ev.clientX - nodeDrag.startX, ev.clientY - nodeDrag.startY) > 3
+        setNodeDrag((prev) => (prev ? { ...prev, moved } : null))
+      }
     }
 
     const onUp = (ev: PointerEvent) => {
@@ -915,6 +958,19 @@ export function SpatialCanvas<T = unknown>({
           }
         }
       }
+
+      if (nodeDrag) {
+        const current = nodeDrag
+        setNodeDrag(null)
+        if (current.moved && onNodeDragEnd) {
+          const rect = spatialIndex.getRect(current.index)
+          if (rect) {
+            const dx = (ev.clientX - current.startX) / Math.max(0.001, cameraRef.current.zoom)
+            const dy = (ev.clientY - current.startY) / Math.max(0.001, cameraRef.current.zoom)
+            onNodeDragEnd(current.nodeId, { ...rect, x: rect.x + dx, y: rect.y + dy })
+          }
+        }
+      }
     }
 
     window.addEventListener('pointermove', onMove)
@@ -928,6 +984,7 @@ export function SpatialCanvas<T = unknown>({
   }, [
     contentBounds,
     dragBind,
+    nodeDrag,
     dropTargets,
     handleBindToTarget,
     isPanning,
@@ -935,6 +992,7 @@ export function SpatialCanvas<T = unknown>({
     marquee,
     onSelectionChange,
     spatialIndex,
+    onNodeDragEnd,
     triggerSpringReboundIfNeeded,
   ])
 
@@ -967,6 +1025,10 @@ export function SpatialCanvas<T = unknown>({
   }
 
   const renderCardMedia = (item: SpatialCanvasItem<T>) => {
+    const canvasNode = item as SpatialCanvasItem<T> & Partial<CanvasNode<T>>
+    if (canvasNode.kind === 'note') {
+      return <div className="mw-sc-note-body">{canvasNode.noteText ?? item.title}</div>
+    }
     const url = item.sha256 ? mediaQueue.getUrlSync(item.sha256) : undefined
     if (url) {
       return <img className="mw-sc-card-img" src={url} alt={item.title} loading="lazy" draggable={false} />
@@ -1125,6 +1187,9 @@ export function SpatialCanvas<T = unknown>({
             <OverviewCanvas
               items={items}
               topology={topology}
+              topologyV2={topologyV2}
+              edges={edges}
+              idToIndex={topoById}
               index={spatialIndex}
               camera={camera}
               density={density}
@@ -1152,9 +1217,22 @@ export function SpatialCanvas<T = unknown>({
                 '--mw-sc-zoom': String(camera.zoom),
               } as CSSProperties}
             >
+              {(topologyV2.frames ?? []).map((frame) => {
+                const rect = frame.rectAt(gapPx)
+                return (
+                  <div
+                    key={frame.id}
+                    className="mw-sc-frame"
+                    style={{ '--mw-sc-x': pxToRem(rect.x), '--mw-sc-y': pxToRem(rect.y), '--mw-sc-w': pxToRem(rect.width), '--mw-sc-h': pxToRem(rect.height) } as CSSProperties}
+                  >
+                    {renderFrameHeader ? <div className="mw-sc-frame-head">{renderFrameHeader(frame)}</div> : null}
+                  </div>
+                )
+              })}
+              {edges.length > 0 ? <EdgesLayer edges={edges} idToIndex={topoById} index={spatialIndex} visibleSet={new Set(visibleIndices)} /> : null}
               {visibleIndices.map((idx) => {
                 const item = items[idx]!
-                const rect = spatialIndex.getRect(idx) ?? evalCardRect(topology[idx]!, gapPx)
+                const rect = spatialIndex.getRect(idx) ?? topologyV2.rectAt(idx, gapPx) ?? evalCardRect(topology[idx]!, gapPx)
                 const selected = selectedIds.has(item.id)
                 const tone = resolveSafeOklchTone(item.dominantTone, item.id)
                 const stacked = (item.stackCount ?? 1) > 1

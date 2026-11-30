@@ -1,5 +1,45 @@
 export const SPATIAL_CSS = `
 
+.mw-sc-edges {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.mw-sc-edge {
+  stroke: var(--mw-line-strong);
+  stroke-width: 0.0625rem;
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+
+.mw-sc-frame {
+  position: absolute;
+  border: 0.0625rem solid var(--mw-line);
+  border-radius: var(--mw-r-xl);
+  background: var(--mw-fill-1);
+  pointer-events: none;
+  left: var(--mw-sc-x);
+  top: var(--mw-sc-y);
+  width: var(--mw-sc-w);
+  height: var(--mw-sc-h);
+}
+
+.mw-sc-frame-head {
+  color: var(--mw-label-2);
+  font-size: 0.75rem;
+  padding: var(--mw-s-1) var(--mw-s-2);
+}
+
+.mw-sc-note-body {
+  padding: var(--mw-s-2);
+  color: var(--mw-label);
+  white-space: pre-wrap;
+}
+
 
 /* ---------- Spatial Reference Canvas & Hero Zoom Portal (v10) ---------- */
 

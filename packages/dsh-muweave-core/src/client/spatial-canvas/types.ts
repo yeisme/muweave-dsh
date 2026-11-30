@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import type { MuweaveAgentRefV1, MuweaveOklchToneV1 } from '@yeisme/muweave-bundle/consumer'
 import type { MuweaveTone, MuweaveTranslator } from '../i18n'
 import type { MuweaveRpcClient } from '../rpc-client'
+import type { CanvasEdge, CanvasNode, SpatialTopologyV2 } from './model'
 
 export type SpatialLayoutMode = 'waterfall' | 'infinite'
 export type SpatialLodLevel = 'detail' | 'overview'
@@ -97,7 +98,7 @@ export interface SpatialHeroDetailContext {
 }
 
 export interface SpatialCanvasProps<T = unknown> {
-  items: readonly SpatialCanvasItem<T>[]
+  items: readonly (SpatialCanvasItem<T> | CanvasNode<T>)[]
   rpc: MuweaveRpcClient
   t: MuweaveTranslator
   /** LocalStorage key for viewport preference persistence (never stores media tokens or secrets). */
@@ -124,4 +125,10 @@ export interface SpatialCanvasProps<T = unknown> {
   renderHeroDetail?: (item: SpatialCanvasItem<T>, ctx: SpatialHeroDetailContext) => ReactNode
   extraToolbarActions?: ReactNode
   emptyLabel?: string
+  engine?: import('./model').SpatialLayoutEngine
+  topologyV2?: SpatialTopologyV2
+  edges?: readonly CanvasEdge[]
+  onBatchEstimate?: (ids: readonly string[]) => void | Promise<void>
+  renderFrameHeader?: (frame: import('./model').SpatialFrameTopology) => ReactNode
+  onNodeDragEnd?: (nodeId: string, nextRect: SpatialRect) => void
 }
