@@ -319,12 +319,12 @@ export function StageWorkbench({
         <div className="mw-stage-empty" data-stage-region="L1" data-stage-empty="true">
           <EmptyState>
             {en ? 'Nothing produced in this stage yet.' : '本阶段还没有产物'}
-            {stage === 'sound' ? (
+          {stage === 'handoff' ? (
               <small>{en ? 'No owner produces sound elements yet; this stage lights up once one does.' : '还没有 owner 产出声音元件，接入数据后这一阶段才会亮起。'}</small>
             ) : null}
           </EmptyState>
           {/* Sound has no owner to collect from, so a sync there would promise something it cannot do. */}
-          {onSync && stage !== 'sound' ? (
+          {onSync && stage !== 'handoff' ? (
             <button type="button" className="mw-dsh-btn" data-size="sm" data-stage-sync="true" onClick={onSync}>
               <Icon name="sync" />
               {en ? 'Go sync' : '去同步'}

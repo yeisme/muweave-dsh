@@ -12,6 +12,7 @@ import {
   PillButton,
   RoomHero,
   WorkspaceShell,
+  openTheater,
   registerMuweaveCreatorPlugin,
   statusLabel,
   statusTone,
@@ -981,4 +982,6 @@ export function apply(ctx: DshClientContextLike): void {
     CompanionComponent: ScheduleCompanionPane,
     styleChunks: [SCHEDULE_CSS_CHUNK],
   })
+  const MoreAction = () => <button type="button" className="mw-dsh-btn" data-muweave-more="true" onClick={() => openTheater(ctx.layout, { roomId: 'muweave-schedule' })}>更多</button>
+  ctx.effect(() => ctx.slots.inject('conversation.session.header.views.actions', () => ctx.slots.register({ name: 'conversation.session.header.views.actions', id: 'muweave.more', locale: SCHEDULE_LOCALE_NS }, MoreAction)), 'muweave-schedule: more action')
 }

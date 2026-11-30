@@ -16,6 +16,7 @@ import {
   type CapabilityInputFieldV1,
   type CapabilityStage,
   type JobRecordV1,
+  type ProductionAnchorV1,
 } from '../protocol'
 import { PillButton } from './editorial'
 import { getFloatingAgentSnapshot } from './floating-agent'
@@ -144,6 +145,7 @@ function GenerationDrawer({
   const [busy, setBusy] = useState<'estimate' | 'submit' | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
   const [receipt, setReceipt] = useState(false)
+  const [batchAnchors, setBatchAnchors] = useState<readonly ProductionAnchorV1[]>([])
   const [drawerTab, setDrawerTab] = useState<'jobs' | 'orchestration'>('jobs')
   const lang = tr(t, 'langCode')
   const isEn = lang === 'en'
@@ -158,6 +160,7 @@ function GenerationDrawer({
     appliedNonce.current = nonce
     setSelectedId(wanted?.capabilityId)
     setValues(initialValues(wanted, wanted?.capabilityId === request?.capabilityId ? request?.input : undefined))
+    setBatchAnchors(request?.anchors ?? [])
     setSlots(String(request?.slots ?? wanted?.defaultSlots ?? ''))
     setEst(undefined)
     setReceipt(false)
@@ -186,11 +189,13 @@ function GenerationDrawer({
       const v = (values[f.name] ?? '').trim()
       if (v) input[f.name] = f.inputType === 'number' && Number.isFinite(Number(v)) ? Number(v) : v
     }
+    const anchorList = batchAnchors.length > 0 ? batchAnchors : request?.anchor ? [request.anchor] : []
     const res = await rpc.call<Wrapped<CapabilityEstimateV1>>('capability.estimate', {
       capabilityId: selected.capabilityId,
       input,
       ...(Number.isInteger(slotsNum) && slotsNum > 0 ? { slots: slotsNum } : {}),
-      ...(request?.anchor ? { anchor: request.anchor } : {}),
+      ...(anchorList.length === 1 ? { anchor: anchorList[0] } : {}),
+      ...(anchorList.length > 1 ? { anchors: anchorList } : {}),
     })
     setBusy(undefined)
     if (!res.ok) return setError(errText(t, res.error))
