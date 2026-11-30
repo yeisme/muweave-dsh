@@ -1,14 +1,19 @@
-import { describe, expect, it } from 'vitest'
-import { render } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, render, waitFor } from '@testing-library/react'
 import { clusterNodes } from '@yeisme/dsh-muweave-core/client/spatial'
 import { deriveCanvasEdges, type CanvasNode } from '@yeisme/dsh-muweave-core/client/spatial'
 import { filterVisibleEdges } from '@yeisme/dsh-muweave-core/client/spatial'
 import { lanesLayoutEngine } from '@yeisme/dsh-muweave-core/client/spatial'
 import { pinnedLayoutEngine } from '@yeisme/dsh-muweave-core/client/spatial'
 import { radialLayoutEngine } from '@yeisme/dsh-muweave-core/client/spatial'
-import { OverviewCanvas, SpatialIndex, SpatialMediaQueue, computeDensityMetrics } from '@yeisme/dsh-muweave-core/client/spatial'
-import { createMuweaveRpcClient } from '@yeisme/dsh-muweave-core/client'
+import { OverviewCanvas, SpatialCanvas, SpatialIndex, SpatialMediaQueue, computeDensityMetrics } from '@yeisme/dsh-muweave-core/client/spatial'
+import { createFallbackTranslator, createMuweaveRpcClient } from '@yeisme/dsh-muweave-core/client'
 import type { ProductionIndex } from '../packages/dsh-muweave-core/src/projections/production-index'
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 function node(id: string, extra: Partial<CanvasNode> = {}): CanvasNode {
   return { id, title: id, aspectRatio: 0.75, kind: 'media', agentRef: { elementId: id, owner: 'muweave', sourceRef: id, title: id }, data: {}, ...extra } as CanvasNode
@@ -147,5 +152,64 @@ describe('spatial canvas v2', () => {
       HTMLCanvasElement.prototype.getContext = origGetContext
       if (origUaDesc) Object.defineProperty(Navigator.prototype, 'userAgent', origUaDesc)
     }
+  })
+
+  it('anchors positive-quadrant lanesLayoutEngine top-left after async items hydration', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 1200,
+      bottom: 600,
+      width: 1200,
+      height: 600,
+      toJSON: () => ({}),
+    } as DOMRect)
+
+    const rpc = createMuweaveRpcClient(async () => Response.json({ ok: true, generation: 1, data: {} }))
+    const t = createFallbackTranslator('zh')
+    const hydrated: CanvasNode[] = [
+      node('master:char:linwu', { kind: 'master', laneId: 'masters' }),
+      node('shot:ep01:s01:01', { kind: 'shot', sceneRef: 'scene:ep01:s01', shotIndex: 1 }),
+    ]
+
+    const { rerender } = render(
+      <SpatialCanvas
+        items={[]}
+        rpc={rpc}
+        t={t}
+        storageKey="test.spatial.positive-quadrant.v1"
+        mode="infinite"
+        onModeChange={() => undefined}
+        selectedIds={new Set()}
+        onSelectionChange={() => undefined}
+        engine={lanesLayoutEngine}
+        initialZoom={0.68}
+      />,
+    )
+
+    rerender(
+      <SpatialCanvas
+        items={hydrated}
+        rpc={rpc}
+        t={t}
+        storageKey="test.spatial.positive-quadrant.v1"
+        mode="infinite"
+        onModeChange={() => undefined}
+        selectedIds={new Set()}
+        onSelectionChange={() => undefined}
+        engine={lanesLayoutEngine}
+        initialZoom={0.68}
+      />,
+    )
+
+    await waitFor(() => {
+      const world = document.querySelector('[data-spatial-world="true"]') as HTMLElement | null
+      expect(world).not.toBeNull()
+      expect(world!.style.getPropertyValue('--mw-sc-pan-x')).toBe('2.2500rem')
+      expect(world!.style.getPropertyValue('--mw-sc-pan-y')).toBe('2.2500rem')
+      expect(document.querySelector('[data-spatial-card-id="shot:ep01:s01:01"]')).not.toBeNull()
+    })
   })
 })

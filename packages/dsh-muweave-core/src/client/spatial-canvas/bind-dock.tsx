@@ -89,6 +89,7 @@ export interface SpatialSelectionBarProps {
   onCopyAgentLinks: (mode: 'structured' | 'uri_only') => void
   onStageToAgent: () => void
   onOpenCompare?: () => void
+  onBatchEstimate?: () => void
   onBindTarget: (target: SpatialBindDropTarget, role?: string) => void
   onFocusSelection: () => void
   onClearSelection: () => void
@@ -96,7 +97,7 @@ export interface SpatialSelectionBarProps {
 
 /**
  * Multi-select floating action bar providing full keyboard & click parity for Copy Agent Links
- * (`structured` + `uri_only`), `@` staging, 2-up/4-up compare, `mod+0` fly-to, and Bind Targets.
+ * (`structured` + `uri_only`), `@` staging, 2-up/4-up compare, batch estimate, `mod+0` fly-to, and Bind Targets.
  */
 export function SpatialSelectionBar({
   selectedCount,
@@ -106,6 +107,7 @@ export function SpatialSelectionBar({
   onCopyAgentLinks,
   onStageToAgent,
   onOpenCompare,
+  onBatchEstimate,
   onBindTarget,
   onFocusSelection,
   onClearSelection,
@@ -171,6 +173,20 @@ export function SpatialSelectionBar({
         >
           <Icon name="splitH" />
           <span>{selectedCount <= 2 ? (isEn ? '2-up Compare' : '2-up 对比') : (isEn ? '4-up Compare' : '4-up 对比')}</span>
+        </button>
+      ) : null}
+
+      {onBatchEstimate ? (
+        <button
+          type="button"
+          className="mw-dsh-btn"
+          data-variant="ghost"
+          data-size="sm"
+          data-spatial-action="batch-estimate"
+          onClick={onBatchEstimate}
+        >
+          <Icon name="spark" />
+          <span>{isEn ? 'Batch estimate' : '批量重绘估价'}</span>
         </button>
       ) : null}
 

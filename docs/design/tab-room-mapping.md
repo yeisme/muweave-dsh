@@ -24,7 +24,7 @@ MuWeave 只注册以下 4 个 `conversation.view` Header Tab。顺序位于 DSH 
 | `muweave-workbench` | `core` | `@yeisme/dsh-muweave-workbench` | `overview`、`bind-wizard` | `packages/dsh-muweave-workbench/src/client.tsx` |
 | `muweave-eikona` | `core` | `@yeisme/dsh-muweave-eikona` | `gallery`、`masters`、`scores`、`spec-guard` | `packages/dsh-muweave-eikona/src/client.tsx` |
 | `muweave-drama` | `core` | `@yeisme/dsh-muweave-drama` | `storyboard`、`scenes`、`assets`、`handoff`、`compare` | `packages/dsh-muweave-drama/src/client.tsx` |
-| `muweave-canvas` | `core` | `@yeisme/dsh-muweave-canvas` | `board`、`outline`、`flow` | `packages/dsh-muweave-canvas/src/client.tsx` |
+| `muweave-canvas` | `core` | `@yeisme/dsh-muweave-canvas` | `wall`、`flow`（大纲置于工具栏抽屉） | `packages/dsh-muweave-canvas/src/client.tsx` |
 | `muweave-assets` | `core` | `@yeisme/dsh-muweave-assets` | `catalog`、`usage` | `packages/dsh-muweave-assets/src/client.tsx` |
 | `muweave-kit` | `ops` | `@yeisme/dsh-muweave-kit` | `templates`、`skills`、`cli-cards` | `packages/dsh-muweave-kit/src/client.tsx` |
 | `muweave-schedule` | `ops` | `@yeisme/dsh-muweave-schedule` | `board` | `packages/dsh-muweave-schedule/src/client.tsx` |

@@ -6,19 +6,23 @@ import {
   ShotGenerateButton,
   ShotMedia,
   WorkspaceShell,
+  consumePendingFocusRef,
   navigateToTheaterRoom,
   openGeneration,
   registerMuweaveCreatorPlugin,
   shotDescription,
   shotReadinessSummary,
+  stageAgentRefsToFloatingAgent,
   useGenerationStore,
   useOptionalMuweaveSurface,
+  usePendingFocusRef,
   type CanvasBoardV1,
   type DshClientContextLike,
   type MuweaveElementSummaryV1,
   type MuweaveElementV1,
   type MuweaveRpcClient,
   type MuweaveTranslator,
+  type ProductionAnchorV1,
   type ShotReviewRecordV1,
   type WorkspaceNotice,
   type BundleReadModel,
@@ -294,6 +298,31 @@ function toBoardNodes(
   });
 }
 
+function findCanvasNodeId(nodes: readonly CanvasNode[], candidates: readonly (string | undefined)[]): string | undefined {
+  const keys = candidates.filter((v): v is string => typeof v === "string" && v.length > 0);
+  if (keys.length === 0) return undefined;
+  for (const key of keys) {
+    const exact = nodes.find((n) => n.id === key);
+    if (exact) return exact.id;
+    const byMeta = nodes.find((n) => {
+      const data = (n.data ?? {}) as Record<string, unknown>;
+      return (
+        n.agentRef?.elementId === key ||
+        n.agentRef?.sourceRef === key ||
+        data.shotRef === key ||
+        data.assetRef === key ||
+        data.sceneRef === key ||
+        n.id === `shot:${key}` ||
+        n.id === `master:${key}` ||
+        n.id === `scene:${key}` ||
+        n.id === `element:${key}`
+      );
+    });
+    if (byMeta) return byMeta.id;
+  }
+  return undefined;
+}
+
 export function CanvasMainPage({
   rpc,
   t,
@@ -304,7 +333,12 @@ export function CanvasMainPage({
   coreT: MuweaveTranslator;
 }) {
   const generation = useGenerationStore();
-  useOptionalMuweaveSurface();
+  const surface = useOptionalMuweaveSurface();
+  const pendingFocus = usePendingFocusRef();
+  const [stageTab, setStageTab] = useState<"wall" | "flow">("wall");
+  const [wallSelectedIds, setWallSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [flowSelectedIds, setFlowSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [focusItemId, setFocusItemId] = useState<string | undefined>(undefined);
   const [board, setBoard] = useState<CanvasBoardV1 | null>(null);
   const [data, setData] = useState<HydratedData>({
     elements: [],
@@ -475,6 +509,91 @@ export function CanvasMainPage({
     return sb?.episodeRef || sb?.sourceRef || flow.index.episodes[0]?.episodeRef || "";
   }, [data.elements, flow.index.episodes]);
 
+  const stageCanvasRefs = useCallback(
+    (picked: readonly { agentRef?: CanvasNode["agentRef"] }[], modeTag: "reference_wall" | "story_flow") => {
+      const refs = picked
+        .map((item) => item.agentRef)
+        .filter((ref): ref is NonNullable<CanvasNode["agentRef"]> => Boolean(ref));
+      if (refs.length === 0) return;
+      const episodeTag = fallbackEpisodeRef ? ` · ${fallbackEpisodeRef}` : "";
+      const header = `MuWeave 画布选区（${refs.length} 项 · ${modeTag}${episodeTag}）`;
+      if (surface) {
+        surface.stageRefs(refs, { header });
+      } else {
+        stageAgentRefsToFloatingAgent(refs, { lang: coreT("langCode") === "en" ? "en" : "zh" });
+      }
+    },
+    [coreT, fallbackEpisodeRef, surface],
+  );
+
+  const handleBatchEstimate = useCallback(
+    (sourceNodes: readonly CanvasNode[], ids: readonly string[]) => {
+      const selectedSet = new Set(ids);
+      const anchors: ProductionAnchorV1[] = [];
+      for (const node of sourceNodes) {
+        if (!selectedSet.has(node.id)) continue;
+        const payload = (node.data ?? {}) as Record<string, unknown>;
+        const ep =
+          (typeof payload.episodeRef === "string" && payload.episodeRef) ||
+          fallbackEpisodeRef ||
+          undefined;
+        const sc =
+          (typeof node.sceneRef === "string" && node.sceneRef) ||
+          (typeof payload.sceneRef === "string" && payload.sceneRef) ||
+          undefined;
+        if (node.kind === "shot") {
+          const shotRef =
+            (typeof payload.shotRef === "string" && payload.shotRef) ||
+            node.id.replace(/^shot:/, "");
+          anchors.push({ ...(ep ? { episodeRef: ep } : {}), ...(sc ? { sceneRef: sc } : {}), shotRef });
+        } else if (node.kind === "master" || node.kind === "media") {
+          const assetRef =
+            (typeof payload.assetRef === "string" && payload.assetRef) ||
+            node.agentRef?.sourceRef ||
+            node.id.replace(/^(?:master|element):/, "");
+          anchors.push({ ...(ep ? { episodeRef: ep } : {}), ...(sc ? { sceneRef: sc } : {}), characterRefs: [assetRef] });
+        } else if (node.kind === "scene_frame" && sc) {
+          anchors.push({ ...(ep ? { episodeRef: ep } : {}), sceneRef: sc });
+        }
+      }
+      openGeneration({
+        capabilityId: "eikona.image.generate",
+        ...(anchors.length ? { anchors } : {}),
+      });
+    },
+    [fallbackEpisodeRef],
+  );
+
+  const resolvedFocus = surface?.kind === "conversation" ? surface.resolvedFocus : null;
+  useEffect(() => {
+    const fromSurface = resolvedFocus;
+    const fromTheater =
+      pendingFocus && (!pendingFocus.roomId || pendingFocus.roomId === "muweave-canvas")
+        ? pendingFocus
+        : undefined;
+    const active = fromSurface ?? fromTheater;
+    if (!active) return;
+    const candidates = [active.subRef, active.elementId, active.rawRef];
+    const requestedSegment =
+      fromSurface?.segment === "flow" || fromSurface?.segment === "wall"
+        ? fromSurface.segment
+        : undefined;
+    const inFlow = findCanvasNodeId(flow.nodes, candidates);
+    const inWall = findCanvasNodeId(wall.nodes, candidates);
+    const matched = requestedSegment === "flow" ? (inFlow ?? inWall) : requestedSegment === "wall" ? (inWall ?? inFlow) : (inFlow ?? inWall);
+    if (!matched && !requestedSegment) return;
+    if (requestedSegment) {
+      setStageTab(requestedSegment);
+    } else if (inFlow && !inWall) {
+      setStageTab("flow");
+    } else if (inWall && !inFlow) {
+      setStageTab("wall");
+    }
+    if (matched) setFocusItemId(matched);
+    if (fromSurface) surface?.clearResolvedFocus?.();
+    if (fromTheater) consumePendingFocusRef(fromTheater.nonce);
+  }, [flow.nodes, pendingFocus, resolvedFocus, surface, wall.nodes]);
+
   const renderCardOverlay = (item: any) => {
     const node = item as CanvasNode;
     if (node.kind === "note")
@@ -485,11 +604,12 @@ export function CanvasMainPage({
       );
     if (node.kind !== "shot") return null;
     const payload = (node.data ?? {}) as Record<string, unknown>;
+    if (typeof payload.shotRef !== "string" || !payload.shotRef) return null;
     const media = Array.isArray(payload.media) ? payload.media : [];
     const readiness = shotReadinessSummary(media as never);
     const review =
       typeof payload.review === "string" ? payload.review : "draft";
-    const shotRef = String(payload.shotRef ?? node.id.replace(/^shot:/, ""));
+    const shotRef = payload.shotRef;
     const shotNum = String(Number(payload.shotIndex ?? 0)).padStart(2, "0");
     const cells =
       payload.cells && typeof payload.cells === "object"
@@ -580,7 +700,7 @@ export function CanvasMainPage({
       (node.data as any).media.length > 0,
   ).length;
   const flowView = (
-    <div data-muweave-canvas-flow="true" data-canvas-board="true">
+    <div className="mw-cstudio-flow" data-muweave-canvas-flow="true" data-canvas-board="true">
       <div className="mw-cstudio-flow-toolbar">
         <span className="mw-hero-stat">{sceneCount}{t("flowScenes")}</span>
         <span className="mw-hero-stat">{shots.length}{t("flowShots")}</span>
@@ -652,15 +772,21 @@ export function CanvasMainPage({
         storageKey="muweave.canvas.flow.v1"
         mode="infinite"
         onModeChange={() => undefined}
-        selectedIds={new Set()}
+        selectedIds={flowSelectedIds}
+        focusItemId={stageTab === "flow" ? focusItemId : undefined}
         onSelectionChange={(ids) => {
-          const id = [...ids][0];
-          const node = flow.nodes.find((item) => item.id === id);
-          if (node) connectNode(node);
+          setFlowSelectedIds(ids);
+          if (connectMode) {
+            const id = [...ids][0];
+            const node = flow.nodes.find((item) => item.id === id);
+            if (node) connectNode(node);
+          }
         }}
+        onStageToAgent={(picked) => stageCanvasRefs(picked, "story_flow")}
+        onBatchEstimate={(ids) => handleBatchEstimate(flow.nodes, ids)}
         engine={createPinnedLayoutEngine(lanesLayoutEngine)}
         initialGap={8}
-        initialZoom={0.78}
+        initialZoom={0.68}
         edges={flow.edges}
         onNodeDragEnd={(nodeId, rect: SpatialRect) =>
           void save(
@@ -677,13 +803,14 @@ export function CanvasMainPage({
         nodes={flow.nodes}
         edges={flow.edges}
         board={board}
+        onFocus={(id) => setFocusItemId(id)}
         onClose={() => setOutlineOpen(false)}
         placeholder="搜索节点标题、类型或引用…"
       />
     </div>
   );
   const wallView = (
-    <div data-canvas-mode="wall">
+    <div className="mw-cstudio-wall" data-canvas-mode="wall">
       <div className="mw-cstudio-cluster">
         <label>
           clusterBy{" "}
@@ -708,8 +835,11 @@ export function CanvasMainPage({
         storageKey="muweave.canvas.wall.v1"
         mode="infinite"
         onModeChange={() => undefined}
-        selectedIds={new Set()}
-        onSelectionChange={() => undefined}
+        selectedIds={wallSelectedIds}
+        focusItemId={stageTab === "wall" ? focusItemId : undefined}
+        onSelectionChange={setWallSelectedIds}
+        onStageToAgent={(picked) => stageCanvasRefs(picked, "reference_wall")}
+        onBatchEstimate={(ids) => handleBatchEstimate(wall.nodes, ids)}
         engine={radialLayoutEngine}
         initialGap={8}
         initialZoom={1}
@@ -723,6 +853,8 @@ export function CanvasMainPage({
       rpc={rpc}
       t={coreT}
       immersiveCanvas
+      activeTabId={stageTab}
+      onTabChange={(id) => setStageTab(id === "flow" ? "flow" : "wall")}
       stageTabs={[
         { id: "wall", label: () => t("wallRoomTitle"), render: () => wallView },
         { id: "flow", label: () => t("flowRoomTitle"), render: () => flowView },

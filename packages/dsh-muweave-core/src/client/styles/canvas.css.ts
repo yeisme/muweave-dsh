@@ -1,5 +1,5 @@
 export const CANVAS_CSS = `
-.mw-cstudio-flow { display: flex; flex-direction: column; gap: var(--mw-s-3); min-width: 0; }
+.mw-cstudio-flow, .mw-cstudio-wall { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; min-width: 0; gap: var(--mw-s-2); }
 .mw-cstudio-flow-toolbar { display: flex; flex-wrap: wrap; gap: var(--mw-s-2); padding: var(--mw-s-2); border: 1px solid var(--mw-line); border-radius: var(--mw-r-xl); background: var(--mw-card); }
 .mw-cstudio-outline { display: flex; flex-direction: column; gap: var(--mw-s-2); padding: var(--mw-s-3); border: 1px solid var(--mw-line); border-radius: var(--mw-r-xl); background: var(--mw-card); overflow: auto; }
 .mw-cstudio-outline ul { margin: 0; padding: 0; list-style: none; }

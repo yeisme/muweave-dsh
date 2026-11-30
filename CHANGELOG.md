@@ -2,6 +2,12 @@
 
 All notable milestones of the MuWeave DSH Creator Plugin Suite & `.muweave/` workspace bundle are documented here.
 
+## v11 Phase 3 — Unified Product-Grade Spatial Canvas (2026-11-30)
+
+- Refactored `SpatialCanvas` into pluggable `SpatialTopologyV2` layout engines (`radial`, `lanes`, `pinned`), world-coordinate `EdgesLayer` viewport culling, Canvas2D Overview edge rendering & scene bundling (>2,000 edges), and pure `clusterNodes` (`hue` / `score` / `character`) & `deriveCanvasEdges` (`inherits_master`, `first_last_frame`, `impact`, `relation`).
+- Unified `@yeisme/dsh-muweave-canvas` (`order: 42`, `group: 'core'`) into dual-mode **Reference Wall (`wall`)** & **Story Flow (`flow`)** studio backed by `deriveStoryFlow`, pinned `canvas.board.save` (`expectedRevision` + UTF-8 `<= 2 KiB` note validation), toggleable `OutlineDrawer` sharing pure `exportCanvasMermaid` (`@yeisme/dsh-muweave-core/canvas-mermaid`), and zero automatic `bundle.sync` side effects.
+- Wired Lasso-to-Agent (`surface.stageRefs` with `<=8` individual lines / `>8` grouped header + list / `<=32 KiB` redaction & truncation), `batch_estimate` (`openGeneration({ anchors })`), reverse focus across `RefCapsuleCard` / `SessionViewBound` / `pendingFocusRef`, and feature-detected `uiConversation.userText` `[MuWeaveRef ...]` capsules.
+
 ## v11 Phase 2 — Guided production and Unified Asset Vault (2026-11-30)
 
 - Consolidated Phase 2 into **6 DSH plugins**, **7 theater rooms** including `muweave-modules`, and **4 conversation Header Tabs**.

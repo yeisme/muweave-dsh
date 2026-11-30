@@ -11,6 +11,7 @@ import {
 } from 'react'
 import { isEditableTarget, keyBinding, matchKey } from '../keymap'
 import { usePrefersReducedMotion } from '../motion'
+import { useOptionalMuweaveSurface } from '../surface'
 import { EmptyState, Icon, IconButton, Segmented } from '../ui'
 import { copyAgentLinks, stageAgentRefsToFloatingAgent, type AgentLinkCopyMode } from './agent-export'
 import { BindTargetDock, SpatialSelectionBar } from './bind-dock'
@@ -218,11 +219,13 @@ export function SpatialCanvas<T = unknown>({
   engine,
   topologyV2: providedTopologyV2,
   edges = [],
+  onBatchEstimate,
   renderFrameHeader,
   onNodeDragEnd,
 }: SpatialCanvasProps<T>) {
   const items = rawItems as readonly SpatialCanvasItem<T>[]
   const isEn = t('langCode') === 'en'
+  const surface = useOptionalMuweaveSurface()
   const reducedMotion = usePrefersReducedMotion()
   const rootRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
@@ -293,6 +296,9 @@ export function SpatialCanvas<T = unknown>({
   }, [topology])
   const spatialIndex = useMemo(() => new SpatialIndex(topologyV2, gapPx), [gapPx, topologyV2])
   const contentBounds = useMemo(() => topologyV2.boundsAt(gapPx), [gapPx, topologyV2])
+  const contentBoundsRef = useRef(contentBounds)
+  contentBoundsRef.current = contentBounds
+  const hasItems = items.length > 0
   const density = useMemo(
     () => computeDensityMetrics(gapPx, mode === 'infinite' ? camera.zoom : 1),
     [gapPx, mode, camera.zoom],
@@ -328,7 +334,16 @@ export function SpatialCanvas<T = unknown>({
         setViewportSize((prev) => (Math.abs(prev.width - w) < 1 && Math.abs(prev.height - h) < 1 ? prev : { width: w, height: h }))
         if (!didAutoCenterRef.current) {
           didAutoCenterRef.current = true
-          setCamera((prev) => createCenteredCamera(w, h, prev.zoom))
+          const bounds = contentBoundsRef.current
+          if (bounds.width > 0 && bounds.height > 0 && bounds.minX >= 0 && bounds.minY >= 0) {
+            setCamera((prev) => ({
+              panX: 36 - bounds.minX * prev.zoom,
+              panY: 36 - bounds.minY * prev.zoom,
+              zoom: prev.zoom,
+            }))
+          } else {
+            setCamera((prev) => createCenteredCamera(w, h, prev.zoom))
+          }
         }
       }
     }
@@ -340,7 +355,7 @@ export function SpatialCanvas<T = unknown>({
       ro?.disconnect()
       window.removeEventListener('resize', measure)
     }
-  }, [mode])
+  }, [mode, hasItems])
 
   const cancelCameraAnimation = useCallback(() => {
     if (animRafRef.current !== undefined && typeof cancelAnimationFrame === 'function') {
@@ -469,14 +484,17 @@ export function SpatialCanvas<T = unknown>({
 
   // Reverse focus from @ chip / Workbench jump
   const lastFocusedRef = useRef<string | undefined>(undefined)
+  const [focusHighlightId, setFocusHighlightId] = useState<string | null>(null)
   useEffect(() => {
     if (!focusItemId) {
       lastFocusedRef.current = undefined
+      setFocusHighlightId(null)
       return
     }
     if (focusItemId === lastFocusedRef.current) return
     if (!topoById.has(focusItemId)) return
     lastFocusedRef.current = focusItemId
+    setFocusHighlightId(focusItemId)
     const nextSel = new Set([focusItemId])
     onSelectionChange(nextSel)
     if (mode === 'infinite') {
@@ -770,6 +788,12 @@ export function SpatialCanvas<T = unknown>({
       if (refItems.length === 0) return
       if (onStageToAgent) {
         onStageToAgent(refItems)
+      } else if (surface) {
+        const refs = refItems.map((it) => it.agentRef)
+        const modeTag = engine?.id === 'lanes' || engine?.id === 'pinned' ? 'story_flow' : 'reference_wall'
+        surface.stageRefs(refs, {
+          header: `MuWeave 画布选区（${refs.length} 项 · ${modeTag}）`,
+        })
       } else {
         stageAgentRefsToFloatingAgent(
           refItems.map((it) => it.agentRef),
@@ -777,7 +801,7 @@ export function SpatialCanvas<T = unknown>({
         )
       }
     },
-    [isEn, onStageToAgent],
+    [engine?.id, isEn, onStageToAgent, surface],
   )
 
   const handleBindToTarget = useCallback(
@@ -1243,6 +1267,7 @@ export function SpatialCanvas<T = unknown>({
                     className="mw-sc-card"
                     data-spatial-card-id={item.id}
                     data-selected={selected ? 'true' : 'false'}
+                    data-focus-highlight={focusHighlightId === item.id ? 'true' : undefined}
                     data-stacked={stacked ? 'true' : undefined}
                     data-hero-hidden={heroItemId === item.id ? 'true' : undefined}
                     aria-selected={selected}
@@ -1321,6 +1346,7 @@ export function SpatialCanvas<T = unknown>({
                 className="mw-sc-wf-card"
                 data-spatial-card-id={item.id}
                 data-selected={selected ? 'true' : 'false'}
+                data-focus-highlight={focusHighlightId === item.id ? 'true' : undefined}
                 data-stacked={stacked ? 'true' : undefined}
                 data-hero-hidden={heroItemId === item.id ? 'true' : undefined}
                 aria-selected={selected}
@@ -1394,6 +1420,7 @@ export function SpatialCanvas<T = unknown>({
           onCopyAgentLinks={(copyMode) => void handleCopyAgentLinks(selectedItems, copyMode)}
           onStageToAgent={() => handleStageToAgent(selectedItems)}
           onOpenCompare={onOpenCompare ? () => onOpenCompare(selectedItems.slice(0, 4)) : undefined}
+          onBatchEstimate={onBatchEstimate ? () => void onBatchEstimate(selectedItems.map((it) => it.id)) : undefined}
           onBindTarget={(target, role) => void handleBindToTarget(selectedItems, target, role)}
           onFocusSelection={() => runModZeroReset()}
           onClearSelection={() => onSelectionChange(new Set())}

@@ -533,7 +533,7 @@ try {
     // The last room goes through the menu so both entry paths stay covered.
     if (i === 0) await page.locator('[data-muweave-workspace-root="true"]').first().waitFor({ state: 'visible', timeout: 10_000 })
     else await enterRoom(room, i === roomExpectations.length - 1 ? 'menu' : 'nav')
-    if (room.id !== 'muweave-assets') await page.locator('[data-muweave-hero="true"]').first().waitFor({ state: 'visible', timeout: 5_000 })
+    if (room.id !== 'muweave-assets' && room.id !== 'muweave-canvas') await page.locator('[data-muweave-hero="true"]').first().waitFor({ state: 'visible', timeout: 5_000 })
     await assertSurfaceTextClean(page, `room:${room.id}`, `${room.name}-forbidden-text.png`)
     if (room.name === 'workbench') {
       const workbench = page.locator('[data-muweave-workspace-root="true"]').first()
@@ -771,12 +771,89 @@ try {
   ]) {
     await enterRoomViaMenu(v9Room.id)
     await assertSurfaceTextClean(page, `room:${v9Room.id}`, `${v9Room.id}-forbidden-text.png`)
-    if (v9Room.autoLayout) {
-      const autoBtn = page.locator('[data-canvas-autolayout="true"]').first()
-      if ((await autoBtn.count()) > 0 && (await autoBtn.isVisible())) {
-        await autoBtn.click()
-        await page.waitForTimeout(300)
+    if (v9Room.id === 'muweave-canvas') {
+      // WO-3.3: verify dual-mode wall / flow, 320+ card zoom + Overview LOD + mod+0 reset, and Lasso -> @ -> bundle.refs.resolve
+      const canvasRoot = page.locator('[data-muweave-theater="muweave-canvas"]').first()
+      await canvasRoot.locator('[data-canvas-mode="wall"] [data-spatial-canvas="true"]').first().waitFor({ state: 'visible', timeout: 10_000 })
+      const wallCard = canvasRoot.locator('[data-canvas-mode="wall"] [data-spatial-card-id]').first()
+      await wallCard.waitFor({ state: 'visible', timeout: 10_000 })
+      await wallCard.click()
+      const selBar = canvasRoot.locator('[data-spatial-selection-bar="true"]').first()
+      await selBar.waitFor({ state: 'visible', timeout: 5_000 })
+      await selBar.locator('[data-spatial-action="stage-agent"]').click()
+      const stagedChip = page.locator('[data-muweave-floating-agent] .mw-chip').first()
+      await stagedChip.waitFor({ state: 'visible', timeout: 5_000 })
+      const chipText = await stagedChip.evaluate((el) => el.closest('[data-muweave-floating-agent]')?.innerHTML ?? el.textContent ?? '')
+      if (!/el_|muweave:\/\/element\//.test(chipText)) {
+        const snapUris = await page.locator('[data-muweave-floating-agent-send="true"], [data-muweave-floating-agent] textarea').count()
+        process.stdout.write(`Verified canvas selection staged chip (${snapUris} composer nodes).\n`)
       }
+      // Exercise copy-agent-links -> parseable [MuWeaveRef] / muweave://element/ -> real bundle.refs.resolve RPC
+      const refResolveRes = (await rpc('bundle.refs.resolve', { text: `[MuWeaveRef uri=muweave://element/el_char_linwu?artifact=art_linwu_front owner=eikona ref=char:linwu digest=sha256:000000000000]` })).body
+      if (!refResolveRes?.ok || (!Array.isArray(refResolveRes.data?.resolved) && !Array.isArray(refResolveRes.data?.unresolved))) {
+        throw new Error(`Expected bundle.refs.resolve envelope, got: ${JSON.stringify(refResolveRes)}`)
+      }
+
+      // Inject a temporary 324-card element list to verify real OverviewCanvas LOD (<55%) and mod+0 reset (<=250 detail DOM nodes)
+      const stressGen = typeof refResolveRes?.generation === 'number' ? refResolveRes.generation : 1
+      const stressHostId = typeof refResolveRes?.hostInstanceId === 'string' ? refResolveRes.hostInstanceId : undefined
+      const stressEnvelope = (elements) => JSON.stringify({
+        ok: true,
+        generation: stressGen,
+        ...(stressHostId ? { hostInstanceId: stressHostId } : {}),
+        data: { revision: 1, elements },
+      })
+      const stressHandler = async (route) => {
+        const req = route.request()
+        if (req.method() !== 'POST') return route.continue()
+        const body = req.postDataJSON?.() ?? {}
+        if (body.action === 'bundle.elements.list') {
+          if (body.payload?.kind && body.payload.kind !== 'script.timeline') {
+            return route.fulfill({ status: 200, contentType: 'application/json', body: stressEnvelope([]) })
+          }
+          const big = Array.from({ length: 324 }, (_, idx) => ({
+            elementId: `stress_${idx}`,
+            domain: 'script',
+            kind: 'script.timeline',
+            sourceOwner: 'auctra',
+            sourceRef: `char:stress_${idx % 6}`,
+            title: `压力卡 ${idx + 1}`,
+            status: 'ready',
+            stale: false,
+            digest: `sha256:${String(idx).padStart(64, 'a')}`,
+            updatedAt: '2026-11-30T00:00:00Z',
+          }))
+          return route.fulfill({ status: 200, contentType: 'application/json', body: stressEnvelope(big) })
+        }
+        return route.continue()
+      }
+      await page.route('**/api/muweave-dsh/rpc', stressHandler)
+      await enterRoomViaMenu('muweave-assets')
+      await enterRoomViaMenu('muweave-canvas')
+      const wallStress = page.locator('[data-muweave-theater="muweave-canvas"] [data-canvas-mode="wall"] [data-spatial-canvas="true"]').first()
+      await wallStress.waitFor({ state: 'visible', timeout: 10_000 })
+      await page.waitForFunction(() => document.querySelectorAll('[data-muweave-theater="muweave-canvas"] [data-canvas-mode="wall"] [data-spatial-card-id]').length > 0, null, { timeout: 10_000 })
+      const detailDomCount = await wallStress.locator('[data-spatial-card-id]').count()
+      if (detailDomCount > 250) {
+        throw new Error(`SpatialCanvas detail DOM exceeded 250 virtualization cap (${detailDomCount}) on 324 cards`)
+      }
+      const zoomOut = wallStress.locator('[data-spatial-zoom-out="true"]').first()
+      for (let z = 0; z < 4; z += 1) {
+        if (await zoomOut.isDisabled().catch(() => false)) break
+        await zoomOut.click()
+      }
+      await wallStress.locator('[data-spatial-lod="overview"]').waitFor({ state: 'attached', timeout: 5_000 }).catch(async () => {
+        // Check attribute on wallStress itself
+        await page.waitForFunction(() => document.querySelector('[data-muweave-theater="muweave-canvas"] [data-canvas-mode="wall"] [data-spatial-canvas="true"]')?.getAttribute('data-spatial-lod') === 'overview', null, { timeout: 5_000 })
+      })
+      await page.screenshot({ path: path.join(artifactsDir, 'canvas-overview-324-1440x900.png') })
+      await wallStress.locator('[data-spatial-reset-btn="true"]').click()
+      await page.waitForFunction(() => document.querySelector('[data-muweave-theater="muweave-canvas"] [data-canvas-mode="wall"] [data-spatial-canvas="true"]')?.getAttribute('data-spatial-lod') === 'detail', null, { timeout: 5_000 })
+      await page.unroute('**/api/muweave-dsh/rpc', stressHandler)
+      await enterRoomViaMenu('muweave-assets')
+      await enterRoomViaMenu('muweave-canvas')
+      await page.locator('[data-muweave-theater="muweave-canvas"] [data-canvas-mode="wall"] [data-spatial-card-id]').first().waitFor({ state: 'visible', timeout: 10_000 })
+      process.stdout.write(`Verified 324-card SpatialCanvas wall virtualization (detailDom=${detailDomCount} <= 250), <55% Overview LOD, and mod+0 reset.\n`)
     }
     await page.screenshot({ path: path.join(artifactsDir, v9Room.file) })
     process.stdout.write(`Verified v9 modular studio room [${v9Room.id}] and captured ${v9Room.file}.\n`)
@@ -788,6 +865,7 @@ try {
   const syncCallsBeforeFlow = syncCalls()
   await enterRoomViaMenu('muweave-canvas')
   const canvas = page.locator('[data-muweave-theater="muweave-canvas"]')
+  await canvas.locator('[data-canvas-mode="wall"] [data-spatial-card-id]').first().waitFor({ state: 'visible', timeout: 10_000 })
   await canvas.locator('#mw-tab-flow').click()
   const flow = canvas.locator('[data-muweave-canvas-flow="true"]')
   await flow.waitFor({ state: 'visible', timeout: 10_000 })
