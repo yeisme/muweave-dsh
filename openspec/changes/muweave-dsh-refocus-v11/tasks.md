@@ -28,7 +28,7 @@ See detailed file boundaries and machine-checkable assertions in `docs/design/re
 ## Phase 3 — Unified Product-Grade Spatial Canvas
 - [x] **WO-3.1**: Pluggable `SpatialTopologyV2` (`radial` / `lanes` / `pinned`), `clusterNodes`, `deriveCanvasEdges`
 - [x] **WO-3.2**: Dual-mode `wall` / `flow` Studio in `dsh-muweave-canvas` + pinned board persistence + Mermaid export deduplication
-- [ ] **WO-3.3**: Lasso-to-Agent multi-select bar (`surface.stageRefs`), reverse focus (`pendingFocusRef` / focus token), and Phase 3 E2E
+- [x] **WO-3.3**: Lasso-to-Agent multi-select bar (`surface.stageRefs`), reverse focus (`pendingFocusRef` / focus token), and Phase 3 E2E
 
 ## Phase 4 — Actionable Decision Charts
 - [ ] **WO-4.1**: P0 charts `C1`–`C4` projections, `charts.projection` RPC, and client pixel tone measurement

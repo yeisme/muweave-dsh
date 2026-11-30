@@ -122,6 +122,7 @@ async function assertWorkbenchGuided(page) {
   const root = await theater.count() ? theater : page.locator('[data-muweave-session-studio]')
   const text = await root.innerText()
   for (const label of ['引导', '诊断', '项目绑定']) if (!text.includes(label)) throw new Error('Workbench is missing guided segment ' + label)
+  await root.locator('[data-stage-axis="true"] [data-stage-axis-row]').first().waitFor({ state: 'visible', timeout: 10_000 })
   if ((await root.locator('[data-stage-axis="true"] [data-stage-axis-row]').count()) !== 6) throw new Error('Workbench guided axis must expose six milestones')
   await assertToolCardsSafe(page, 'workbench')
 }
