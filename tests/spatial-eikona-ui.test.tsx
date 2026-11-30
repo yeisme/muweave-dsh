@@ -10,7 +10,7 @@ import {
   publishPendingFocusRef,
   type MuweaveRpcClient,
 } from '@yeisme/dsh-muweave-core/client'
-import { EikonaMainPage } from '@yeisme/dsh-muweave-eikona/client'
+import { VaultGalleryPage } from '@yeisme/dsh-muweave-assets/client'
 
 const originalMatchMedia = window.matchMedia
 
@@ -262,7 +262,7 @@ describe('Phase 3A: Eikona Spatial Reference Wall, Drag-Bind, Hero Zoom <-> Comp
     const { rpc, calls } = createEikonaSpatialRpc({ groupCount: 20, candidatesPerGroup: 16 })
     const coreT = createFallbackTranslator('zh')
 
-    const { container } = render(<EikonaMainPage rpc={rpc} t={(k) => k} coreT={coreT} />)
+    const { container } = render(<VaultGalleryPage rpc={rpc} t={(k) => k} coreT={coreT} />)
 
     await waitFor(() => {
       const counter = container.querySelector('[data-eikona-candidate-total="320"]')
@@ -313,7 +313,7 @@ describe('Phase 3A: Eikona Spatial Reference Wall, Drag-Bind, Hero Zoom <-> Comp
   it('supports waterfall <-> infinite toggle, 2-up/4-up grid attr, and gap=0 mosaic in both modes', async () => {
     const { rpc } = createEikonaSpatialRpc({ groupCount: 1, candidatesPerGroup: 4 })
     const coreT = createFallbackTranslator('zh')
-    const { container } = render(<EikonaMainPage rpc={rpc} t={(k) => k} coreT={coreT} />)
+    const { container } = render(<VaultGalleryPage rpc={rpc} t={(k) => k} coreT={coreT} />)
 
     await waitFor(() => {
       expect(container.querySelectorAll('[data-spatial-card-id]')).toHaveLength(4)
@@ -365,7 +365,7 @@ describe('Phase 3A: Eikona Spatial Reference Wall, Drag-Bind, Hero Zoom <-> Comp
       includeMissingHandleCandidate: true,
     })
     const coreT = createFallbackTranslator('zh')
-    const { container } = render(<EikonaMainPage rpc={rpc} t={(k) => k} coreT={coreT} />)
+    const { container } = render(<VaultGalleryPage rpc={rpc} t={(k) => k} coreT={coreT} />)
 
     await waitFor(() => {
       expect(container.querySelector('[data-spatial-card-id="eikona-group-01::art_g1_01"]')).not.toBeNull()
@@ -435,7 +435,7 @@ describe('Phase 3A: Eikona Spatial Reference Wall, Drag-Bind, Hero Zoom <-> Comp
     mockReducedMotion()
     const { rpc, calls } = createEikonaSpatialRpc({ groupCount: 1, candidatesPerGroup: 4 })
     const coreT = createFallbackTranslator('zh')
-    const { container } = render(<EikonaMainPage rpc={rpc} t={(k) => k} coreT={coreT} />)
+    const { container } = render(<VaultGalleryPage rpc={rpc} t={(k) => k} coreT={coreT} />)
 
     await waitFor(() => {
       expect(container.querySelector('[data-spatial-card-id="eikona-group-01::art_g1_01"]')).not.toBeNull()
@@ -506,7 +506,7 @@ describe('Phase 3A: Eikona Spatial Reference Wall, Drag-Bind, Hero Zoom <-> Comp
 
     const { rpc } = createEikonaSpatialRpc({ groupCount: 1, candidatesPerGroup: 3, includeMaster: true })
     const coreT = createFallbackTranslator('zh')
-    const { container } = render(<EikonaMainPage rpc={rpc} t={(k) => k} coreT={coreT} />)
+    const { container } = render(<VaultGalleryPage rpc={rpc} t={(k) => k} coreT={coreT} />)
 
     await waitFor(() => {
       expect(container.querySelector('[data-spatial-card-id="eikona-group-01::art_g1_01"]')).not.toBeNull()
@@ -566,7 +566,7 @@ describe('Phase 3A: Eikona Spatial Reference Wall, Drag-Bind, Hero Zoom <-> Comp
   it('consumes pendingFocusRef from publishPendingFocusRef, clears conflicting filters, and focuses the matching card', async () => {
     const { rpc } = createEikonaSpatialRpc({ groupCount: 2, candidatesPerGroup: 3 })
     const coreT = createFallbackTranslator('zh')
-    const { container } = render(<EikonaMainPage rpc={rpc} t={(k) => k} coreT={coreT} />)
+    const { container } = render(<VaultGalleryPage rpc={rpc} t={(k) => k} coreT={coreT} />)
 
     await waitFor(() => {
       expect(container.querySelectorAll('[data-spatial-card-id]')).toHaveLength(6)
@@ -580,7 +580,7 @@ describe('Phase 3A: Eikona Spatial Reference Wall, Drag-Bind, Hero Zoom <-> Comp
     // Publish reverse @ focus for group 2 / art_g2_02
     act(() => {
       publishPendingFocusRef({
-        roomId: 'muweave-eikona',
+        roomId: 'muweave-assets',
         elementId: 'eikona-group-02',
         subRef: 'art_g2_02',
       })
@@ -602,7 +602,7 @@ describe('Phase 3A: Eikona Spatial Reference Wall, Drag-Bind, Hero Zoom <-> Comp
     })
     act(() => {
       publishPendingFocusRef({
-        roomId: 'muweave-eikona',
+        roomId: 'muweave-assets',
         elementId: 'eikona-group-02',
         subRef: 'art_g2_02',
       })

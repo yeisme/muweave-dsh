@@ -63,12 +63,6 @@
       "@yeisme/dsh-muweave-workbench": [
         "./packages/dsh-muweave-workbench/src/index.ts"
       ],
-      "@yeisme/dsh-muweave-eikona/client": [
-        "./packages/dsh-muweave-eikona/src/client.tsx"
-      ],
-      "@yeisme/dsh-muweave-eikona": [
-        "./packages/dsh-muweave-eikona/src/index.ts"
-      ],
       "@yeisme/dsh-muweave-drama/client": [
         "./packages/dsh-muweave-drama/src/client.tsx"
       ],

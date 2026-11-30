@@ -12,7 +12,7 @@ import {
   type TemplateCatalogEntryV1,
 } from '@yeisme/dsh-muweave-core/client'
 import { registerTheaterRoom } from '../packages/dsh-muweave-core/src/client/theater/registry'
-import { EikonaMainPage } from '@yeisme/dsh-muweave-eikona/client'
+import { VaultGalleryPage } from '@yeisme/dsh-muweave-assets/client'
 import { KitMainPage } from '@yeisme/dsh-muweave-kit/client'
 import { ScheduleMainPage } from '@yeisme/dsh-muweave-schedule/client'
 import { DramaMainPage } from '@yeisme/dsh-muweave-drama/client'
@@ -290,7 +290,7 @@ describe('product polish v4', () => {
       Companion: () => null,
     })
     const disposeEikona = registerTheaterRoom({
-      id: 'muweave-eikona',
+      id: 'muweave-assets',
       order: 20,
       title: () => '视觉',
       description: () => '视觉',
@@ -299,7 +299,7 @@ describe('product polish v4', () => {
       Main: () => null,
       Companion: () => null,
     })
-    setActiveTheaterRoom('muweave-eikona')
+    setActiveTheaterRoom('muweave-assets')
     try {
 
     const rpc = makeRpc({
@@ -376,7 +376,7 @@ describe('product polish v4', () => {
     })
 
     render(
-      <EikonaMainPage
+      <VaultGalleryPage
         rpc={rpc}
         t={(k) => k}
         coreT={createFallbackTranslator('zh')}

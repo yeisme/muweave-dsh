@@ -17,7 +17,7 @@ import {
 } from '@yeisme/dsh-muweave-core/client'
 import { registerTheaterRoom } from '../packages/dsh-muweave-core/src/client/theater/registry'
 import { apply as applyWorkbench } from '@yeisme/dsh-muweave-workbench/client'
-import { apply as applyEikona } from '@yeisme/dsh-muweave-eikona/client'
+import { apply as applyEikona } from '@yeisme/dsh-muweave-assets/client'
 import { apply as applyDrama } from '@yeisme/dsh-muweave-drama/client'
 import { apply as applyKit } from '@yeisme/dsh-muweave-kit/client'
 
@@ -183,13 +183,14 @@ describe('做剧剧场: plugin registration', () => {
     expect(host.slots.filter((s) => s.startsWith('main:'))).toEqual(['main:muweave-theater'])
     expect(host.slots.filter((s) => s.startsWith('conversation.view:'))).toEqual([
       'conversation.view:muweave-workbench',
+      'conversation.view:muweave-assets',
       'conversation.view:muweave-drama',
     ])
     expect(host.rightTabs).toEqual(['muweave-theater/companion'])
     expect(getTheaterRooms().map((r) => [r.id, r.title()])).toEqual([
       ['muweave-workbench', '做剧总览'],
-      ['muweave-eikona', '视觉'],
       ['muweave-drama', '剧本与分镜'],
+      ['muweave-assets', '资产库'],
       ['muweave-kit', '工具箱'],
     ])
     expect(getTheaterRooms().find((room) => room.id === 'muweave-drama')?.domains).toEqual(['drama', 'script'])

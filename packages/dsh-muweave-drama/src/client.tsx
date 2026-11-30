@@ -39,7 +39,6 @@ import {
   type ShotReviewStatus,
   type WorkspaceNotice,
 } from '@yeisme/dsh-muweave-core/client'
-import { AssetsView, dramaAssetItemId, type AssetsViewMode } from './assets-view'
 import { DRAMA_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/drama.css'
 import { VAULT_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/vault.css'
 import {
@@ -73,7 +72,6 @@ const zh = {
   roomTitle: '剧本与分镜',
   companionTitle: '分镜与资产四轴',
   tabStoryboard: '分镜表',
-  tabAssets: '资产就绪',
   tabTimeline: '剪辑时间线',
   tabSideBySide: '剧本 ↔ 分镜',
   colOrder: '序',
@@ -278,7 +276,6 @@ const en: Record<keyof typeof zh, string> = {
   roomTitle: 'Script & Shots',
   companionTitle: 'Storyboard & 4-Axis Assets',
   tabStoryboard: 'Storyboard',
-  tabAssets: 'Asset Readiness',
   tabTimeline: 'Edit Timeline',
   tabSideBySide: 'Script ↔ Shots',
   colOrder: '#',
@@ -571,9 +568,6 @@ export function DramaMainPage({
   const [qcLoading, setQcLoading] = useState(false)
   const [qcExpanded, setQcExpanded] = useState(true)
   const [projectId, setProjectId] = useState<string | undefined>(undefined)
-  const [assetsView, setAssetsView] = useState<AssetsViewMode>('cards')
-  const [assetsTabActive, setAssetsTabActive] = useState(false)
-  const [focusAssetItemId, setFocusAssetItemId] = useState<string | undefined>(undefined)
   const pendingFocus = usePendingFocusRef()
 
   const loadReviews = useCallback(async () => {
@@ -1174,17 +1168,13 @@ export function DramaMainPage({
       }
 
       if (matchedTable && matchedAsset) {
-        const nextFocusId = dramaAssetItemId(matchedTable.elementId, matchedAsset.assetRef)
-        clickDramaStageTab('assets')
-        setAssetsView('infinite')
-        setFocusAssetItemId(undefined)
-        queueMicrotask(() => setFocusAssetItemId(nextFocusId))
+        const nextFocusId = `${matchedTable.elementId}:${matchedAsset.assetRef}`
+        clickDramaStageTab('storyboard')
         consumePendingFocusRef(pendingFocus.nonce)
         return
       }
       if (directAssetTable) {
-        clickDramaStageTab('assets')
-        setAssetsView('infinite')
+        clickDramaStageTab('storyboard')
         consumePendingFocusRef(pendingFocus.nonce)
         return
       }
@@ -1238,18 +1228,6 @@ export function DramaMainPage({
         ? 'Infinite'
         : '无限画布'
 
-  const assetsViewSwitch = (
-    <Segmented<AssetsViewMode>
-      label={coreT('viewModeLabel')}
-      value={assetsView}
-      options={[
-        { value: 'cards', label: coreT('viewCards') },
-        { value: 'table', label: coreT('viewTable') },
-        { value: 'infinite', label: infiniteLabel },
-      ]}
-      onChange={setAssetsView}
-    />
-  )
 
   const handleReviewSaved = useCallback((record: ShotReviewRecordV1) => {
     setReviewsByShot((prev) => ({
@@ -1360,7 +1338,6 @@ export function DramaMainPage({
       rpc={rpc}
       t={coreT}
       stage={['script', 'storyboard']}
-      immersiveCanvas={assetsTabActive && assetsView === 'infinite'}
       notice={notice}
       onDismissNotice={() => setNotice(null)}
       onSyncRequested={async () => {
@@ -1934,31 +1911,6 @@ export function DramaMainPage({
               {scriptRoom.subview === 'context-graph' ? <ContextGraph {...scriptViewProps} /> : null}
               {scriptRoom.subview === 'candidate-diff' ? <CandidateDiff {...scriptViewProps} /> : null}
             </div>
-          ),
-        },
-        {
-          id: 'assets',
-          label: () => t('tabAssets'),
-          render: () => (
-            <AssetsView
-              rpc={rpc}
-              assetTables={assetTables}
-              details={details}
-              shotRows={shotRows}
-              masterBindings={masterBindings}
-              view={assetsView}
-              viewSwitch={assetsViewSwitch}
-              onViewChange={setAssetsView}
-              onInspectShot={setSelectedShotRef}
-              onMediaChanged={loadAll}
-              onNotice={setNotice}
-              onMountedChange={setAssetsTabActive}
-              focusItemId={focusAssetItemId}
-              episodeRef={activeCutEpisode}
-              projectId={projectId}
-              t={t}
-              coreT={coreT}
-            />
           ),
         },
         {
