@@ -49,6 +49,13 @@ export const TOKENS_CSS = `
   --mw-bad: oklch(0.58 0.17 25);
   --mw-info: oklch(0.58 0.09 245);
   --mw-neutral: var(--mw-label-3);
+  --mw-ch-ok: oklch(0.6 0.12 155);
+  --mw-ch-warn: oklch(0.72 0.14 92);
+  --mw-ch-bad: oklch(0.58 0.17 25);
+  --mw-ch-na: var(--mw-label-3);
+  --mw-ch-grid: var(--mw-line);
+  --mw-ch-ink: var(--mw-label);
+  --mw-ch-tone: var(--mw-fill-2);
   --mw-r-1: 0.25rem;
   --mw-r-2: 0.5rem;
   --mw-r-3: 0.75rem;
@@ -115,6 +122,22 @@ export const TOKENS_CSS = `
   line-height: 1.5;
   box-sizing: border-box;
   -webkit-font-smoothing: antialiased;
+}
+body[data-ds-dark-theme] .mw-dsh-root,
+body[data-ds-dark-theme] .mw-dsh-float-root,
+body[data-ds-dark-theme] .mw-dsh-companion,
+body[data-ds-dark-theme] .mw-theater-companion,
+body[data-ds-dark-theme] .mw-gen-drawer,
+body[data-ds-dark-theme] .mw-cmdk,
+body[data-ds-dark-theme] .mw-shortcuts-modal,
+body[data-ds-dark-theme] .mw-hero-portal,
+body[data-ds-dark-theme] .mw-theater-header-action {
+  --mw-ch-ok: oklch(0.72 0.13 155);
+  --mw-ch-warn: oklch(0.8 0.14 92);
+  --mw-ch-bad: oklch(0.68 0.17 25);
+  --mw-ch-na: var(--mw-label-3);
+  --mw-ch-grid: var(--mw-line-strong);
+  --mw-ch-ink: var(--mw-label);
 }
 @media (prefers-reduced-transparency: reduce) {
   .mw-dsh-root, .mw-dsh-float-root, .mw-dsh-companion, .mw-theater-companion, .mw-gen-drawer, .mw-cmdk, .mw-shortcuts-modal, .mw-hero-portal, .mw-theater-header-action { --mw-glass: var(--mw-glass-solid); --mw-glass-solid: var(--mw-card); }

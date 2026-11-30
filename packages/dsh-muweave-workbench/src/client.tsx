@@ -18,6 +18,7 @@ import {
   navigateToTheaterRoom,
   openGeneration,
   publishPendingFocusRef,
+  useOptionalMuweaveSurface,
   usePendingFocusRef,
   statusLabel,
   statusTone,
@@ -37,6 +38,8 @@ import { buildStagedAgentItems, copyAgentLinks, SpatialCanvas, stageAgentRefsToF
 import { SPATIAL_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/spatial.css'
 import { WORKBENCH_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/workbench.css'
 import { GUIDED_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/guided.css'
+import { CHARTS_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/charts.css'
+import { ChartsHub } from './charts'
 import { GuidedDock, MuweaveHeroFrame, HeroStatusChip } from './guided'
 import type { HeroSessionWorkspace } from './guided/HeroScaffold'
 import { ProjectPanel, type ProjectRow } from './project-panel'
@@ -298,8 +301,10 @@ export function WorkbenchMainPage({
   const [spatialSelectedIds, setSpatialSelectedIds] = useState<ReadonlySet<string>>(() => new Set())
   const [copyFallbackText, setCopyFallbackText] = useState<string | null>(null)
   const [checkup, setCheckup] = useState<{ loading: boolean; top: Array<{ rule: string; count: number }> }>({ loading: false, top: [] })
+  const [activeTabId, setActiveTabId] = useState<string>('guide')
   const fallbackCopyRef = useRef<HTMLTextAreaElement | null>(null)
   const pendingFocus = usePendingFocusRef()
+  const surface = useOptionalMuweaveSurface()
   const isEn = lang === 'en'
 
   const loadList = useCallback(async () => {
@@ -370,7 +375,20 @@ export function WorkbenchMainPage({
   }, [rpc, selectedId])
 
   useEffect(() => {
+    const seg = surface?.kind === 'conversation' ? surface.resolvedFocus?.segment : undefined
+    if (seg === 'guide' || seg === 'charts' || seg === 'diagnosis' || seg === 'binding') {
+      setActiveTabId(seg)
+      surface?.clearResolvedFocus?.()
+    }
+  }, [surface])
+
+  useEffect(() => {
     if (!pendingFocus || pendingFocus.roomId !== WORKBENCH_PANEL_ID) return
+    if (pendingFocus.subRef === 'guide' || pendingFocus.subRef === 'charts' || pendingFocus.subRef === 'diagnosis' || pendingFocus.subRef === 'binding') {
+      setActiveTabId(pendingFocus.subRef)
+      consumePendingFocusRef(pendingFocus.nonce)
+      return
+    }
     if (!elements.some((el) => el.elementId === pendingFocus.elementId)) return
     setSelectedId(pendingFocus.elementId)
     consumePendingFocusRef(pendingFocus.nonce)
@@ -1184,8 +1202,23 @@ export function WorkbenchMainPage({
             cover={<CoverCollage covers={covers} posterTitle={t('heroTitle')} posterMeta="MuWeave" />}
           />
         }
+        activeTabId={activeTabId}
+        onTabChange={setActiveTabId}
         stageTabs={[
           { id: 'guide', label: () => '引导', render: renderOverview },
+          {
+            id: 'charts',
+            label: () => '决策图表',
+            render: () => (
+              <ChartsHub
+                rpc={rpc}
+                lang={lang}
+                elements={elements}
+                onSyncRequested={() => void syncStage()}
+                onBindRequested={() => setActiveTabId('binding')}
+              />
+            ),
+          },
           { id: 'diagnosis', label: () => '诊断', render: renderDiagnosis },
           {
             id: 'binding',
@@ -1232,7 +1265,7 @@ export function apply(ctx: DshClientContextLike): void {
     },
     MainComponent: WorkbenchMainPage,
     CompanionComponent: WorkbenchCompanionPane,
-    styleChunks: [SPATIAL_CSS_CHUNK, WORKBENCH_CSS_CHUNK, GUIDED_CSS_CHUNK],
+    styleChunks: [SPATIAL_CSS_CHUNK, WORKBENCH_CSS_CHUNK, GUIDED_CSS_CHUNK, CHARTS_CSS_CHUNK],
     sessionView: { id: 'muweave-workbench', order: 20, label: () => tFn()('roomTitle'), mode: 'main' },
   })
   let sessions = typeof ctx.inject === 'function' ? undefined : ctx.sessions

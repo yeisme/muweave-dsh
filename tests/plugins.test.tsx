@@ -246,7 +246,7 @@ describe('MuWeave DSH Plugin UI & Lazy-CJS Bundle Purity', () => {
     const { unmount } = render(<WorkbenchMainPage rpc={rpc} t={(k) => k} coreT={coreT} />)
     await waitFor(() => {
       expect(document.querySelector('[data-stage-workbench="true"]')).toBeTruthy()
-      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['引导', '诊断', '项目绑定'])
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['引导', '决策图表', '诊断', '项目绑定'])
     })
     unmount()
 

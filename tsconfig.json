@@ -34,6 +34,7 @@
       "@yeisme/dsh-muweave-core/client/styles/agent.css": ["./packages/dsh-muweave-core/src/client/styles/agent.css.ts"],
       "@yeisme/dsh-muweave-core/client/styles/base.css": ["./packages/dsh-muweave-core/src/client/styles/base.css.ts"],
       "@yeisme/dsh-muweave-core/client/styles/canvas.css": ["./packages/dsh-muweave-core/src/client/styles/canvas.css.ts"],
+      "@yeisme/dsh-muweave-core/client/styles/charts.css": ["./packages/dsh-muweave-core/src/client/styles/charts.css.ts"],
       "@yeisme/dsh-muweave-core/client/styles/drama.css": ["./packages/dsh-muweave-core/src/client/styles/drama.css.ts"],
       "@yeisme/dsh-muweave-core/client/styles/guided.css": ["./packages/dsh-muweave-core/src/client/styles/guided.css.ts"],
       "@yeisme/dsh-muweave-core/client/styles/kit.css": ["./packages/dsh-muweave-core/src/client/styles/kit.css.ts"],
