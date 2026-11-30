@@ -32,6 +32,7 @@ export const SPATIAL_CSS = `
   color: var(--mw-label-2);
   font-size: 0.75rem;
   padding: var(--mw-s-1) var(--mw-s-2);
+  pointer-events: auto;
 }
 
 .mw-sc-note-body {
