@@ -11,8 +11,10 @@
     "maxTotalBytes": 3600000
   },
   "phase2": {
-    "maxPluginBytes": 560000,
-    "maxTotalBytes": 2600000
+    "measuredMaxPluginBytes": 500795,
+    "measuredTotalBytes": 2332905,
+    "maxPluginBytes": 525835,
+    "maxTotalBytes": 2449551
   },
   "phase4": {
     "maxPluginBytes": 620000,

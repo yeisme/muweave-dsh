@@ -1,4 +1,4 @@
-# 幕织 MuWeave · DeepSeek Harness 创作插件矩阵（v11 Phase 1）
+# 幕织 MuWeave · DeepSeek Harness 创作插件矩阵（v11 Phase 2）
 
 一套跑在 [DeepSeek Harness](https://github.com/deepseek-ai/dsh)（下称 DSH）里的三端合一（**DSH 剧场 UI + Creator CLI + 本地/远程 MCP Server**）短剧/漫剧创作工作台：把「做一部漫剧 / 竖屏短剧」的六个阶段——**灵感 → 剧本 → 视觉 → 分镜 → 声音 → 成片交付**——做成一条可审核、可质检、可无损粗剪、可回滚、可排期的流水线，而不是一堆生成按钮。
 
@@ -6,16 +6,18 @@
 
 > **架构边界**：本仓库是编排与交付层（UI / 审核 / 连续性圣经 / 质检 / 无损粗剪 / 空间画布 / 资产库 / 账本 / 能力网关 / CLI / MCP）。`.muweave/` 是可重建的物化元件目录，绝不直接改写 `.eikona/**`、`.auctra/**`、`.scaena/**` 内部数据库。详见 [docs/INTEGRATIONS.md](./docs/INTEGRATIONS.md)。
 
-## 当前能力总览（v11 Phase 1）
+## 当前能力总览（v11 Phase 2）
 
 | 维度 | 当前状态 |
 | --- | --- |
-| 三端与模块化架构 | **7 个 DSH 插件包 / 8 个剧场 room**（含内置 `muweave-modules` 模块台）+ **20 个 stage tab** + **4 个 MuWeave Header Tab**（做剧总览、创作画布、资产库、剧本与分镜）+ **`muweave` Creator CLI** + **本地 stdio / 远程 Streamable HTTP MCP Server** |
+| 三端与模块化架构 | **6 个 DSH 插件包 / 7 个剧场 room**（含内置 `muweave-modules` 模块台）+ **4 个 MuWeave Header Tab**（做剧总览、创作画布、资产库、剧本与分镜）+ **`muweave` Creator CLI** + **本地 stdio / 远程 Streamable HTTP MCP Server** |
 | 专业工作室 | **空间画布**（`画布`：无限平移缩放、自动铺开、Mermaid 导出）+ **中央资产库**（`资产库`：跨集双向引用矩阵） |
 | 作剧生产台 | 6 轨媒体检查器（`keyframe / reference / video / voice / music / sfx`）+ 5 态乐观锁导演审片 + 原生 HTML5 9:16/16:9 `AnimaticPlayer`（含 **9:16 安全区叠加层**）+ 多集无损粗剪（重排/裁时长/隐藏/转场）+ 批量审片 + 导演键盘流 |
 | 连续性、质检与交付 | **片场连续性圣经**（`project.bible.*`）+ **5 维自动交付质检闸**（`drama.qc.report`）+ **离线甲方审片包 HTML**（零 CDN）与安全反馈回导（默认保护已锁定镜头）+ **FCPXML 1.10 / 剪映草稿 / CMX 3600 EDL / Cut Manifest / CSV / SRT / WebVTT** + `--bundle-dir` 便携媒体包 |
 | 引擎生态与编排 | 内置 **Custom Engine Bridge**（OpenAI / ComfyUI / CLI Wrapper，零明文密钥 + SSRF/HTTPS 围栏）+ 可选零费用 `MUWEAVE_LOCAL_PREVIEW_ADAPTER=1` + `muweave doctor --capabilities` + 多 Agent 编排断路器与级联取消 |
-| 验证与跨平台 E2E | `pnpm typecheck`、`pnpm test`（覆盖宿主 RPC、Bundle、CLI、MCP、7 插件样式静态门禁与全房间 UI）、`pnpm build`、`pnpm pack:plugins`（7 `.tgz`）与 **macOS + Linux 双平台真机 Playwright E2E**（产出 6 文件脱敏证据包） |
+| 验证与跨平台 E2E | `pnpm typecheck`、`pnpm test`（覆盖宿主 RPC、Bundle、CLI、MCP、6 插件样式静态门禁与全房间 UI）、`pnpm build`、`pnpm pack:plugins`（6 `.tgz`）与 **macOS + Linux 双平台真机 Playwright E2E**（产出 6 文件脱敏证据包） |
+
+Phase 2 收敛为统一资产入口。资产库承接视觉候选、空间墙、母版与连续性圣经，Workbench 以 `GuidedDock`、`HeroScaffold` 和 6 个里程碑推进生产，Kit 提供 19 个原生工具与 `tool.call.toolview` 工具卡。MCP 暴露 **23 个脱敏工具**与 **11 个静态资源**，旧 `@yeisme/dsh-muweave-eikona` 已退役并统一为 `@yeisme/dsh-muweave-assets`。
 
 ## 现在怎么用（4 条路径）
 
@@ -31,14 +33,13 @@
 | `@yeisme/muweave-bundle` | 规范 / CLI / SDK | `.muweave/` 物化元件目录编译 CLI（`init`/`bind`/`sync`/`inspect`/`validate`/`doctor`）与浏览器安全只读 Consumer SDK |
 | `@yeisme/dsh-muweave-core` | 共享宿主、CLI、MCP 与前端底座 | `/api/muweave-dsh/rpc` 总线、Range 媒体流、审片/粗剪/连续性圣经/自定义 Bridge 存储、自动质检、NLE/字幕/离线审片包导出器、`muweave` CLI、MCP Server、共享 UI 与 `--mw-*` 视觉令牌 |
 | `@yeisme/dsh-muweave-workbench` | 插件 1（做剧总览） | `.muweave/` 总览、项目诊断、绑定向导与引导工作台 |
-| `@yeisme/dsh-muweave-eikona` | 插件 2（视觉兼容 room） | Phase 1 保留视觉候选、母版与连续性圣经 room，Phase 2 并入资产库 |
-| `@yeisme/dsh-muweave-drama` | 插件 3（剧本与分镜） | 场次与双时间轴、分镜表、6 轨 `ShotInspector`、审片、质检与交付导出 |
-| `@yeisme/dsh-muweave-canvas` | 插件 4（创作画布） | 空间画布、节点清单、`flow` 分镜故事流与 Mermaid 导出 |
-| `@yeisme/dsh-muweave-assets` | 插件 5（资产库） | 跨领域中央资产目录、4 轴就绪点与跨集引用矩阵 |
-| `@yeisme/dsh-muweave-kit` | 插件 6（工具箱） | `muweave-creator` 预设、中文 `/` 技能、模板与 CLI/MCP 接入向导 |
-| `@yeisme/dsh-muweave-schedule` | 插件 7（排期） | 发布排期月历、待排池搜索与项目作用域排期 |
+| `@yeisme/dsh-muweave-drama` | 插件 2（剧本与分镜） | 场次与双时间轴、分镜表、6 轨 `ShotInspector`、审片、质检与交付导出 |
+| `@yeisme/dsh-muweave-canvas` | 插件 3（创作画布） | 空间画布、节点清单、`flow` 分镜故事流与 Mermaid 导出 |
+| `@yeisme/dsh-muweave-assets` | 插件 4（统一资产库） | 视觉候选空间墙、母版与连续性圣经、跨领域中央资产目录、4 轴就绪点与跨集引用矩阵 |
+| `@yeisme/dsh-muweave-kit` | 插件 5（工具箱） | `muweave-creator` 预设、19 个原生工具、`tool.call.toolview` 工具卡、中文 `/` 技能与 CLI/MCP 接入向导 |
+| `@yeisme/dsh-muweave-schedule` | 插件 6（排期） | 发布排期月历、待排池搜索与项目作用域排期 |
 
-Phase 1 已收敛创作入口。旧 room 与 stage tab 只在迁移表中保留兼容映射，既有 owner 数据不被插件直接读取或改写。
+Phase 2 已收敛创作入口。旧 room 与 stage tab 只在迁移表中保留兼容映射，既有 owner 数据不被插件直接读取或改写。
 
 ## 环境要求与快速开始
 
@@ -47,7 +48,7 @@ Phase 1 已收敛创作入口。旧 room 与 stage tab 只在迁移表中保留�
 ```bash
 pnpm install
 pnpm typecheck
-pnpm build                          # 构建 core、CLI、MCP 与 7 个插件
+pnpm build                          # 构建 core、CLI、MCP 与 6 个插件
 pnpm test
 pnpm pack:plugins                   # 产出 .work/*.tgz
 pnpm test:integration               # macOS / Linux 真机 E2E + 6 文件脱敏证据包
@@ -57,7 +58,6 @@ pnpm test:integration               # macOS / Linux 真机 E2E + 6 文件脱敏�
 
 ```bash
 dsh plugin --profile creator add ./.work/yeisme-dsh-muweave-workbench-0.1.0.tgz --offline
-dsh plugin --profile creator add ./.work/yeisme-dsh-muweave-eikona-0.1.0.tgz --offline
 # …其余插件同理
 ```
 
@@ -102,7 +102,7 @@ pnpm muweave schedule list --workspace ./demo-ep01
 
 ## MCP Server（本地 stdio / 远程 HTTP）接入指南
 
-`@yeisme/dsh-muweave-core` 内置零新增依赖的 MCP JSON-RPC 2.0 服务（**21 个脱敏工具、10 个 `muweave://*` 实时资源、3 个创作提示词**），覆盖工作区状态、分镜审片、无损粗剪、NLE/字幕/审片包导出、排期、诊断、连续性圣经、交付质检、自定义 Bridge、模块化顶栏、空间画布与多 Agent 编排控制。v11 Phase 1 固定为 4 个 Header Tab 与 8 个剧场 room，**绝不暴露 `job.approve` 等自动付费审批动作**。
+`@yeisme/dsh-muweave-core` 内置零新增依赖的 MCP JSON-RPC 2.0 服务（**23 个脱敏工具、11 个 `muweave://*` 静态资源、3 个创作提示词**），覆盖工作区状态、分镜审片、无损粗剪、NLE/字幕/审片包导出、排期、诊断、连续性圣经、交付质检、自定义 Bridge、模块化顶栏、空间画布、统一资产库与多 Agent 编排控制。v11 Phase 2 固定为 4 个 Header Tab 与 7 个剧场 room，**绝不暴露 `job.approve` 等自动付费审批动作**。
 
 ### 1. 本地 stdio（Claude Desktop / Cursor 等）
 

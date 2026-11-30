@@ -2,6 +2,14 @@
 
 All notable milestones of the MuWeave DSH Creator Plugin Suite & `.muweave/` workspace bundle are documented here.
 
+## v11 Phase 2 — Guided production and Unified Asset Vault (2026-11-30)
+
+- Consolidated Phase 2 into **6 DSH plugins**, **7 theater rooms** including `muweave-modules`, and **4 conversation Header Tabs**.
+- Retired `@yeisme/dsh-muweave-eikona` as a standalone plugin and moved its candidate wall, master bindings, Continuity Bible, compare, triage, pockets, and four-axis readiness flows into `@yeisme/dsh-muweave-assets`.
+- Added the Workbench `GuidedDock`, `HeroScaffold`, and six-milestone production axis across the `引导`, `诊断`, and `项目绑定` segments.
+- Shipped 19 native Kit tools with sanitized `tool.call.toolview` cards, plus **23 MCP tools** and **11 static resources**.
+- Updated offline Phase 2 Playwright E2E and the 3082 smoke contract to verify guided production, Asset Vault search and batch feedback, native card redaction, and the 6-plugin / 7-room surface map.
+
 ## v11 Phase 1 — Creator surface refocus (2026-11-29)
 
 - Completed the Phase 1 surface map: 7 DSH plugins, 8 theater rooms including `muweave-modules`, 20 stage tabs, and exactly 4 MuWeave `conversation.view` Header Tabs: `做剧总览`, `创作画布`, `资产库`, and `剧本与分镜`.
