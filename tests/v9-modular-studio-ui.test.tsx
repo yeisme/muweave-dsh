@@ -32,7 +32,7 @@ describe('MuWeave DSH v9 Modular Studio UI (Module Manager, Canvas, Assets)', ()
     const unsubs = [
       registerTheaterRoom({ id: 'muweave-workbench', order: 41, group: 'core', title: () => '总览', description: () => '总览', domains: [], icon: () => null, Main: () => null, Companion: () => null }),
       registerTheaterRoom({ id: 'muweave-drama', order: 44, group: 'core', title: () => '分镜', description: () => '分镜', domains: ['drama'], icon: () => null, Main: () => null, Companion: () => null }),
-      registerTheaterRoom({ id: 'muweave-canvas', order: 44.6, group: 'studio', title: () => '画布', description: () => '画布', domains: [], icon: () => null, Main: () => null, Companion: () => null }),
+      registerTheaterRoom({ id: 'muweave-canvas', order: 42, group: 'core', title: () => '画布', description: () => '画布', domains: [], icon: () => null, Main: () => null, Companion: () => null }),
       registerTheaterRoom({ id: 'muweave-kit', order: 45, group: 'ops', title: () => '工具箱', description: () => '工具箱', domains: [], icon: () => null, Main: () => null, Companion: () => null }),
     ]
     try {
@@ -53,7 +53,7 @@ describe('MuWeave DSH v9 Modular Studio UI (Module Manager, Canvas, Assets)', ()
 
       fireEvent.click(document.querySelector('[data-module-up="muweave-kit"]')!)
       const { orderIds } = getModuleLayoutState()
-      expect(orderIds.indexOf('muweave-kit')).toBe(orderIds.indexOf('muweave-canvas') - 1)
+      expect(orderIds.indexOf('muweave-kit')).toBe(orderIds.indexOf('muweave-drama') - 1)
 
       // Reset to default
       fireEvent.click(document.querySelector('[data-module-reset="true"]')!)
@@ -110,12 +110,18 @@ describe('MuWeave DSH v9 Modular Studio UI (Module Manager, Canvas, Assets)', ()
 
     render(<CanvasMainPage rpc={rpc} t={(k) => k} coreT={createFallbackTranslator('zh')} />)
 
+    fireEvent.click(screen.getByRole('tab', { name: 'flowRoomTitle' }))
     await waitFor(() => {
       expect(document.querySelector('[data-canvas-board="true"]')).not.toBeNull()
     })
 
-    fireEvent.click(document.querySelector('[data-canvas-autolayout="true"]')!)
     fireEvent.click(document.querySelector('[data-canvas-add-note="true"]')!)
+    const noteArea = document.querySelector('[data-canvas-note-editor="true"] textarea') as HTMLTextAreaElement
+    expect(noteArea).not.toBeNull()
+    fireEvent.change(noteArea, { target: { value: '分镜备注测试' } })
+    await act(async () => {
+      fireEvent.submit(document.querySelector('[data-canvas-note-editor="true"]')!)
+    })
     await act(async () => {
       fireEvent.click(document.querySelector('[data-canvas-save="true"]')!)
     })
@@ -123,8 +129,7 @@ describe('MuWeave DSH v9 Modular Studio UI (Module Manager, Canvas, Assets)', ()
       expect(calls.some((c) => c.action === 'canvas.board.save')).toBe(true)
     })
 
-    // Switch to outline tab and export Mermaid
-    fireEvent.click(screen.getByRole('tab', { name: 'tabOutline' }))
+    fireEvent.click(document.querySelector('[data-canvas-outline-toggle="true"]')!)
     const mermaidBtn = await waitFor(() => {
       const btn = document.querySelector('[data-canvas-mermaid="true"]') as HTMLButtonElement | null
       expect(btn).not.toBeNull()

@@ -604,7 +604,6 @@ export const THEATER_CSS = `
 
 
 
-.mw-canvas-node:focus-visible,
 .mw-mod-page button:focus-visible,
 .mw-ast-shell button:focus-visible,
 .mw-ast-shell input:focus-visible,

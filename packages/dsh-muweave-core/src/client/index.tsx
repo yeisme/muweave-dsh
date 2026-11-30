@@ -666,6 +666,7 @@ export {
   stageRefsForSurface,
   useConversationFocus,
   useMuweaveSurface,
+  useOptionalMuweaveSurface,
   type MuweaveFocusToken,
   type MuweaveNavTarget,
   type MuweaveSurface,

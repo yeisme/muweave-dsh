@@ -16,6 +16,7 @@ export type MuweaveSurface =
 const SurfaceContext = createContext<MuweaveSurface | null>(null)
 export function MuweaveSurfaceProvider({ value, children }: { value: MuweaveSurface; children: ReactNode }): JSX.Element { return <SurfaceContext.Provider value={value}>{children}</SurfaceContext.Provider> }
 export function useMuweaveSurface(): MuweaveSurface { const value = useContext(SurfaceContext); if (!value) throw new Error('useMuweaveSurface must be used inside MuweaveSurfaceProvider'); return value }
+export function useOptionalMuweaveSurface(): MuweaveSurface | null { return useContext(SurfaceContext) }
 function encodeBase64Url(value: string): string { const bytes = new TextEncoder().encode(value); let binary = ''; for (const byte of bytes) binary += String.fromCharCode(byte); return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '') }
 function decodeBase64Url(value: string): string { const padded = value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (value.length % 4)) % 4); const binary = atob(padded); return new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0))) }
 export function encodeFocusToken(target: Omit<MuweaveNavTarget, 'view'>): MuweaveFocusToken {
