@@ -851,3 +851,8 @@ export type {
   ParsedAgentRefUriV1,
 }
 export * from './capability-protocol'
+export type {
+  DataGapReason, DataGap, Measured, FourAxes, VaultOverlayV1, VaultOp, VaultBatchV1,
+  CostMetaV1, GuidedProjectionV1, ImpactPreviewV1, HistogramResultV1,
+} from './projections'
+export * from './projections'
