@@ -6,6 +6,13 @@ import {
   type MuweaveRpcAction,
   type RpcEnvelope,
 } from '../protocol'
+import {
+  clearSharedMediaPending,
+  getSharedMediaPending,
+  getSharedMediaUrl,
+  setSharedMediaPending,
+  setSharedMediaUrl,
+} from './media-cache'
 
 export type BrowserFetchLike = (input: string | URL, init?: RequestInit) => Promise<Response>
 
@@ -62,8 +69,6 @@ function safeMediaUrl(rawUrl: string, base: string): string | undefined {
 
 export function createMuweaveRpcClient(fetchImpl?: BrowserFetchLike): MuweaveRpcClient {
   const guard = new ClientGenerationGuard()
-  // Strictly memory-only media grant cache — NEVER persist short-TTL tokens to localStorage.
-  const mediaCache = new Map<string, { url: string; expiresAt: number }>()
   let batchSupported = true
 
   const call = async <T = unknown>(
@@ -107,16 +112,23 @@ export function createMuweaveRpcClient(fetchImpl?: BrowserFetchLike): MuweaveRpc
   }
 
   const resolveMediaUrl = async (blobDigest: string, mimeType = 'image/png'): Promise<string | undefined> => {
-    const cached = mediaCache.get(blobDigest)
     const now = Date.now()
-    if (cached && cached.expiresAt > now + MEDIA_TOKEN_REFRESH_MARGIN_MS) return cached.url
-    const res = await call<{ token: string; url: string; expiresInMs: number }>('media.token.issue', { blobDigest, mimeType })
-    if (!res.ok || typeof res.data.url !== 'string' || !Number.isSafeInteger(res.data.expiresInMs) || res.data.expiresInMs <= 0) return undefined
-    const base = typeof document !== 'undefined' && document.baseURI ? document.baseURI : 'http://127.0.0.1/'
-    const resolved = safeMediaUrl(res.data.url, base)
-    if (!resolved) return undefined
-    mediaCache.set(blobDigest, { url: resolved, expiresAt: now + res.data.expiresInMs })
-    return resolved
+    const cached = getSharedMediaUrl(blobDigest, now, MEDIA_TOKEN_REFRESH_MARGIN_MS)
+    if (cached) return cached
+    const pending = getSharedMediaPending(blobDigest)
+    if (pending) return pending
+    const request = (async () => {
+      const res = await call<{ token: string; url: string; expiresInMs: number }>('media.token.issue', { blobDigest, mimeType })
+      if (!res.ok || typeof res.data.url !== 'string' || !Number.isSafeInteger(res.data.expiresInMs) || res.data.expiresInMs <= 0) return undefined
+      const base = typeof document !== 'undefined' && document.baseURI ? document.baseURI : 'http://127.0.0.1/'
+      const resolved = safeMediaUrl(res.data.url, base)
+      if (!resolved) return undefined
+      setSharedMediaUrl(blobDigest, { url: resolved, expiresAt: Date.now() + res.data.expiresInMs })
+      return resolved
+    })()
+    setSharedMediaPending(blobDigest, request)
+    request.finally(() => clearSharedMediaPending(blobDigest, request)).catch(() => undefined)
+    return request
   }
 
   const resolveFallbackSingle = async (items: readonly MediaBatchRequestItem[], out: Record<string, string>): Promise<void> => {
@@ -142,9 +154,9 @@ export function createMuweaveRpcClient(fetchImpl?: BrowserFetchLike): MuweaveRpc
 
     for (const item of items) {
       if (!item.blobDigest) continue
-      const cached = mediaCache.get(item.blobDigest)
-      if (cached && cached.expiresAt > now + MEDIA_TOKEN_REFRESH_MARGIN_MS) {
-        out[item.blobDigest] = cached.url
+      const cached = getSharedMediaUrl(item.blobDigest, now, MEDIA_TOKEN_REFRESH_MARGIN_MS)
+      if (cached) {
+        out[item.blobDigest] = cached
       } else if (!missingMap.has(item.blobDigest)) {
         missingMap.set(item.blobDigest, item.mimeType ?? 'image/png')
       }
@@ -164,15 +176,68 @@ export function createMuweaveRpcClient(fetchImpl?: BrowserFetchLike): MuweaveRpc
     const base = typeof document !== 'undefined' && document.baseURI ? document.baseURI : 'http://127.0.0.1/'
     for (let offset = 0; offset < toFetch.length; offset += MEDIA_TOKEN_BATCH_LIMIT) {
       const chunk = toFetch.slice(offset, offset + MEDIA_TOKEN_BATCH_LIMIT)
-      const res = await call<{
-        grants?: Record<string, { token?: string; url?: string; expiresInMs?: number }>
-        missing?: string[]
-      }>('media.token.issue_batch' as MuweaveRpcAction, { items: chunk })
+      const pendingByDigest = new Map<string, Promise<string | undefined>>()
+      const ownedChunk: MediaBatchRequestItem[] = []
+      for (const item of chunk) {
+        const pending = getSharedMediaPending(item.blobDigest)
+        if (pending) {
+          pendingByDigest.set(item.blobDigest, pending)
+          continue
+        }
+        ownedChunk.push(item)
+      }
+      if (ownedChunk.length === 0) {
+        for (const [digest, pending] of pendingByDigest) {
+          const url = await pending
+          if (url) out[digest] = url
+        }
+        continue
+      }
+      const batchResult = (async () => {
+        const result = await call<{
+          grants?: Record<string, { token?: string; url?: string; expiresInMs?: number }>
+          missing?: string[]
+        }>('media.token.issue_batch' as MuweaveRpcAction, { items: ownedChunk })
+        return result
+      })()
+      const batchPromises = new Map<string, Promise<string | undefined>>()
+      for (const item of ownedChunk) {
+        const one = batchResult.then((res) => {
+          if (!res.ok) {
+            if (res.error.code !== 'muweave/unknown_action') return undefined
+            const current = getSharedMediaPending(item.blobDigest)
+            if (current) clearSharedMediaPending(item.blobDigest, current)
+            return resolveMediaUrl(item.blobDigest, item.mimeType ?? 'image/png')
+          }
+          if (!res.data?.grants || typeof res.data.grants !== 'object') {
+            const current = getSharedMediaPending(item.blobDigest)
+            if (current) clearSharedMediaPending(item.blobDigest, current)
+            return resolveMediaUrl(item.blobDigest, item.mimeType ?? 'image/png')
+          }
+          const grant = res.data?.grants?.[item.blobDigest]
+          if (!grant || typeof grant.url !== 'string' || !Number.isSafeInteger(grant.expiresInMs) || (grant.expiresInMs ?? 0) <= 0) return undefined
+          const resolved = safeMediaUrl(grant.url, base)
+          if (!resolved) return undefined
+          setSharedMediaUrl(item.blobDigest, { url: resolved, expiresAt: Date.now() + (grant.expiresInMs as number) })
+          return resolved
+        })
+        batchPromises.set(item.blobDigest, one)
+        setSharedMediaPending(item.blobDigest, one)
+        one.finally(() => clearSharedMediaPending(item.blobDigest, one)).catch(() => undefined)
+      }
+      const res = await batchResult
 
       if (!res.ok) {
         if (res.error.code === 'muweave/unknown_action') {
           batchSupported = false
-          await resolveFallbackSingle(toFetch.slice(offset), out)
+          for (const [digest, promise] of batchPromises) {
+            const url = await promise
+            if (url) out[digest] = url
+          }
+          for (const [digest, pending] of pendingByDigest) {
+            const url = await pending
+            if (url) out[digest] = url
+          }
           return out
         }
         continue
@@ -181,7 +246,14 @@ export function createMuweaveRpcClient(fetchImpl?: BrowserFetchLike): MuweaveRpc
       const grants = res.data?.grants
       if (!grants || typeof grants !== 'object') {
         // Older or mock host returned a non-batch shape; fall back cleanly to single issue.
-        await resolveFallbackSingle(chunk, out)
+        for (const [digest, promise] of batchPromises) {
+          const url = await promise
+          if (url) out[digest] = url
+        }
+        for (const [digest, pending] of pendingByDigest) {
+          const url = await pending
+          if (url) out[digest] = url
+        }
         continue
       }
 
@@ -192,8 +264,12 @@ export function createMuweaveRpcClient(fetchImpl?: BrowserFetchLike): MuweaveRpc
         }
         const resolved = safeMediaUrl(grant.url, base)
         if (!resolved) continue
-        mediaCache.set(digest, { url: resolved, expiresAt: stampedAt + (grant.expiresInMs as number) })
+        setSharedMediaUrl(digest, { url: resolved, expiresAt: stampedAt + (grant.expiresInMs as number) })
         out[digest] = resolved
+      }
+      for (const [digest, pending] of pendingByDigest) {
+        const url = await pending
+        if (url) out[digest] = url
       }
     }
 

@@ -200,6 +200,19 @@ export function computeDominantToneFromDigest(seed: string): MuweaveOklchToneV1 
   return { l, c, h }
 }
 
+function ownerToneFromRecord(record: Record<string, unknown>): MuweaveOklchToneV1 | undefined {
+  const raw = record.dominantTone ?? record.dominant_tone
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const tone = raw as Record<string, unknown>
+  const l = tone.l
+  const c = tone.c
+  const h = tone.h
+  if (typeof l !== 'number' || !Number.isFinite(l) || l < 0 || l > 1) return undefined
+  if (typeof c !== 'number' || !Number.isFinite(c) || c < 0 || c > 0.4) return undefined
+  if (typeof h !== 'number' || !Number.isFinite(h) || h < 0 || h >= 360) return undefined
+  return { l, c, h }
+}
+
 /**
  * Pure TypeScript image header dimension extractor (zero native/npm dependencies).
  * Supports PNG (IHDR), JPEG (SOF0/SOF1/SOF2), and WebP (VP8 / VP8L / VP8X).
@@ -328,6 +341,7 @@ export async function putCasBlob(
   const height = meta?.height ?? parsedDims?.height
   const aspectRatio = computeAspectRatio(width, height)
   const dominantTone = meta?.dominantTone ?? (isImage && (parsedDims !== undefined || aspectRatio !== undefined) ? computeDominantToneFromDigest(blobDigest) : undefined)
+  const toneSource = meta?.dominantTone ? 'owner' : dominantTone ? 'digest_placeholder' : undefined
   return {
     blobDigest,
     mimeType,
@@ -336,6 +350,7 @@ export async function putCasBlob(
     ...(height ? { height } : {}),
     ...(aspectRatio !== undefined ? { aspectRatio } : {}),
     ...(dominantTone ? { dominantTone } : {}),
+    ...(toneSource ? { toneSource } : {}),
     ...(meta?.label ? { label: meta.label } : {}),
   }
 }
@@ -723,6 +738,7 @@ export function normalizeEikonaPayload(raw: Record<string, unknown>): MuweaveEle
           const width = typeof rec.width === 'number' && Number.isFinite(rec.width) && rec.width > 0 ? rec.width : undefined
           const height = typeof rec.height === 'number' && Number.isFinite(rec.height) && rec.height > 0 ? rec.height : undefined
           const aspectRatio = computeAspectRatio(width, height)
+          const ownerTone = ownerToneFromRecord(rec)
           mediaBlobs.push({
             blobDigest: rec.sha256,
             mimeType: String(rec.mime_type ?? 'image/png'),
@@ -730,7 +746,8 @@ export function normalizeEikonaPayload(raw: Record<string, unknown>): MuweaveEle
             ...(width ? { width } : {}),
             ...(height ? { height } : {}),
             ...(aspectRatio !== undefined ? { aspectRatio } : {}),
-            dominantTone: computeDominantToneFromDigest(rec.sha256),
+            dominantTone: ownerTone ?? computeDominantToneFromDigest(rec.sha256),
+            toneSource: ownerTone ? 'owner' : 'digest_placeholder',
             label: String(rec.artifact_id ?? ''),
           })
         }
@@ -797,6 +814,7 @@ export function normalizeEikonaPayload(raw: Record<string, unknown>): MuweaveEle
     const width = typeof artifact.width === 'number' && Number.isFinite(artifact.width) && artifact.width > 0 ? artifact.width : undefined
     const height = typeof artifact.height === 'number' && Number.isFinite(artifact.height) && artifact.height > 0 ? artifact.height : undefined
     const aspectRatio = computeAspectRatio(width, height)
+    const ownerTone = ownerToneFromRecord(artifact)
     out.push(
       buildElement({
         elementId: `eikona-handoff-${handle}`,
@@ -816,7 +834,8 @@ export function normalizeEikonaPayload(raw: Record<string, unknown>): MuweaveEle
               ...(width ? { width } : {}),
               ...(height ? { height } : {}),
               ...(aspectRatio !== undefined ? { aspectRatio } : {}),
-              dominantTone: computeDominantToneFromDigest(sha),
+              dominantTone: ownerTone ?? computeDominantToneFromDigest(sha),
+              toneSource: ownerTone ? 'owner' : 'digest_placeholder',
             }]
           : [],
         payload: {
