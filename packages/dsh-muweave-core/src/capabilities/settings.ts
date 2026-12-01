@@ -7,6 +7,20 @@ export interface HostSettingsV1 {
   dailyCap?: { usd?: number; credits?: number }
 }
 
+export interface SubtreeBudgetLineV1 {
+  unit: 'usd' | 'credits'
+  committed: number
+  spent: number
+  pending: number
+  total: number
+}
+
+export interface SubtreeBudgetV1 {
+  taskIds: string[]
+  lines: SubtreeBudgetLineV1[]
+  unknownCostJobs: number
+}
+
 /** Read settings.v1.json on every call (tiny file); env MUWEAVE_DSH_PAID=1 also enables paid jobs. */
 export function readSettings(pluginDataDir: string, env: NodeJS.ProcessEnv = process.env): HostSettingsV1 & { paidEnabled: boolean } {
   let file: HostSettingsV1 = {}
@@ -85,5 +99,64 @@ export function computeBudget(jobs: readonly JobRecordV1[], settings: ReturnType
       last7Days: last7.lines,
       allTime: allTime.lines,
     },
+  }
+}
+
+/**
+ * Cross-day aggregation across all jobs belonging to a task subtree.
+ * Separates `usd` and `credits` strictly — never sums across units.
+ */
+export function computeSubtreeBudget(
+  jobs: readonly JobRecordV1[],
+  taskIds: ReadonlySet<string> | readonly string[],
+): SubtreeBudgetV1 {
+  const idSet = taskIds instanceof Set ? taskIds : new Set(taskIds)
+  const totals = new Map<'usd' | 'credits', { committed: number; spent: number; pending: number }>([
+    ['usd', { committed: 0, spent: 0, pending: 0 }],
+    ['credits', { committed: 0, spent: 0, pending: 0 }],
+  ])
+  let unknownCostJobs = 0
+
+  for (const job of jobs) {
+    const taskId = job.requester?.taskId
+    if (!taskId || !idSet.has(taskId)) continue
+    if (job.status === 'cancelled' && !job.approvedAt) continue
+    if (job.status === 'failed' && !job.approvedAt) continue
+    if (job.status === 'failed' && job.errorCode === 'OWNER_SUBMIT_FAILED' && !job.ownerJobRef) continue
+
+    if (job.actualCost?.amount !== undefined && (job.actualCost.unit === 'usd' || job.actualCost.unit === 'credits')) {
+      totals.get(job.actualCost.unit)!.spent += job.actualCost.amount
+      continue
+    }
+
+    if (job.approvedAt) {
+      const unit = job.approvedCeiling?.unit ?? job.estimate.unit
+      if (unit === 'usd' || unit === 'credits') {
+        unknownCostJobs += 1
+        totals.get(unit)!.committed += job.approvedCeiling?.amount ?? job.estimate.amount ?? 0
+      }
+      continue
+    }
+
+    if (job.status === 'waiting_approval') {
+      const unit = job.estimate.unit
+      if (unit === 'usd' || unit === 'credits') {
+        totals.get(unit)!.pending += job.estimate.amount ?? 0
+      }
+    }
+  }
+
+  const lines: SubtreeBudgetLineV1[] = []
+  for (const [unit, t] of totals) {
+    const total = t.committed + t.spent + t.pending
+    if (unit === 'usd' || total > 0) {
+      lines.push({ unit, committed: t.committed, spent: t.spent, pending: t.pending, total })
+    }
+  }
+
+  return {
+    taskIds: [...idSet],
+    lines,
+    unknownCostJobs,
   }
 }
