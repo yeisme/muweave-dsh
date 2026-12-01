@@ -2,6 +2,19 @@
 
 All notable milestones of the MuWeave DSH Creator Plugin Suite & `.muweave/` workspace bundle are documented here.
 
+## v12 — Agent Control Plane, Semantic Context & Memory Loop (2026-12-01)
+
+- **P3 Reliable Orchestration & Optional `dsh-fleet` Bridge (Wave A1)**:
+  - Added `bot.upsert` (1 manager + max 6 workers, `BOT_CAPABILITY_FORBIDDEN` blocking `job.approve`), `bot.circuit` (`circuit_open` after 3 consecutive failures requiring `expectedRevision` reset), `task.reconcile` (polls owner state without auto-retry; `RECONCILE_JOBS_UNRESOLVED` until settled; idempotent `confirmFollowUp`), `task.handoff` (permission-intersection `HandoffBriefV1`), and `inbox.list` (`needs_approval` / `needs_info` / `needs_reconcile` / `circuit_open` + atomic `0600` snoozes).
+  - Enforced unit-separated subtree `budgetCeiling` (`DELEGATION_BUDGET_EXCEEDED`), cascade `task.cancel` cancelling `waiting_approval`/`queued` child jobs while marking `running` jobs `reconcile_required`, and optional loopback-only fail-soft `FleetBridge` (`DSH_FLEET_BRIDGE=1`).
+- **Semantic Snapshot, Bounded Batch Query, Memory & Learnings (Wave A2)**:
+  - Added `agent.snapshot` (`muweave.agent-snapshot.v1` with deterministic `@1..@N` refs across 5 views, read-only), `agent.batch_query` (allowlisted read-only batch capped at 8 calls -> `muweave/batch_limit_exceeded`, zero eval), and `agent.skill.guide` (`[muweave:skill] v...`).
+  - Added 3-tier `MemoryStore` (`memory.*`, `studio_prefs` / `project_memory` / `episode_notes`) and user-confirmed `LearningsStore` (`learnings.*`) rejecting plaintext credentials (`sk-*`), host paths (`/Users/...`), and raw prompts (`MEMORY_SENSITIVE_CONTENT_REJECTED` / `LEARNING_SENSITIVE_CONTENT_REJECTED`); expanded MCP to **27 safe tools / 16 resources** and Kit to **8 `bot-tools`**.
+- **Needs-You Drawer, FloatingAgent `@mem:`, Kit Playbook v2 & Verification (Wave A3–A4)**:
+  - Mounted `NeedsYouPill` + `⌘⇧A` (`Mod+Shift+A`) `AgentControlDrawer` (Inbox filters, reconcile-only guard for `orphaned`/`stale`, circuit reset, collapsible idle bots, zero `job.approve` bypass) in `TheaterPage`.
+  - Added target-bot switching (`BOT_SESSION_UNAVAILABLE` bind CTA) and `@mem:` staging sharing the 32 KiB composer byte budget in `FloatingAgentOverlay`, plus Playbook Apps v2 delegation and the `记忆与经验` studio in `KitMainPage`.
+  - Ratcheted `scripts/bundle-budget.json` (`agent_v12`), added real-host Playwright E2E + `3082` live smoke drawer checks, and validated OpenSpec `muweave-dsh-agent-v12`.
+
 ## v11 Phase 4 — Actionable Decision Charts (2026-11-30)
 
 - Added pure projection pipelines for **8 actionable decision charts (`C1`–`C8`)** in `@yeisme/dsh-muweave-core/projections` (`C1` Color Script + OKLCH client pixel tone measurement excluding `digest_placeholder`, `C2` Pacing Curve, `C3` Shot Readiness Matrix with marquee selection, `C4` Asset Health Funnel, `C5` Dual Timeline, `C6` Character Share & Co-occurrence, `C7` Take Quality & Repeated-Job `parentJobId` lineage without fabricating retry counts, `C8` Episode Cost & Elapsed Ledger with multi-unit `CostMetaV1` honesty and `"统计窗口：最近 200 个作业"` header).

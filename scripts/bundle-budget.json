@@ -1,6 +1,6 @@
 {
   "unit": "bytes",
-  "active": "phase4",
+  "active": "agent_v12",
   "baseline_10": {
     "measuredMaxPluginBytes": 559406,
     "measuredTotalBytes": 4182737,
@@ -28,5 +28,11 @@
     "measuredTotalBytes": 2546952,
     "maxPluginBytes": 620000,
     "maxTotalBytes": 2900000
+  },
+  "agent_v12": {
+    "measuredMaxPluginBytes": 619957,
+    "measuredTotalBytes": 2729205,
+    "maxPluginBytes": 650955,
+    "maxTotalBytes": 2865666
   }
 }

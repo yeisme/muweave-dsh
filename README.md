@@ -1,12 +1,12 @@
-# 幕织 MuWeave · DeepSeek Harness 创作插件矩阵（v11）
+# 幕织 MuWeave · DeepSeek Harness 创作插件矩阵（v12）
 
 一套跑在 [DeepSeek Harness](https://github.com/deepseek-ai/dsh)（下称 DSH）里的三端合一（**DSH 剧场 UI + Creator CLI + 本地/远程 MCP Server**）短剧/漫剧创作工作台：把「做一部漫剧 / 竖屏短剧」的六个阶段——**灵感 → 剧本 → 视觉 → 分镜 → 声音 → 成片交付**——做成一条可审核、可质检、可无损粗剪、可回滚、可排期的流水线，而不是一堆生成按钮。
 
 面向一人或 2–3 人的创作小组：真正的瓶颈不是「生成不出一张好图」，而是生成之后的**连续性管控、挑镜、导演审片、质检、粗剪导出与排期**。
 
-> **架构边界**：本仓库是编排与交付层（UI / 审核 / 连续性圣经 / 质检 / 无损粗剪 / 空间画布 / 资产库 / 账本 / 能力网关 / CLI / MCP）。`.muweave/` 是可重建的物化元件目录，绝不直接改写 `.eikona/**`、`.auctra/**`、`.scaena/**` 内部数据库。详见 [docs/INTEGRATIONS.md](./docs/INTEGRATIONS.md)。
+> **架构边界**：本仓库是编排与交付层（UI / 审核 / 连续性圣经 / 质检 / 无损粗剪 / 空间画布 / 资产库 / 账本 / 能力网关 / Agent 控制面 / CLI / MCP）。`.muweave/` 是可重建的物化元件目录，绝不直接改写 `.eikona/**`、`.auctra/**`、`.scaena/**` 内部数据库。详见 [docs/INTEGRATIONS.md](./docs/INTEGRATIONS.md)。
 
-## 当前能力总览（v11）
+## 当前能力总览（v12）
 
 | 维度 | 当前状态 |
 | --- | --- |
@@ -14,10 +14,11 @@
 | 专业工作室 | **空间画布**（`画布`：无限平移缩放、自动铺开、Mermaid 导出）+ **中央资产库**（`资产库`：跨集双向引用矩阵） |
 | 作剧生产台 | 6 轨媒体检查器（`keyframe / reference / video / voice / music / sfx`）+ 5 态乐观锁导演审片 + 原生 HTML5 9:16/16:9 `AnimaticPlayer`（含 **9:16 安全区叠加层**）+ 多集无损粗剪（重排/裁时长/隐藏/转场）+ 批量审片 + 导演键盘流 |
 | 连续性、质检与交付 | **片场连续性圣经**（`project.bible.*`）+ **5 维自动交付质检闸**（`drama.qc.report`）+ **离线甲方审片包 HTML**（零 CDN）与安全反馈回导（默认保护已锁定镜头）+ **FCPXML 1.10 / 剪映草稿 / CMX 3600 EDL / Cut Manifest / CSV / SRT / WebVTT** + `--bundle-dir` 便携媒体包 |
-| 引擎生态与编排 | 内置 **Custom Engine Bridge**（OpenAI / ComfyUI / CLI Wrapper，零明文密钥 + SSRF/HTTPS 围栏）+ 可选零费用 `MUWEAVE_LOCAL_PREVIEW_ADAPTER=1` + `muweave doctor --capabilities` + 多 Agent 编排断路器与级联取消 |
+| Agent 控制面与编排 | **v12 Agent Control Plane**：P3 可靠编排（`bot.upsert` / `bot.circuit` 3 次熔断 / `task.reconcile` 零自动重试 / `task.handoff` / `inbox.list` / 委派子树预算与级联取消）+ `agent.snapshot`（`@1..@N`）与 `agent.batch_query`（≤8 只读批量）+ 3 层记忆（`memory.*`）与用户确认经验（`learnings.*`）+ 剧场 **`NeedsYouPill` / `⌘⇧A` `AgentControlDrawer`** + `FloatingAgent` 目标 Bot 切换与 `@mem:` + Kit **Playbook Apps v2** 与「记忆与经验」台 + 可选回环 **`dsh-fleet` Bridge**（`DSH_FLEET_BRIDGE=1`） |
+| 引擎生态与能力网关 | 内置 **Custom Engine Bridge**（OpenAI / ComfyUI / CLI Wrapper，零明文密钥 + SSRF/HTTPS 围栏）+ 可选零费用 `MUWEAVE_LOCAL_PREVIEW_ADAPTER=1` + `muweave doctor --capabilities` |
 | 验证与跨平台 E2E | `pnpm typecheck`、`pnpm test`（覆盖宿主 RPC、Bundle、CLI、MCP、6 插件样式静态门禁与全房间 UI）、`pnpm build`、`pnpm pack:plugins`（6 `.tgz`）与 **macOS + Linux 双平台真机 Playwright E2E**（产出 6 文件脱敏证据包） |
 
-Phase 2 收敛为统一资产入口。资产库承接视觉候选、空间墙、母版与连续性圣经，Workbench 以 `GuidedDock`、`HeroScaffold`、6 个里程碑与 **Phase 4 决策图表台（「决策图表」，`C1`–`C8` 轻量 SVG 图表、`charts.projection` RPC、客户端像素色调测量与 `Chart-to-Agent` 定位/`@` 暂存）**推进生产，Kit 提供 19 个原生工具与 `tool.call.toolview` 工具卡。MCP 暴露 **23 个脱敏工具**、**`muweave://chart/{chartId}` 动态资源模板**与 **11 个静态资源**，旧 `@yeisme/dsh-muweave-eikona` 已退役并统一为 `@yeisme/dsh-muweave-assets`。
+Phase 2 收敛为统一资产入口。资产库承接视觉候选、空间墙、母版与连续性圣经，Workbench 以 `GuidedDock`、`HeroScaffold`、6 个里程碑与 **Phase 4 决策图表台（「决策图表」，`C1`–`C8` 轻量 SVG 图表、`charts.projection` RPC、客户端像素色调测量与 `Chart-to-Agent` 定位/`@` 暂存）**推进生产；v12 在此基础上补齐 **P3 Agent 控制面、只读语义快照/批量查询、3 层记忆与经验、Playbook Apps v2 与 `NeedsYouPill` / `⌘⇧A` 控制抽屉**。MCP 暴露 **27 个脱敏工具**、**`muweave://chart/{chartId}` 动态资源模板**与 **16 个静态资源**，旧 `@yeisme/dsh-muweave-eikona` 已退役并统一为 `@yeisme/dsh-muweave-assets`。
 
 ## 现在怎么用（4 条路径）
 
@@ -36,7 +37,7 @@ Phase 2 收敛为统一资产入口。资产库承接视觉候选、空间墙、
 | `@yeisme/dsh-muweave-drama` | 插件 2（剧本与分镜） | 场次与双时间轴、分镜表、6 轨 `ShotInspector`、审片、质检与交付导出 |
 | `@yeisme/dsh-muweave-canvas` | 插件 3（创作画布） | 双模式空间画布（`wall` 参考墙聚类 / `flow` 分镜故事流泳道与连线）、固定坐标与便签持久化、Lasso `@` 引用与共享 Mermaid 导出 |
 | `@yeisme/dsh-muweave-assets` | 插件 4（统一资产库） | 视觉候选空间墙、母版与连续性圣经、跨领域中央资产目录、4 轴就绪点与跨集引用矩阵 |
-| `@yeisme/dsh-muweave-kit` | 插件 5（工具箱） | `muweave-creator` 预设、19 个原生工具、`tool.call.toolview` 工具卡、中文 `/` 技能与 CLI/MCP 接入向导 |
+| `@yeisme/dsh-muweave-kit` | 插件 5（工具箱） | `muweave-creator` 预设、Playbook Apps v2、`记忆与经验`台、`tool.call.toolview` 工具卡、中文 `/` 技能与 CLI/MCP 接入向导 |
 | `@yeisme/dsh-muweave-schedule` | 插件 6（排期） | 发布排期月历、待排池搜索与项目作用域排期 |
 
 Phase 2 已收敛创作入口。旧 room 与 stage tab 只在迁移表中保留兼容映射，既有 owner 数据不被插件直接读取或改写。
@@ -102,7 +103,7 @@ pnpm muweave schedule list --workspace ./demo-ep01
 
 ## MCP Server（本地 stdio / 远程 HTTP）接入指南
 
-`@yeisme/dsh-muweave-core` 内置零新增依赖的 MCP JSON-RPC 2.0 服务（**23 个脱敏工具、11 个 `muweave://*` 静态资源、3 个创作提示词**），覆盖工作区状态、分镜审片、无损粗剪、NLE/字幕/审片包导出、排期、诊断、连续性圣经、交付质检、自定义 Bridge、模块化顶栏、空间画布、统一资产库与多 Agent 编排控制。v11 Phase 2 固定为 4 个 Header Tab 与 7 个剧场 room，**绝不暴露 `job.approve` 等自动付费审批动作**。
+`@yeisme/dsh-muweave-core` 内置零新增依赖的 MCP JSON-RPC 2.0 服务（**27 个脱敏工具、16 个 `muweave://*` 静态资源、3 个创作提示词**），覆盖工作区状态、语义快照、只读批量查询、记忆与经验读取、分镜审片、无损粗剪、NLE/字幕/审片包导出、排期、诊断、连续性圣经、交付质检、自定义 Bridge、模块化顶栏、空间画布、统一资产库与多 Agent 编排控制。v11 Phase 2 固定为 4 个 Header Tab 与 7 个剧场 room，**绝不暴露 `job.approve` 等自动付费审批动作**。
 
 ### 1. 本地 stdio（Claude Desktop / Cursor 等）
 

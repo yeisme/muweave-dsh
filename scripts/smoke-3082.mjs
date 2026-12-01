@@ -221,6 +221,19 @@ async function assertAssetVault(page) {
   await assertToolCardsSafe(page, 'assets')
 }
 
+async function assertAgentControlDrawer(page) {
+  const pill = page.locator('[data-muweave-needs-you-pill="true"]').first()
+  await pill.waitFor({ state: 'visible', timeout: 10_000 })
+  await pill.click()
+  const drawer = page.locator('[data-muweave-agent-control-drawer="true"]').first()
+  await drawer.waitFor({ state: 'visible', timeout: 10_000 })
+  await assertToolCardsSafe(page, 'agent-control-drawer')
+  await assertForbiddenText(page, 'agent-control-drawer', path.join(evidenceDir, 'agent-control-drawer-forbidden.png'))
+  await page.screenshot({ path: path.join(evidenceDir, 'agent-control-drawer.png'), animations: 'disabled' })
+  await page.keyboard.press('Escape')
+  await drawer.waitFor({ state: 'detached', timeout: 10_000 })
+}
+
 async function dismissStartupDialogs(page) {
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const dialog = page.locator('[role="dialog"], [aria-modal="true"]').first()
@@ -338,8 +351,9 @@ async function run() {
       await assertForbiddenText(page, 'room:' + roomId, path.join(evidenceDir, 'room-' + (index + 1) + '-forbidden.png'))
       await page.screenshot({ path: path.join(evidenceDir, 'room-' + (index + 1) + '.png'), animations: 'disabled' })
     }
+    await assertAgentControlDrawer(page)
     if (pageErrors.length || serverErrors.length) throw new Error('Browser diagnostics failed')
-    await writeFile(path.join(evidenceDir, 'summary.json'), JSON.stringify({ schema_version: 'yeisme.integration_test_evidence.v1', project: 'muweave-dsh', run_id: 'smoke-3082-' + stamp, layer: 'e2e', command: 'node scripts/smoke-3082.mjs', status: 'passed', exit_code: 0, target: SMOKE_ORIGIN, header_tabs: EXPECTED_HEADER_TABS.map(function (tab) { return tab.zh }), rooms: REGISTERED_ROOMS, host_info: info, forbidden_text_checks: forbiddenChecks, diagnostics: { page_errors: pageErrors.length, server_errors: serverErrors.length }, evidence: { directory: evidenceDir, screenshots: 'tab-*.png and room-*.png' }, redaction: { enabled: true, policy: 'tokens, cookies, authorization headers, prompts and host paths excluded' } }, null, 2) + '\n')
+    await writeFile(path.join(evidenceDir, 'summary.json'), JSON.stringify({ schema_version: 'yeisme.integration_test_evidence.v1', project: 'muweave-dsh', run_id: 'smoke-3082-' + stamp, layer: 'e2e', command: 'node scripts/smoke-3082.mjs', status: 'passed', exit_code: 0, target: SMOKE_ORIGIN, header_tabs: EXPECTED_HEADER_TABS.map(function (tab) { return tab.zh }), rooms: REGISTERED_ROOMS, host_info: info, forbidden_text_checks: forbiddenChecks, diagnostics: { page_errors: pageErrors.length, server_errors: serverErrors.length }, evidence: { directory: evidenceDir, screenshots: 'tab-*.png, room-*.png, workbench-charts.png, agent-control-drawer.png' }, redaction: { enabled: true, policy: 'tokens, cookies, authorization headers, prompts and host paths excluded' } }, null, 2) + '\n')
     process.stdout.write('3082 smoke passed. Evidence: ' + evidenceDir + '\n')
   } finally {
     await browser.close().catch(function () {})

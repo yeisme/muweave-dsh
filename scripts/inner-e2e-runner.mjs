@@ -177,7 +177,7 @@ try {
           botId: 'muweave-manager',
           role: 'manager',
           presetRef: 'muweave-creator',
-          capabilityGrants: ['task.delegate'],
+          capabilityGrants: ['task.delegate', 'eikona.image.generate'],
           ownerScopes: [],
           workspaceScopes: ['*'],
           budgetEnvelope: { unit: 'none' },
@@ -186,6 +186,28 @@ try {
         },
         {
           botId: 'muweave-worker',
+          role: 'worker',
+          presetRef: 'muweave-creator-worker',
+          capabilityGrants: ['task.delegate', 'eikona.image.generate'],
+          ownerScopes: [],
+          workspaceScopes: ['*'],
+          budgetEnvelope: { unit: 'none' },
+          state: 'active',
+          revision: 1,
+        },
+        {
+          botId: 'worker-cb',
+          role: 'worker',
+          presetRef: 'muweave-creator-worker',
+          capabilityGrants: ['task.delegate'],
+          ownerScopes: [],
+          workspaceScopes: ['*'],
+          budgetEnvelope: { unit: 'usd', amount: 2 },
+          state: 'active',
+          revision: 1,
+        },
+        {
+          botId: 'worker-idle',
           role: 'worker',
           presetRef: 'muweave-creator-worker',
           capabilityGrants: ['task.delegate'],
@@ -197,6 +219,32 @@ try {
         },
       ],
       pauses: {},
+    }) + '\n',
+    { mode: 0o600 },
+  )
+  await writeFile(
+    path.join(botDataDir, 'tasks.v1.json'),
+    JSON.stringify({
+      schema: 'muweave.tasks.v1',
+      tasks: [
+        {
+          taskId: 'task_e2e_orphan',
+          workspaceId: `integration-${runId}`,
+          rootTaskId: 'task_e2e_orphan',
+          assignedBy: { botId: 'muweave-manager' },
+          assignedTo: { botId: 'muweave-worker' },
+          goal: 'E2E seeded in-flight task for orphan reconcile verification',
+          status: 'running',
+          attention: 'working',
+          idempotencyKey: `orphan-${runId}`,
+          payloadDigest: 'sha256:0000000000000000000000000000000000000000000000000000000000000001',
+          traceId: `trace_orphan_${runId}`,
+          depth: 0,
+          revision: 1,
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+        },
+      ],
     }) + '\n',
     { mode: 0o600 },
   )
@@ -383,6 +431,194 @@ try {
   }
   recordBotTaskStep('idempotency', 'task.delegate', `replayed ${taskId}; conflict code TASK_IDEMPOTENCY_CONFLICT`, { taskId, conflictCode: conflictResponse.error.code })
   await writeFile(path.join(artifactsDir, 'bot-task-rpc.json'), JSON.stringify({ schema: 'muweave.bot-task-rpc.v1', workspaceId, managerId: manager.botId, workerId, steps: botTaskRpcEvidence }, null, 2) + '\n')
+
+  // Wave A4 real-host RPC assertions: active workspace resolution, cascade job cancellation,
+  // zero bot job.approve bypass, orphan reconcile rule, circuit_open, agent.snapshot,
+  // agent.batch_query (>8 limit), agent.skill.guide, and sanitized memory/learnings.
+  const wsListRes = (await rpc('workspace.list', {})).body
+  const activeWorkspaceId = wsListRes?.ok && Array.isArray(wsListRes.data?.workspaces) ? wsListRes.data.workspaces[0]?.workspaceId : undefined
+  if (!activeWorkspaceId) {
+    throw new Error(`Expected active workspace from workspace.list, got: ${JSON.stringify(wsListRes)}`)
+  }
+
+  // Cascade task.cancel cancelling child tasks + child capability jobs (and blocking bot job.approve)
+  const cascadeRootRes = (await rpc('task.create', {
+    workspaceId: activeWorkspaceId,
+    goal: 'Wave A4 cascade root task',
+    idempotencyKey: `cascade-root-${runId}`,
+    budgetCeiling: { unit: 'usd', amount: 2 },
+  })).body
+  const cascadeRootId = cascadeRootRes?.data?.task?.taskId
+  if (!cascadeRootRes?.ok || !cascadeRootId) throw new Error(`cascade task.create failed: ${JSON.stringify(cascadeRootRes)}`)
+  const cascadeChildRes = (await rpc('task.delegate', {
+    workspaceId: activeWorkspaceId,
+    goal: 'Wave A4 cascade child task',
+    assignedBy: { botId: manager.botId },
+    assignedToBotId: workerId,
+    parentTaskRef: cascadeRootId,
+    idempotencyKey: `cascade-child-${runId}`,
+  })).body
+  const cascadeChildId = cascadeChildRes?.data?.task?.taskId
+  if (!cascadeChildRes?.ok || !cascadeChildId) throw new Error(`cascade task.delegate failed: ${JSON.stringify(cascadeChildRes)}`)
+  const cascadeEstRes = (await rpc('capability.estimate', {
+    workspaceId: activeWorkspaceId,
+    capabilityId: 'eikona.image.generate',
+    input: { prompt: 'cascade preview shot' },
+    slots: 1,
+  })).body
+  const cascadeEstId = cascadeEstRes?.data?.estimate?.estimateId
+  if (!cascadeEstRes?.ok || !cascadeEstId) throw new Error(`cascade capability.estimate failed: ${JSON.stringify(cascadeEstRes)}`)
+  const cascadeJobReq = (await rpc('job.request', {
+    workspaceId: activeWorkspaceId,
+    estimateId: cascadeEstId,
+    idempotencyKey: `cascade-job-${runId}`,
+    requestedBy: 'agent',
+    requester: { taskId: cascadeChildId, botId: workerId },
+  })).body
+  const cascadeJobId = cascadeJobReq?.data?.job?.jobId
+  if (!cascadeJobReq?.ok || !cascadeJobId || cascadeJobReq.data.job.status !== 'waiting_approval') {
+    throw new Error(`cascade job.request failed: ${JSON.stringify(cascadeJobReq)}`)
+  }
+  const botApproveAttempt = (await rpc('job.approve', {
+    jobId: cascadeJobId,
+    ceiling: { unit: 'usd', amount: 1 },
+    requestedBy: 'agent',
+    requester: { botId: workerId },
+  })).body
+  if (botApproveAttempt?.ok || botApproveAttempt?.error?.code !== 'APPROVAL_REQUIRED') {
+    throw new Error(`Expected bot job.approve rejection with APPROVAL_REQUIRED, got: ${JSON.stringify(botApproveAttempt)}`)
+  }
+  const cascadeCancelRes = (await rpc('task.cancel', { taskId: cascadeRootId })).body
+  if (
+    !cascadeCancelRes?.ok ||
+    !cascadeCancelRes.data?.cancelledTaskIds?.includes(cascadeRootId) ||
+    !cascadeCancelRes.data?.cancelledTaskIds?.includes(cascadeChildId) ||
+    !cascadeCancelRes.data?.cancelledJobIds?.includes(cascadeJobId)
+  ) {
+    throw new Error(`Expected cascade task.cancel to cancel parent, child, and child job: ${JSON.stringify(cascadeCancelRes)}`)
+  }
+  const cancelledJobStatus = (await rpc('job.get', { jobId: cascadeJobId })).body
+  if (!cancelledJobStatus?.ok || cancelledJobStatus.data?.job?.status !== 'cancelled') {
+    throw new Error(`Expected cancelled job status after cascade task.cancel, got: ${JSON.stringify(cancelledJobStatus)}`)
+  }
+  process.stdout.write(`Verified cascade task.cancel cancelled ${cascadeRootId}, ${cascadeChildId}, and child job ${cascadeJobId} (bot job.approve blocked).\n`)
+
+  // Verify seeded orphan task transitioned to orphaned on boot (no auto-retry) + trip worker-cb to circuit_open
+  const orphanGet = (await rpc('task.get', { taskId: 'task_e2e_orphan' })).body
+  if (!orphanGet?.ok || orphanGet.data?.task?.status !== 'orphaned' || orphanGet.data?.task?.reconciledFollowUpTaskId) {
+    throw new Error(`Expected seeded task_e2e_orphan to be orphaned without auto-retry: ${JSON.stringify(orphanGet)}`)
+  }
+  for (let f = 1; f <= 3; f += 1) {
+    const cbRes = (await rpc('bot.circuit', { botId: 'worker-cb', action: 'record_failure', errorCode: `E_E2E_${f}` })).body
+    if (!cbRes?.ok) throw new Error(`bot.circuit failure ${f} failed: ${JSON.stringify(cbRes)}`)
+    if (f === 3 && (!cbRes.data?.opened || cbRes.data?.bot?.state !== 'circuit_open')) {
+      throw new Error(`Expected worker-cb circuit_open on 3rd failure: ${JSON.stringify(cbRes)}`)
+    }
+  }
+  const inboxCheck = (await rpc('inbox.list', {})).body
+  if (
+    !inboxCheck?.ok ||
+    !inboxCheck.data?.items?.some((it) => it?.itemId === 'task:task_e2e_orphan' && it?.label === 'needs_reconcile') ||
+    !inboxCheck.data?.items?.some((it) => it?.itemId === 'bot:worker-cb' && it?.category === 'circuit')
+  ) {
+    throw new Error(`Expected orphan reconcile and circuit_open items in inbox.list: ${JSON.stringify(inboxCheck)}`)
+  }
+
+  // Wave A2 RPCs: agent.snapshot, agent.batch_query, agent.skill.guide, memory.upsert, learnings.record
+  const snapRes = (await rpc('agent.snapshot', { workspaceId: activeWorkspaceId, view: 'production' })).body
+  if (
+    !snapRes?.ok ||
+    snapRes.data?.schema !== 'muweave.agent-snapshot.v1' ||
+    typeof snapRes.data?.outline !== 'string' ||
+    !snapRes.data.outline.length ||
+    !snapRes.data?.refs?.['@1'] ||
+    containsHostPath(snapRes.data)
+  ) {
+    throw new Error(`agent.snapshot verification failed: ${JSON.stringify(snapRes)}`)
+  }
+  const batchOk = (await rpc('agent.batch_query', {
+    workspaceId: activeWorkspaceId,
+    calls: [
+      { id: 'q1', action: 'agent.snapshot', payload: { view: 'production' } },
+      { id: 'q2', action: 'bot.roster' },
+      { id: 'q3', action: 'inbox.list' },
+    ],
+  })).body
+  if (!batchOk?.ok || batchOk.data?.succeededCount !== 3 || batchOk.data?.failedCount !== 0) {
+    throw new Error(`agent.batch_query valid batch failed: ${JSON.stringify(batchOk)}`)
+  }
+  const batchOverLimit = (await rpc('agent.batch_query', {
+    workspaceId: activeWorkspaceId,
+    calls: Array.from({ length: 9 }, (_, idx) => ({ id: `q${idx + 1}`, action: 'inbox.list' })),
+  })).body
+  if (batchOverLimit?.ok || batchOverLimit?.error?.code !== 'muweave/batch_limit_exceeded') {
+    throw new Error(`Expected >8 agent.batch_query to fail with muweave/batch_limit_exceeded: ${JSON.stringify(batchOverLimit)}`)
+  }
+  const skillGuideRes = (await rpc('agent.skill.guide', {})).body
+  if (
+    !skillGuideRes?.ok ||
+    typeof skillGuideRes.data?.header !== 'string' ||
+    !/^\[muweave:skill\] v/.test(skillGuideRes.data.header) ||
+    !String(skillGuideRes.data?.markdown ?? '').includes('[muweave:skill] v')
+  ) {
+    throw new Error(`agent.skill.guide verification failed: ${JSON.stringify(skillGuideRes)}`)
+  }
+  const safeMem = (await rpc('memory.upsert', {
+    tier: 'studio_prefs',
+    workspaceId: activeWorkspaceId,
+    key: 'e2e-framing',
+    content: 'Keep 9:16 vertical framing crisp across episodes',
+    tags: ['e2e'],
+    expectedRevision: 0,
+  })).body
+  if (!safeMem?.ok || !safeMem.data?.entry?.memoryId) {
+    throw new Error(`Safe memory.upsert failed: ${JSON.stringify(safeMem)}`)
+  }
+  const longCredMem = (await rpc('memory.upsert', {
+    tier: 'project_memory',
+    workspaceId: activeWorkspaceId,
+    key: 'bad-long-cred',
+    content: 'token sk-testsecret1234567890',
+    expectedRevision: 0,
+  })).body
+  if (longCredMem?.ok || longCredMem?.error?.code !== 'muweave/plaintext_credential_rejected') {
+    throw new Error(`Expected muweave/plaintext_credential_rejected for long sk- token, got: ${JSON.stringify(longCredMem)}`)
+  }
+  for (const badContent of ['token sk-secret123456', 'path /Users/alice/secret.txt']) {
+    const badMem = (await rpc('memory.upsert', {
+      tier: 'project_memory',
+      workspaceId: activeWorkspaceId,
+      key: 'bad-mem',
+      content: badContent,
+      expectedRevision: 0,
+    })).body
+    if (badMem?.ok || badMem?.error?.code !== 'MEMORY_SENSITIVE_CONTENT_REJECTED') {
+      throw new Error(`Expected MEMORY_SENSITIVE_CONTENT_REJECTED for ${badContent}, got: ${JSON.stringify(badMem)}`)
+    }
+  }
+  const safeLearn = (await rpc('learnings.record', {
+    title: 'E2E Sunburst WxH Check',
+    domain: 'eikona',
+    triggerCondition: 'Before eikona bind',
+    checklistSteps: ['Verify 1152x2048 portrait dimensions'],
+    userConfirmed: true,
+  })).body
+  if (!safeLearn?.ok || !safeLearn.data?.learning?.learningId) {
+    throw new Error(`Safe learnings.record failed: ${JSON.stringify(safeLearn)}`)
+  }
+  for (const badStep of ['sk-secret123456', '/Users/alice/secret.txt']) {
+    const badLearn = (await rpc('learnings.record', {
+      title: 'Bad Learning',
+      domain: 'eikona',
+      triggerCondition: 'Never save',
+      checklistSteps: [badStep],
+      userConfirmed: true,
+    })).body
+    if (badLearn?.ok || badLearn?.error?.code !== 'LEARNING_SENSITIVE_CONTENT_REJECTED') {
+      throw new Error(`Expected LEARNING_SENSITIVE_CONTENT_REJECTED for ${badStep}, got: ${JSON.stringify(badLearn)}`)
+    }
+  }
+  process.stdout.write('Verified Wave A2 RPCs (agent.snapshot, agent.batch_query <=8/>8, agent.skill.guide, memory/learnings safe + sensitive rejection).\n')
 
   // Seed Continuity Bible character anchors in the active workspace so the Asset Vault Bind Target Dock
   // exposes real character anchor drop targets during the spatial canvas E2E checks.
@@ -571,7 +807,13 @@ try {
         await page.keyboard.press('Escape')
         await modal.waitFor({ state: 'detached', timeout: 5_000 })
       }
-      // v6: open GenerationDrawer and capture Orchestration & Circuit Breaker tab at 1440x900
+      // v12: verify agent.snapshot does NOT alter the current theater room
+      const snapCheckInRoom = (await rpc('agent.snapshot', { workspaceId: activeWorkspaceId, view: 'drama' })).body
+      if (!snapCheckInRoom?.ok || (await page.locator('[data-muweave-theater="muweave-workbench"]').count()) !== 1) {
+        throw new Error('agent.snapshot changed or unmounted current theater room')
+      }
+
+      // v6: open GenerationDrawer and capture Orchestration & Circuit Breaker tab + verify task.trace
       const genTopBtn = page.getByRole('button', { name: /^(生成|Generate)$/ }).first()
       if ((await genTopBtn.count()) > 0 && (await genTopBtn.isVisible())) {
         await genTopBtn.click()
@@ -581,6 +823,11 @@ try {
         if ((await orchTab.count()) > 0 && (await orchTab.isVisible())) {
           await orchTab.click()
           await page.waitForTimeout(300)
+          const firstTraceBtn = genDrawer.locator('[data-task-trace-btn]').first()
+          if ((await firstTraceBtn.count()) > 0 && (await firstTraceBtn.isVisible())) {
+            await firstTraceBtn.click()
+            await genDrawer.locator('[data-task-trace-panel]').first().waitFor({ state: 'visible', timeout: 5_000 })
+          }
           await page.screenshot({ path: path.join(artifactsDir, 'orchestration-drawer-1440x900.png') })
         }
         const closeGenBtn = genDrawer.getByRole('button', { name: /关闭生成台|Close generation desk/ }).first()
@@ -589,6 +836,52 @@ try {
           await genDrawer.waitFor({ state: 'detached', timeout: 5_000 })
         }
       }
+
+      // v12: open AgentControlDrawer via NeedsYouPill, verify Inbox/Roster(circuit_open, collapsible idle)/Reconcile-only/Mod+Shift+A, and capture 1440x900 + 390x844
+      const needsYouPill = page.locator('[data-muweave-needs-you-pill="true"][data-state="ready"]').first()
+      await needsYouPill.waitFor({ state: 'visible', timeout: 10_000 })
+      await needsYouPill.click()
+      const acDrawer = page.locator('[data-muweave-agent-control-drawer="true"]').first()
+      await acDrawer.waitFor({ state: 'visible', timeout: 5_000 })
+      await assertSurfaceTextClean(page, 'agent-control-drawer', 'agent-control-drawer-forbidden-text.png')
+      await assertNativeToolCardsSafe(page, 'agent-control-drawer')
+      const orphanItem = acDrawer.locator('[data-ac-inbox-item="task:task_e2e_orphan"]').first()
+      await orphanItem.waitFor({ state: 'visible', timeout: 5_000 })
+      const orphanActionBtns = await orphanItem.locator('[data-ac-item-actions] button').count()
+      if (orphanActionBtns !== 1) {
+        throw new Error(`Expected orphan reconcile item to expose exactly 1 reconcile button (no auto-retry), found ${orphanActionBtns}`)
+      }
+      await acDrawer.locator('[data-ac-bot-row="worker-cb"][data-bot-state="circuit_open"]').first().waitFor({ state: 'visible', timeout: 5_000 })
+      if ((await acDrawer.locator('[data-ac-idle-bots-list="true"]').count()) !== 0) {
+        throw new Error('AgentControlDrawer idle bots list must be collapsed by default')
+      }
+      await acDrawer.locator('[data-ac-toggle-idle="true"]').click()
+      await acDrawer.locator('[data-ac-idle-bots-list="true"] [data-ac-bot-row="worker-idle"]').first().waitFor({ state: 'visible', timeout: 5_000 })
+      await page.evaluate(() => document.body.removeAttribute('data-ds-dark-theme'))
+      await page.waitForTimeout(250)
+      await page.screenshot({ path: path.join(artifactsDir, 'agent-control-drawer-1440x900.png'), animations: 'disabled' })
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.waitForTimeout(250)
+      await page.screenshot({ path: path.join(artifactsDir, 'agent-control-drawer-390x844.png'), animations: 'disabled' })
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await page.waitForTimeout(200)
+      const rpcCountBeforeAcActions = rpcLines.length
+      await acDrawer.locator('[data-ac-reconcile-btn="task:task_e2e_orphan"]').click()
+      await page.waitForTimeout(250)
+      await acDrawer.locator('[data-ac-bot-row="worker-cb"] [data-ac-reset-circuit="worker-cb"]').click()
+      await acDrawer.locator('[data-ac-bot-row="worker-cb"][data-bot-state="active"]').first().waitFor({ state: 'visible', timeout: 5_000 })
+      const acRpcSlice = rpcLines.slice(rpcCountBeforeAcActions)
+      if (acRpcSlice.some((line) => /\b(job\.approve|job\.request)\b/.test(line))) {
+        throw new Error(`AgentControlDrawer reconcile/reset triggered unexpected job.approve or auto-retry job.request: ${acRpcSlice.join('\n')}`)
+      }
+      await page.keyboard.press('Escape')
+      await acDrawer.waitFor({ state: 'detached', timeout: 5_000 })
+      await page.locator('[data-muweave-workspace-root="true"]').first().click({ position: { x: 4, y: 4 } })
+      await page.keyboard.press('Control+Shift+A')
+      await acDrawer.waitFor({ state: 'visible', timeout: 5_000 })
+      await page.keyboard.press('Escape')
+      await acDrawer.waitFor({ state: 'detached', timeout: 5_000 })
+      process.stdout.write('Verified NeedsYouPill, AgentControlDrawer (Inbox, circuit_open, collapsible idle, orphan reconcile no-retry, Control+Shift+A), and Task Trace.\n')
       await page.setViewportSize({ width: 390, height: 844 })
       await page.waitForTimeout(250)
       await page.screenshot({ path: path.join(artifactsDir, 'workbench-panel-390x844.png') })
@@ -730,6 +1023,40 @@ try {
     if (room.name === 'kit') {
       await page.waitForTimeout(300)
       await page.screenshot({ path: path.join(artifactsDir, 'kit-panel-1440x900.png') })
+      // v12: Playbook Apps v2 delegation + 记忆与经验 studio (safe + sensitive rejection + skill guide)
+      const rpcCountBeforeKit = rpcLines.length
+      const playbookV2 = page.locator('[data-kit-playbook-v2="true"]').first()
+      await playbookV2.waitFor({ state: 'visible', timeout: 5_000 })
+      await playbookV2.locator('[data-kit-playbook-worker="true"]').selectOption('muweave-worker')
+      await playbookV2.locator('[data-kit-playbook-budget-amount="true"]').fill('1.5')
+      await playbookV2.locator('[data-kit-playbook-delegate="true"]').click()
+      await playbookV2.locator('[data-kit-playbook-delegate-receipt="true"]').waitFor({ state: 'visible', timeout: 10_000 })
+
+      const memTab = page.getByRole('tab', { name: /记忆与经验/ }).first()
+      await memTab.waitFor({ state: 'visible', timeout: 5_000 })
+      await memTab.click()
+      const memStudio = page.locator('[data-kit-memory-studio="true"]').first()
+      await memStudio.waitFor({ state: 'visible', timeout: 5_000 })
+      const guideText = await memStudio.locator('[data-kit-skill-guide="true"]').innerText()
+      if (!guideText.includes('[muweave:skill] v')) {
+        throw new Error('Kit 记忆与经验 skill guide missing [muweave:skill] v header')
+      }
+      await memStudio.getByText('e2e-framing').first().waitFor({ state: 'visible', timeout: 5_000 })
+      await memStudio.getByText('E2E Sunburst WxH Check').first().waitFor({ state: 'visible', timeout: 5_000 })
+      await memStudio.locator('[data-kit-memory-key="true"]').fill('ui-bad-key')
+      await memStudio.locator('[data-kit-memory-content="true"]').fill('token sk-secret123456')
+      await memStudio.locator('[data-kit-memory-save="true"]').click()
+      const memNoticeText = await memStudio.locator('[data-kit-memory-notice="true"]').innerText()
+      if (!memNoticeText.includes('MEMORY_SENSITIVE_CONTENT_REJECTED')) {
+        throw new Error(`Expected MEMORY_SENSITIVE_CONTENT_REJECTED notice in Kit memory form, got: ${memNoticeText}`)
+      }
+      await page.waitForTimeout(200)
+      await page.screenshot({ path: path.join(artifactsDir, 'kit-memory-studio-1440x900.png'), animations: 'disabled' })
+      const kitRpcSlice = rpcLines.slice(rpcCountBeforeKit)
+      if (kitRpcSlice.some((line) => /\bjob\.approve\b/.test(line))) {
+        throw new Error(`Kit Playbook v2 or Memory Studio unexpectedly triggered job.approve: ${kitRpcSlice.join('\n')}`)
+      }
+
       // v5/v6: capture CLI & MCP Integration Guide card inside CLI 操作卡 tab
       const cliTab = page.getByRole('tab', { name: /CLI 操作卡|CLI Cards/ }).first()
       if ((await cliTab.count()) > 0 && (await cliTab.isVisible())) {
@@ -738,7 +1065,7 @@ try {
         await page.waitForTimeout(250)
         await page.screenshot({ path: path.join(artifactsDir, 'kit-cli-mcp-1440x900.png') })
       }
-      process.stdout.write(`Verified theater room [${room.name}] rendered templates and CLI & MCP guide.\n`)
+      process.stdout.write(`Verified theater room [${room.name}] rendered Playbook v2, 记忆与经验, templates and CLI & MCP guide.\n`)
       continue
     }
     await page.waitForTimeout(300)
@@ -1153,6 +1480,25 @@ try {
   await page.locator('[data-muweave-floating-agent="pill"] button').click()
   await page.locator('[data-muweave-floating-agent="bar"][data-ready="true"]').waitFor({ state: 'visible' })
   process.stdout.write('Verified shell.overlay 3-state Floating Agent transitions (bar -> panel -> pill -> bar).\n')
+
+  // v12: FloatingAgent target Bot switch (BOT_SESSION_UNAVAILABLE + bind CTA) & @mem: trigger
+  const floatBotSelect = page.locator('[data-muweave-float-bot-selector="true"]').first()
+  await floatBotSelect.waitFor({ state: 'visible', timeout: 5_000 })
+  await floatBotSelect.selectOption('muweave-worker')
+  await page.locator('[data-muweave-bot-session-error="BOT_SESSION_UNAVAILABLE"]').first().waitFor({ state: 'visible', timeout: 5_000 })
+  await page.locator('[data-muweave-bind-bot-session="muweave-worker"]').first().waitFor({ state: 'visible', timeout: 5_000 })
+  await floatBotSelect.selectOption('muweave-manager')
+  await page.locator('[data-muweave-bot-session-error="BOT_SESSION_UNAVAILABLE"]').waitFor({ state: 'detached', timeout: 5_000 })
+  await page.locator('[data-muweave-insert-mem-trigger="true"]').first().click()
+  await page.locator('[data-muweave-float-mem-menu="true"]').first().waitFor({ state: 'visible', timeout: 5_000 })
+  await page.locator('[data-muweave-mem-candidate^="mem_"]').first().click()
+  await page.locator('[data-muweave-floating-agent] [data-staged-chip="memory"]').first().waitFor({ state: 'visible', timeout: 5_000 })
+  const clearAfterMemBtn = page.locator('[data-muweave-floating-agent] [aria-label*="清空"], [data-muweave-floating-agent] [aria-label*="Clear"]').first()
+  if ((await clearAfterMemBtn.count()) > 0 && (await clearAfterMemBtn.isVisible().catch(() => false))) {
+    await clearAfterMemBtn.click()
+  }
+  await page.locator('[data-muweave-floating-agent] input.mw-fa-input').first().fill('')
+  process.stdout.write('Verified FloatingAgent target bot switch (BOT_SESSION_UNAVAILABLE + bind CTA) and @mem: trigger staging.\n')
 
   // Multi-breakpoint geometry check (1440, 1024, 768, 390): ensure Floating Agent NEVER overlaps settings.launcher button
   const viewports = [
