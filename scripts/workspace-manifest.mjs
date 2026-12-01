@@ -24,6 +24,7 @@ export const CORE_SUBPATHS = Object.freeze({
   '@yeisme/muweave-bundle/consumer': './packages/muweave-bundle/src/consumer.ts',
   '@yeisme/muweave-bundle': './packages/muweave-bundle/src/index.ts',
   '@yeisme/dsh-muweave-core/client/spatial': './packages/dsh-muweave-core/src/client/spatial.ts',
+  '@yeisme/dsh-muweave-core/client/styles/agent-control.css': './packages/dsh-muweave-core/src/client/styles/agent-control.css.ts',
   '@yeisme/dsh-muweave-core/client/styles/agent.css': './packages/dsh-muweave-core/src/client/styles/agent.css.ts',
   '@yeisme/dsh-muweave-core/client/styles/base.css': './packages/dsh-muweave-core/src/client/styles/base.css.ts',
   '@yeisme/dsh-muweave-core/client/styles/canvas.css': './packages/dsh-muweave-core/src/client/styles/canvas.css.ts',

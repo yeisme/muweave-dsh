@@ -13,6 +13,7 @@ export interface KeyBinding {
 
 export const MUWEAVE_KEYMAP: readonly KeyBinding[] = [
   { id: 'command-palette', keys: ['mod+k'], scope: 'global', labelZh: '打开命令面板', labelEn: 'Open command palette' },
+  { id: 'agent-control-drawer', keys: ['mod+shift+a'], scope: 'global', labelZh: '打开 Agent 控制抽屉', labelEn: 'Toggle Agent Control Drawer' },
   { id: 'keymap-help', keys: ['shift+?'], scope: 'global', labelZh: '打开快捷键帮助', labelEn: 'Open keyboard shortcut help' },
   { id: 'agent-input', keys: ['/'], scope: 'global', labelZh: '聚焦幕织助手', labelEn: 'Focus creator agent' },
   { id: 'room-1', keys: ['alt+1'], scope: 'global', labelZh: '跳到房间 1', labelEn: 'Jump to room 1' },

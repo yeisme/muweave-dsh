@@ -31,6 +31,7 @@
       "@yeisme/dsh-muweave-core/client/spatial": [
         "./packages/dsh-muweave-core/src/client/spatial.ts"
       ],
+      "@yeisme/dsh-muweave-core/client/styles/agent-control.css": ["./packages/dsh-muweave-core/src/client/styles/agent-control.css.ts"],
       "@yeisme/dsh-muweave-core/client/styles/agent.css": ["./packages/dsh-muweave-core/src/client/styles/agent.css.ts"],
       "@yeisme/dsh-muweave-core/client/styles/base.css": ["./packages/dsh-muweave-core/src/client/styles/base.css.ts"],
       "@yeisme/dsh-muweave-core/client/styles/canvas.css": ["./packages/dsh-muweave-core/src/client/styles/canvas.css.ts"],

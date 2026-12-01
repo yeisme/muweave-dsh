@@ -1,7 +1,9 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { parseAgentRefUris } from '@yeisme/muweave-bundle/consumer'
 import type { MuweaveElementSummaryV1 } from '../protocol'
+import { publishMuweaveDataChanged, subscribeMuweaveDataChanged } from './data-events'
 import type { MuweaveTranslator } from './i18n'
+import { getSharedMuweaveRpcClient, type MuweaveRpcClient } from './rpc-client'
 import { elementIdFromRef } from './session-log'
 import {
   getActiveTheaterRoomId,
@@ -10,6 +12,7 @@ import {
   setActiveTheaterRoom,
   subscribeTheater,
 } from './theater/registry'
+import { createMuweaveMemoryAtSource, sessionRefFrom } from './triggers'
 import { Icon, IconButton } from './ui'
 
 export const FLOATING_AGENT_INDIVIDUAL_CHIP_LIMIT = 8
@@ -30,7 +33,7 @@ export interface PageRectBounds {
 
 export interface StagedComposerItem {
   id: string
-  kind: 'element' | 'template' | 'skill'
+  kind: 'element' | 'template' | 'skill' | 'memory' | 'learning'
   ref: string
   label: string
   serializedLine: string
@@ -43,6 +46,8 @@ interface FloatingAgentStoreState {
   staged: StagedComposerItem[]
   draftText: string
   knownElements: MuweaveElementSummaryV1[]
+  targetBotId: string
+  backgroundWorkerCount: number
 }
 
 interface SharedFloatingStoreHolder {
@@ -65,6 +70,8 @@ function getHolder(): SharedFloatingStoreHolder {
         staged: [],
         draftText: '',
         knownElements: [],
+        targetBotId: 'muweave-manager',
+        backgroundWorkerCount: 0,
       },
       listeners: new Set<() => void>(),
     }
@@ -127,9 +134,32 @@ export function setFloatingAgentDraft(text: string): void {
   notifyListeners()
 }
 
+export function setFloatingAgentTargetBot(botId: string): void {
+  const h = getHolder()
+  const normalized = botId.trim() || 'muweave-manager'
+  if (h.state.targetBotId === normalized) return
+  h.state = { ...h.state, targetBotId: normalized }
+  notifyListeners()
+}
+
+export function publishBackgroundWorkerCount(count: number): void {
+  const h = getHolder()
+  const safe = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0
+  if (h.state.backgroundWorkerCount === safe) return
+  h.state = { ...h.state, backgroundWorkerCount: safe }
+  notifyListeners()
+}
+
 export function stageItemToFloatingAgent(item: Omit<StagedComposerItem, 'id'>): void {
   const h = getHolder()
   const exists = h.state.staged.some((s) => s.kind === item.kind && s.ref === item.ref)
+  if (!exists) {
+    const usedBytes = h.state.staged.reduce((acc, s) => acc + utf8ByteLength(s.serializedLine) + 1, 0)
+    const nextSize = utf8ByteLength(item.serializedLine) + 1
+    if (usedBytes + nextSize > FLOATING_AGENT_MAX_STAGED_BYTES) {
+      return
+    }
+  }
   const nextStaged = exists
     ? h.state.staged
     : [...h.state.staged, { ...item, id: `${item.kind}:${item.ref}` }]
@@ -278,10 +308,20 @@ const DEFAULT_QUICK_CHIPS: readonly QuickPromptChip[] = [
 
 export interface DshFloatingAgentProps {
   t: MuweaveTranslator
+  rpc?: MuweaveRpcClient
+  workspaceId?: string
   usePanelInfo?: <R>(selector: (info: { activePanelId: string | null }) => R) => R
   activePanelIdFallback?: string | null
   onJumpToNativeSession?: (sessionId?: string, composedText?: string) => void
   resolveCurrentSessionId?: () => string | undefined
+  onBindBotSession?: (botId: string) => Promise<string | undefined> | string | undefined
+}
+
+interface FloatBotRow {
+  botId: string
+  role?: string
+  state?: string
+  sessionRef?: string
 }
 
 /**
@@ -293,14 +333,19 @@ export interface DshFloatingAgentProps {
  */
 export function FloatingAgentOverlay({
   t,
+  rpc,
+  workspaceId,
   usePanelInfo,
-  activePanelIdFallback,
-  onJumpToNativeSession,
-  resolveCurrentSessionId,
+  activePanelIdFallback: panelFb,
+  onJumpToNativeSession: jumpSess,
+  resolveCurrentSessionId: getSid,
+  onBindBotSession: bindCb,
 }: DshFloatingAgentProps) {
   const snap = useSyncExternalStore(subscribeFloatingAgent, getFloatingAgentSnapshot, getFloatingAgentSnapshot)
   const activeRoomId = useSyncExternalStore(subscribeTheater, getActiveTheaterRoomId, getActiveTheaterRoomId)
   const [, setTick] = useState(0)
+  const ar = useMemo(() => rpc ?? getSharedMuweaveRpcClient(), [rpc])
+  const [bs, setBs] = useState<{ roster: FloatBotRow[]; workers: number; sess: { botId: string; ok: boolean; ref?: string } | null; bind?: boolean; mem: Array<Record<string, unknown>> }>({ roster: [], workers: 0, sess: null, mem: [] })
 
   useEffect(() => {
     const onResize = () => setTick((n) => n + 1)
@@ -311,84 +356,110 @@ export function FloatingAgentOverlay({
     return undefined
   }, [])
 
-  const hostActivePanel = usePanelInfo
-    ? usePanelInfo((info) => info.activePanelId)
-    : (activePanelIdFallback ?? null)
+  const hostPanel = usePanelInfo ? usePanelInfo((info) => info.activePanelId) : (panelFb ?? null)
+  const visible = Boolean(hostPanel && snap.activeMuweavePanelIds.has(hostPanel))
 
-  if (!hostActivePanel || !snap.activeMuweavePanelIds.has(hostActivePanel)) {
-    return null
+  const loadRoster = useCallback(async () => {
+    if (!visible) return
+    const sc = workspaceId ? { workspaceId } : {}
+    const [r, tR] = await Promise.all((['bot.roster', 'task.list'] as const).map((m) => ar.call<Record<string, unknown>>(m as never, sc).catch(() => null)))
+    setBs((s) => ({
+      ...s,
+      ...(r?.ok && Array.isArray(r.data?.bots) ? { roster: (r.data.bots as FloatBotRow[]).filter((b) => b.state !== 'retired') } : {}),
+      ...(tR?.ok && Array.isArray(tR.data?.tasks) ? { workers: (tR.data.tasks as Array<{ status?: string; assignedTo?: { botId?: string } }>).filter((tk) => tk.assignedTo?.botId && tk.assignedTo.botId !== 'muweave-manager' && /^(?:running|assigned|waiting_)/.test(tk.status ?? '')).length } : {}),
+    }))
+  }, [ar, visible, workspaceId])
+
+  useEffect(() => {
+    if (!visible) return undefined
+    void loadRoster()
+    return subscribeMuweaveDataChanged(() => void loadRoster())
+  }, [visible, loadRoster])
+
+  const syncBot = useCallback(
+    async (botId: string, bindRef?: string): Promise<{ ok: boolean; ref?: string }> => {
+      if (botId === 'muweave-manager') { setBs((s) => ({ ...s, sess: null })); return { ok: true, ref: getSid?.() } }
+      const res = await ar.call((bindRef ? 'bot.session.bind' : 'bot.session.get') as never, bindRef ? { botId, workspaceId: workspaceId || 'default', sessionRef: bindRef } : { botId, ...(workspaceId ? { workspaceId } : {}) })
+      const ref = res.ok ? (sessionRefFrom(res.data) ?? bindRef) : undefined
+      if (!res.ok || !ref) { setBs((s) => ({ ...s, sess: { botId, ok: false } })); return { ok: false } }
+      setBs((s) => ({ ...s, sess: { botId, ok: true, ref } }))
+      if (bindRef) publishMuweaveDataChanged({ source: 'bot-task' })
+      return { ok: true, ref }
+    },
+    [ar, getSid, workspaceId],
+  )
+
+  useEffect(() => { if (visible) void syncBot(snap.targetBotId) }, [visible, snap.targetBotId, syncBot])
+
+  const mSrc = useMemo(() => createMuweaveMemoryAtSource({ rpc: { call: (a, p, s) => ar.call(a as never, p, s) }, workspaceId }), [ar, workspaceId])
+  const memM = useMemo(() => /(?:^|\s)@mem:([^\s]*)$/.exec(snap.draftText), [snap.draftText])
+
+  useEffect(() => {
+    if (!visible || snap.mode === 'pill' || !memM) { setBs((s) => (s.mem.length ? { ...s, mem: [] } : s)); return undefined }
+    const ac = new AbortController()
+    void Promise.resolve(mSrc.candidates({ sessionId: 'floating-agent' }, { query: `mem:${memM[1] ?? ''}`, signal: ac.signal }))
+      .then((mem) => { if (!ac.signal.aborted) setBs((s) => ({ ...s, mem })) })
+      .catch(() => { if (!ac.signal.aborted) setBs((s) => ({ ...s, mem: [] })) })
+    return () => ac.abort()
+  }, [visible, snap.mode, memM, mSrc])
+
+  const botOpts = useMemo(() => [...new Set(['muweave-manager', ...bs.roster.map((b) => b.botId), ...(snap.targetBotId ? [snap.targetBotId] : [])])], [bs.roster, snap.targetBotId])
+
+  if (!visible) return null
+
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
+  const safeL = vw <= 900 ? 68 : 80
+  const rawL = snap.pageBounds ? Math.max(snap.pageBounds.left + 8, safeL) : safeL
+  const availW = snap.pageBounds ? Math.max(220, Math.min(snap.pageBounds.width - 16, vw - rawL - 12)) : Math.max(220, vw - rawL - 16)
+  const tw = snap.mode === 'pill' ? Math.min(200, availW) : Math.min(680, availW)
+  const left = snap.mode === 'pill' ? rawL + availW - tw : rawL + Math.max(0, Math.floor((availW - tw) / 2))
+
+  const send = async () => {
+    const text = [...snap.staged.map((s) => s.serializedLine), snap.draftText.trim()].filter(Boolean).join('\n')
+    if (snap.targetBotId && snap.targetBotId !== 'muweave-manager') {
+      const cur = bs.sess?.botId === snap.targetBotId ? bs.sess : await syncBot(snap.targetBotId)
+      if (!cur.ok || !cur.ref) return
+      jumpSess?.(cur.ref, text)
+      return
+    }
+    jumpSess?.(getSid?.(), text)
   }
 
-  const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1280
-  // Leave at least 68px on the left when pageBounds has not measured yet so 56px rail + settings launcher stay clear
-  const minSafeLeft = viewportWidth <= 900 ? 68 : 80
-  const rawLeft = snap.pageBounds ? Math.max(snap.pageBounds.left + 8, minSafeLeft) : minSafeLeft
-  const availableWidth = snap.pageBounds
-    ? Math.max(220, Math.min(snap.pageBounds.width - 16, viewportWidth - rawLeft - 12))
-    : Math.max(220, viewportWidth - rawLeft - 16)
-
-  const targetWidth = snap.mode === 'pill' ? Math.min(180, availableWidth) : Math.min(680, availableWidth)
-  const computedLeft =
-    snap.mode === 'pill'
-      ? rawLeft + availableWidth - targetWidth
-      : rawLeft + Math.max(0, Math.floor((availableWidth - targetWidth) / 2))
-
-  const handleOpenInConversation = () => {
-    const sid = resolveCurrentSessionId?.()
-    const composedLines = [
-      ...snap.staged.map((s) => s.serializedLine),
-      snap.draftText.trim(),
-    ].filter(Boolean)
-    onJumpToNativeSession?.(sid, composedLines.join('\n'))
+  const bindBot = async (botId: string) => {
+    setBs((s) => ({ ...s, bind: true }))
+    try { await syncBot(botId, (await bindCb?.(botId)) || getSid?.() || `session:${botId}`) } finally { setBs((s) => ({ ...s, bind: false })) }
   }
 
-  // Coordinates are measured in px by the host; they are the only inline values on the overlay.
-  const position = { left: `${computedLeft}px`, width: `${targetWidth}px` }
+  const pickMem = (c: Record<string, unknown>) => {
+    const v = (c.value ?? {}) as { memKind?: string; ref?: string; title?: string; serializedLine?: string }
+    mSrc.onPick({ candidate: c })
+    const ref = typeof v.ref === 'string' ? v.ref : `mem:${String(c.name ?? '')}`
+    stageItemsToFloatingAgent([{ kind: v.memKind === 'learning' ? 'learning' : 'memory', ref, label: String(v.title ?? c.label ?? c.name ?? 'memory'), serializedLine: String(v.serializedLine ?? `[MuWeaveMemory ref=${ref}]`) }])
+    setFloatingAgentDraft(snap.draftText.replace(/(?:^|\s)@mem:[^\s]*$/, '').trimStart())
+    setBs((s) => ({ ...s, mem: [] }))
+  }
 
+  const position = { left: `${left}px`, width: `${tw}px` }
   const isEn = t('langCode') === 'en'
   const quickChips = (activeRoomId ? ROOM_QUICK_CHIPS[activeRoomId] : undefined) ?? DEFAULT_QUICK_CHIPS
+  const workerCount = Math.max(snap.backgroundWorkerCount, bs.workers)
 
-  const handleFocusStagedChip = (item: StagedComposerItem) => {
+  const focusChip = (item: StagedComposerItem) => {
     if (item.kind !== 'element') return
-    const parsedUris = parseAgentRefUris(item.ref)
-    const firstUri = parsedUris[0]
-    const elementId = firstUri?.elementId ?? elementIdFromRef(item.ref)
-    if (!elementId || item.ref.startsWith('muweave://group/')) return
-    const subRef = firstUri?.artifactId ?? firstUri?.assetRef ?? firstUri?.shotRef ?? firstUri?.handle
-    const known = snap.knownElements.find((e) => e.elementId === elementId)
-    const targetRoomId = roomIdForDomain(known?.domain)
-    publishPendingFocusRef({
-      ...(targetRoomId ? { roomId: targetRoomId } : {}),
-      elementId,
-      ...(subRef ? { subRef } : {}),
-      rawRef: item.ref,
-    })
-    if (targetRoomId) setActiveTheaterRoom(targetRoomId)
+    const u = parseAgentRefUris(item.ref)[0], elId = u?.elementId ?? elementIdFromRef(item.ref)
+    if (!elId || item.ref.startsWith('muweave://group/')) return
+    const sub = u?.artifactId ?? u?.assetRef ?? u?.shotRef ?? u?.handle
+    const room = roomIdForDomain(snap.knownElements.find((e) => e.elementId === elId)?.domain)
+    publishPendingFocusRef({ ...(room ? { roomId: room } : {}), elementId: elId, ...(sub ? { subRef: sub } : {}), rawRef: item.ref })
+    if (room) setActiveTheaterRoom(room)
   }
 
   const stagedChips = snap.staged.map((item) => (
     <span key={item.id} className="mw-chip" data-staged-chip={item.kind} title={item.serializedLine}>
-      {item.kind === 'element' && !item.ref.startsWith('muweave://group/') ? (
-        <button
-          type="button"
-          className="mw-chip-focus"
-          data-focus-staged-chip={item.id}
-          onClick={() => handleFocusStagedChip(item)}
-        >
-          {`@${item.label}`}
-        </button>
-      ) : (
-        <span>{`@${item.label}`}</span>
-      )}
-      <button
-        type="button"
-        className="mw-chip-remove"
-        data-remove-staged-chip={item.id}
-        aria-label={isEn ? `Remove ${item.label}` : `移除 ${item.label}`}
-        onClick={() => removeStagedItemFromFloatingAgent(item.id)}
-      >
-        ×
-      </button>
+      {item.kind === 'element' && !item.ref.startsWith('muweave://group/')
+        ? <button type="button" className="mw-chip-focus" data-focus-staged-chip={item.id} onClick={() => focusChip(item)}>{`@${item.label}`}</button>
+        : <span>{`@${item.label}`}</span>}
+      <button type="button" className="mw-chip-remove" data-remove-staged-chip={item.id} aria-label={isEn ? `Remove ${item.label}` : `移除 ${item.label}`} onClick={() => removeStagedItemFromFloatingAgent(item.id)}>×</button>
     </span>
   ))
 
@@ -408,28 +479,52 @@ export function FloatingAgentOverlay({
     </div>
   )
 
+  const botBar = (
+    <div className="mw-fa-bot-bar">
+      <label className="mw-row" data-gap="xs">
+        <span className="mw-dsh-muted">{isEn ? 'Bot' : '目标'}</span>
+        <select className="mw-fa-bot-select" data-muweave-float-bot-selector="true" aria-label={isEn ? 'Target Bot' : '对话目标 Bot'} value={snap.targetBotId} onChange={(e) => setFloatingAgentTargetBot(e.target.value)}>
+          {botOpts.map((id) => <option key={id} value={id}>{id}</option>)}
+        </select>
+        {workerCount > 0 ? <span className="mw-chip" data-muweave-worker-badge="true">{workerCount}</span> : null}
+      </label>
+      <button type="button" className="mw-float-quick-chip" data-muweave-insert-mem-trigger="true" onClick={() => setFloatingAgentDraft(snap.draftText.trimEnd() ? `${snap.draftText.trimEnd()} @mem:` : '@mem:')}>@mem:</button>
+    </div>
+  )
+
+  const botErr = bs.sess?.botId === snap.targetBotId && !bs.sess.ok ? (
+    <div className="mw-row" data-gap="xs" data-muweave-bot-session-error="BOT_SESSION_UNAVAILABLE">
+      <span className="mw-status" data-tone="warn" role="status"><span className="mw-dot" />{`BOT_SESSION_UNAVAILABLE · ${snap.targetBotId}`}</span>
+      <button type="button" className="mw-dsh-btn" data-size="sm" data-variant="quiet" disabled={bs.bind} data-muweave-bind-bot-session={snap.targetBotId} onClick={() => void bindBot(snap.targetBotId)}>{isEn ? 'Bind Session' : '绑定会话'}</button>
+    </div>
+  ) : null
+
+  const memMenu = memM && bs.mem.length > 0 ? (
+    <ul className="mw-stack" data-gap="xs" data-muweave-float-mem-menu="true" role="listbox" aria-label="@mem">
+      {bs.mem.slice(0, 6).map((c, i) => (
+        <li key={String(c.name ?? i)}>
+          <button type="button" className="mw-ac-filter-btn" data-muweave-mem-candidate={String(c.name ?? i)} onClick={() => pickMem(c)}>
+            <span>{String(c.label ?? c.name ?? '')}</span>{c.description ? <span className="mw-dsh-muted">{String(c.description)}</span> : null}
+          </button>
+        </li>
+      ))}
+    </ul>
+  ) : null
+
   if (snap.mode === 'pill') {
     return (
-      <aside
-        className="mw-dsh-float-root mw-fa-bottom"
-        data-muweave-floating-agent="pill"
-        data-ready="true"
-        role="region"
-        aria-label={t('agentPillLabel')}
-        style={position}
-      >
+      <aside className="mw-dsh-float-root mw-fa-bottom" data-muweave-floating-agent="pill" data-ready="true" role="region" aria-label={t('agentPillLabel')} style={position}>
         <button type="button" className="mw-dsh-btn mw-fa-pill" onClick={() => setFloatingAgentMode('bar')}>
-          <span className="mw-fa-spark">
-            <Icon name="spark" />
-          </span>
+          <span className="mw-fa-spark"><Icon name="spark" /></span>
           {t('agentPillLabel')}
           {snap.staged.length > 0 ? <span className="mw-chip">{snap.staged.length}</span> : null}
+          {workerCount > 0 ? <span className="mw-chip" data-muweave-worker-badge="true">{workerCount}</span> : null}
         </button>
       </aside>
     )
   }
 
-  const compact = targetWidth < 400
+  const compact = tw < 400
 
   return (
     <section
@@ -457,18 +552,8 @@ export function FloatingAgentOverlay({
               <strong>{t('agentPillLabel')}</strong>
             </span>
             <span className="mw-row" data-gap="xs">
-              <IconButton
-                icon="external"
-                size="sm"
-                label={t('agentOpenNativeSession')}
-                onClick={handleOpenInConversation}
-              />
-              <IconButton
-                icon="collapse"
-                size="sm"
-                label={t('agentCollapseBar')}
-                onClick={() => setFloatingAgentMode('bar')}
-              />
+              <IconButton icon="external" size="sm" label={t('agentOpenNativeSession')} onClick={() => void send()} />
+              <IconButton icon="collapse" size="sm" label={t('agentCollapseBar')} onClick={() => setFloatingAgentMode('bar')} />
             </span>
           </div>
 
@@ -508,6 +593,10 @@ export function FloatingAgentOverlay({
         </>
       )}
 
+      {botBar}
+      {botErr}
+      {memMenu}
+
       <div className="mw-fa-input-row">
         <span className="mw-fa-spark" aria-hidden="true">
           <Icon name="spark" />
@@ -522,15 +611,13 @@ export function FloatingAgentOverlay({
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.nativeEvent.isComposing && (snap.draftText.trim() || snap.staged.length > 0)) {
               e.preventDefault()
-              handleOpenInConversation()
+              void send()
             }
           }}
         />
-        {snap.mode === 'bar' && !compact ? (
-          <IconButton icon="expand" label={t('agentExpandPanel')} onClick={() => setFloatingAgentMode('panel')} />
-        ) : null}
+        {snap.mode === 'bar' && !compact ? <IconButton icon="expand" label={t('agentExpandPanel')} onClick={() => setFloatingAgentMode('panel')} /> : null}
         <IconButton icon="minimize" label={t('agentMinimizePill')} onClick={() => setFloatingAgentMode('pill')} />
-        <IconButton icon="send" variant="primary" label={t('agentSend')} onClick={handleOpenInConversation} />
+        <IconButton icon="send" variant="primary" label={t('agentSend')} onClick={() => void send()} />
       </div>
     </section>
   )

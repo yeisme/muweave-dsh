@@ -3,12 +3,24 @@ import { parseAgentRefUris } from '@yeisme/muweave-bundle/consumer'
 import type { TheaterRoomGroup } from '../protocol'
 import { inferTheaterRoomGroup } from './theater/module-manager'
 import {
+  AgentControlDrawer,
+  NeedsYouPill,
+  type AgentControlDrawerProps,
+  type InboxCountsSummary,
+  type InboxItemView,
+  type InboxLabelFilter,
+  type NeedsYouPillProps,
+} from './agent-control'
+import {
   FloatingAgentOverlay,
   clearFloatingAgentStaged,
   getFloatingAgentSnapshot,
+  publishBackgroundWorkerCount,
   publishKnownElementsForTriggers,
   registerMuweavePanelId,
   removeStagedItemFromFloatingAgent,
+  setFloatingAgentMode,
+  setFloatingAgentTargetBot,
   stageItemToFloatingAgent,
   stageItemsToFloatingAgent,
   type FloatingAgentMode,
@@ -23,12 +35,15 @@ import {
 } from './i18n'
 import { ProgressStrip } from './progress-strip'
 import { createMuweaveRpcClient, getSharedMuweaveRpcClient, type MuweaveRpcClient } from './rpc-client'
+import { AGENT_CONTROL_CSS_CHUNK } from './styles/agent-control.css'
 import { DEFAULT_STYLE_CHUNKS, mountMuweaveStyleChunks, type MuweaveStyleChunk } from './styles/mount'
 import {
   CREATOR_CHINESE_SKILLS,
   createMuweaveElementAtSource,
+  createMuweaveMemoryAtSource,
   createMuweaveSlashSource,
   type DshInputTriggerSourceLike,
+  type MuweaveMemoryAtHooks,
 } from './triggers'
 import { appendSessionLog, elementIdFromRef } from './session-log'
 import { MuweaveSurfaceProvider, decodeFocusToken, encodeFocusToken, stageRefsForSurface, useConversationFocus, type DecodedFocusToken, type MuweaveSurface, type MuweaveViewId } from './surface'
@@ -259,7 +274,7 @@ export function registerMuweaveCreatorPlugin(
 
   ctx.effect(() => ctx.locale.register(options.pluginNamespace, options.dictionaries), `${pane.pluginId}: dict`)
   ctx.effect(
-    () => mountMuweaveStyleChunks([...DEFAULT_STYLE_CHUNKS, ...(options.styleChunks ?? [])]),
+    () => mountMuweaveStyleChunks([...DEFAULT_STYLE_CHUNKS, AGENT_CONTROL_CSS_CHUNK, ...(options.styleChunks ?? [])]),
     `${pane.pluginId}: core styles`,
   )
 
@@ -386,7 +401,9 @@ export function registerMuweaveCreatorPlugin(
     const handed = getFloatingAgentSnapshot().staged
     const logHandoff = (sessionId: string | undefined) => {
       for (const item of handed) {
-        appendSessionLog(sessionId, { kind: 'handoff', ref: item.ref, label: item.label, itemKind: item.kind })
+        const itemKind: 'element' | 'template' | 'skill' =
+          item.kind === 'memory' || item.kind === 'learning' ? 'element' : item.kind
+        appendSessionLog(sessionId, { kind: 'handoff', ref: item.ref, label: item.label, itemKind })
       }
     }
     if (sid && optHandles.uiWorkspace?.openSession) {
@@ -415,15 +432,24 @@ export function registerMuweaveCreatorPlugin(
 
   const OverlayWrapper = (overlayProps: {
     usePanelInfo?: <R>(sel: (info: { activePanelId: string | null }) => R) => R
-  }) => (
-    <FloatingAgentOverlay
-      t={coreT}
-      usePanelInfo={overlayProps.usePanelInfo}
-      activePanelIdFallback={optHandles.layout?.panelInfo?.getSnapshot().activePanelId ?? null}
-      resolveCurrentSessionId={() => resolveCreatorSessionId(optHandles)}
-      onJumpToNativeSession={jumpToNativeSession}
-    />
-  )
+  }) => {
+    const wsId = optHandles.workspaces?.list?.getSnapshot().items?.[0]?.workspaceId
+    return (
+      <FloatingAgentOverlay
+        t={coreT}
+        rpc={rpc}
+        workspaceId={wsId}
+        usePanelInfo={overlayProps.usePanelInfo}
+        activePanelIdFallback={optHandles.layout?.panelInfo?.getSnapshot().activePanelId ?? null}
+        resolveCurrentSessionId={() => resolveCreatorSessionId(optHandles)}
+        onJumpToNativeSession={jumpToNativeSession}
+        onBindBotSession={async () =>
+          sessionIdFromStartResult(await Promise.resolve(optHandles.uiWorkspace?.startSession?.(wsId, { agentPreset: 'muweave-creator' })).catch(() => undefined)) ||
+          resolveCreatorSessionId(optHandles)
+        }
+      />
+    )
+  }
 
   const TheaterMain = () => {
     const surface: MuweaveSurface = {
@@ -678,29 +704,42 @@ export function registerMuweaveCreatorPlugin(
 }
 
 export {
+  AGENT_CONTROL_CSS_CHUNK,
+  AgentControlDrawer,
   CREATOR_CHINESE_SKILLS,
   FloatingAgentOverlay,
   MUWEAVE_DICTIONARIES,
   MUWEAVE_LOCALE_NS,
+  NeedsYouPill,
   ProgressStrip,
   WorkspaceShell,
   clearFloatingAgentStaged,
   createFallbackTranslator,
   createMuweaveElementAtSource,
+  createMuweaveMemoryAtSource,
   createMuweaveRpcClient,
   createMuweaveSlashSource,
   getFloatingAgentSnapshot,
   getSharedMuweaveRpcClient,
+  publishBackgroundWorkerCount,
   publishKnownElementsForTriggers,
   removeStagedItemFromFloatingAgent,
+  setFloatingAgentMode,
+  setFloatingAgentTargetBot,
   stageItemToFloatingAgent,
   stageItemsToFloatingAgent,
+  type AgentControlDrawerProps,
   type CreatorPaneSpec,
   type CreatorStageTabSpec,
   type FloatingAgentMode,
+  type InboxCountsSummary,
+  type InboxItemView,
+  type InboxLabelFilter,
   type MuweaveDictKey,
+  type MuweaveMemoryAtHooks,
   type MuweaveRpcClient,
   type MuweaveTranslator,
+  type NeedsYouPillProps,
   type StageItemsResult,
   type StageSplitMode,
 }
