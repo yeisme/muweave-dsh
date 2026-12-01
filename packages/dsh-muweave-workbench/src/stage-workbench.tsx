@@ -349,7 +349,7 @@ export function StageWorkbench({
           </div>
           <article className="mw-stage-primary" data-current={selectedId === primary.elementId ? 'true' : 'false'} data-element-id={primary.elementId}>
             <StageThumb rpc={rpc} sha256={cover} alt={primary.title} shape="wide">
-              {cover ? null : <span className="mw-stage-thumb-note">{en ? 'No cover' : '暂无封面'}</span>}
+              {cover ? null : <span className="mw-stage-thumb-note">{en ? 'Pending preview' : '待生成预览'}</span>}
             </StageThumb>
             <div className="mw-stage-primary-body">
               <span className="mw-stage-primary-title">{primary.title}</span>
