@@ -178,7 +178,15 @@ export interface TaskHandoffResultV1<TTask = unknown> {
   handoffBrief: HandoffBriefV1
 }
 
-export type InboxItemKind = 'job_approval' | 'task_info' | 'task_reconcile' | 'job_reconcile' | 'bot_circuit'
+export type InboxItemKind =
+  | 'job_approval'
+  | 'task_info'
+  | 'task_reconcile'
+  | 'job_reconcile'
+  | 'bot_circuit'
+  | 'go_gate_bible'
+  | 'go_gate_spend'
+  | 'go_taste_candidate'
 export type InboxCategory = 'approval' | 'info' | 'reconcile' | 'circuit'
 
 export interface InboxItemV1 {
@@ -200,7 +208,15 @@ export interface InboxItemV1 {
   traceId?: string
   revision?: number
   status: string
-  nextAction: 'approve' | 'answer' | 'reconcile' | 'reset_circuit'
+  nextAction: 'approve' | 'answer' | 'reconcile' | 'reset_circuit' | 'open_studio' | 'toggle_taste'
+  source?: 'dsh' | 'go-kernel'
+  gateCode?: 'waiting_bible_lock' | 'waiting_spend_approval'
+  approvalId?: string
+  tasteRuleId?: string
+  estimatedMinor?: number
+  shotCount?: number
+  sourceTag?: string
+  studioUrl?: string
 }
 
 export interface InboxListInputV1 {
@@ -227,6 +243,21 @@ export interface InboxListResultV1 {
     reconcile: number
     circuit: number
     snoozed: number
+  }
+  goKernel?: {
+    status: 'ready' | 'offline' | 'unavailable'
+    studioBaseUrl: string
+    stage?: string
+    projectTitle?: string
+    bibleLocked?: number
+    bibleTotal?: number
+    activeTasteRuleCount?: number
+    candidateTasteRuleCount?: number
+    estimatedMinor?: number
+    confirmedMinor?: number
+    remainingMinor?: number
+    currency?: string
+    reason?: string
   }
 }
 

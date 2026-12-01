@@ -14,9 +14,9 @@ const cleanFixture = JSON.stringify({ summary: 'sk-secret Bearer abc /Users/alic
 const base = (phase: 'preparing' | 'start' | 'result', extra: Record<string, unknown> = {}) => ({ phase, toolName: 'muweave_job_request', callId: 'call-1', block: { content: [{ type: 'text', text: cleanFixture }], ...extra } } as const)
 
 describe('native tool.call.toolview cards', () => {
-  it('registers exactly the six target and three compatibility keys', () => {
+  it('registers all target, compatibility, and Go kernel toolview keys', () => {
     expect(new Set(TOOL_CARD_KEYS)).toEqual(new Set(Object.keys(TOOL_CARD_COMPONENTS)))
-    expect(TOOL_CARD_KEYS).toHaveLength(9)
+    expect(TOOL_CARD_KEYS).toHaveLength(18)
   })
   for (const [name, Card] of [['cost', CostApprovalCard], ['qc', QcTrafficLightCard], ['refs', RefCapsuleCard], ['shots', ShotFilmstripCard], ['sync', SyncStatusBar]] as const) {
     it(name + ' handles all phases and invalid result shapes', () => {

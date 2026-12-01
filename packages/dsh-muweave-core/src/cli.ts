@@ -52,22 +52,8 @@ const BOOLEAN_FLAGS = new Set([
 const execFileAsync = promisify(execFile)
 const GO_INTAKE_SUBCOMMANDS = new Set(['m2', 'm4', 'audit-check'])
 
-export async function resolveGoMuweaveBin(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
-  const envBin = env.MUWEAVE_BIN
-  const candidate =
-    envBin !== undefined
-      ? envBin.trim()
-      : path.join(homedir(), '.yeisme', 'bin', 'muweave')
-  if (!candidate) return null
-  try {
-    const info = await stat(candidate)
-    if (!info.isFile()) return null
-    await access(candidate, fsConstants.X_OK)
-    return candidate
-  } catch {
-    return null
-  }
-}
+import { resolveGoMuweaveBin } from './go-kernel/bin'
+export { resolveGoMuweaveBin }
 
 async function runGoIntake(
   goBin: string,

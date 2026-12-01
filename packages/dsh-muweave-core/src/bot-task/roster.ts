@@ -123,7 +123,7 @@ const circuitParams = z.object({
 })
 
 const DEFAULT_CIRCUIT_THRESHOLD = 3
-const FORBIDDEN_GRANTS = new Set(['job.approve', '*'])
+const FORBIDDEN_GRANTS = new Set(['job.approve', 'closure.spend.approve', '*'])
 
 function digest(values: unknown[]): string {
   return createHash('sha256').update(JSON.stringify(values)).digest('hex')

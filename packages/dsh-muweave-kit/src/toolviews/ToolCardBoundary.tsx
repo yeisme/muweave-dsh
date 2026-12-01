@@ -1,5 +1,5 @@
 import { Component, type ReactNode } from 'react'
-import { navigateConversationView, openTheater, publishMuweaveDataChanged, publishPendingFocusRef, getSharedMuweaveRpcClient, type MuweaveViewId } from '@yeisme/dsh-muweave-core/client'
+import { navigateConversationView, openTheater, publishMuweaveDataChanged, publishPendingFocusRef, getSharedMuweaveRpcClient, validateStudioBaseUrl, type MuweaveViewId } from '@yeisme/dsh-muweave-core/client'
 import { MUWEAVE_TOOL_NAMES, MuweaveToolCardMetaV1Schema, sanitizeCardText } from '@yeisme/dsh-muweave-core/tools'
 
 export type ToolViewPhase = 'preparing' | 'start' | 'result'
@@ -64,4 +64,14 @@ export class ToolCardBoundary extends BoundaryBase { state = { failed: false }; 
 export function withBoundary(card: string, props: ToolCallOwnerProps, child: ReactNode): JSX.Element { return <ToolCardBoundary card={card} props={props}>{child}</ToolCardBoundary> }
 export function jobIdFrom(ctx: ToolCardContext): string | undefined { const candidate = ctx.payload.jobId ?? (typeof ctx.payload.job === 'object' && ctx.payload.job !== null ? (ctx.payload.job as Record<string, unknown>).jobId : undefined) ?? value(ctx, 'jobId'); return typeof candidate === 'string' ? candidate : undefined }
 export async function approveJob(ctx: ToolCardContext): Promise<void> { const jobId = jobIdFrom(ctx); if (!jobId) return; await rpcClient().call('job.approve' as never, { jobId, idempotencyKey: 'toolview:' + (ctx.props.callId ?? jobId) }); publishCardChange() }
+export function openStudioUrl(rawUrl: string | undefined): void {
+  if (!rawUrl || typeof window === 'undefined') return
+  try {
+    const parsed = new URL(rawUrl)
+    if (!validateStudioBaseUrl(parsed.origin)) return
+    window.open(parsed.toString(), '_blank', 'noopener,noreferrer')
+  } catch {
+    // ignore malformed URL
+  }
+}
 export const TOOL_CARD_NAMES = MUWEAVE_TOOL_NAMES

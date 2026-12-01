@@ -13,6 +13,7 @@ export const AGENT_CONTROL_CSS = `
 .mw-ac-collapse-btn{display:flex;align-items:center;justify-content:space-between;width:100%;padding:var(--mw-s-2) var(--mw-s-3);border-radius:var(--mw-r-3);border:1px solid var(--mw-line);background:var(--mw-fill-1);color:var(--mw-label-2);font:600 .75rem var(--mw-font);cursor:pointer}
 .mw-fa-bot-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--mw-s-1);padding:0 var(--mw-s-1)}
 .mw-fa-bot-select{min-height:1.625rem}
+.mw-ac-go-bar,.mw-fa-trace-box{display:grid;gap:var(--mw-s-1);padding:var(--mw-s-2) var(--mw-s-3);border-radius:var(--mw-r-2);border:1px solid var(--mw-line);background:var(--mw-fill-1);font-size:.75rem}
 .mw-ac-pill:focus-visible,.mw-ac-drawer :is(button,a,input,select,textarea,[tabindex]):focus-visible,.mw-fa-bot-select:focus-visible{outline:2px solid var(--mw-accent);outline-offset:2px}
 body[data-ds-dark-theme] .mw-ac-pill,body[data-ds-dark-theme] .mw-ac-drawer{background:var(--mw-glass-solid);color:var(--mw-label)}
 @media (prefers-reduced-transparency: reduce){.mw-ac-drawer,.mw-ac-pill{background:var(--mw-glass-solid)}}

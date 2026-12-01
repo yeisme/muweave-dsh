@@ -15,5 +15,6 @@ export const HOST_HANDLER_PREFIXES = {
   vault: ['vault.'],
   charts: ['charts.'],
   agentContext: ['agent.', 'memory.', 'learnings.'],
+  closure: ['closure.', 'go.mcp.'],
   hostInfo: ['host.info'],
 } as const

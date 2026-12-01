@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { parseAgentRefUris } from '@yeisme/muweave-bundle/consumer'
+import type { GoInternalTraceStep, GoPendingAction, GoTasteRule } from '../go-kernel/types'
 import type { MuweaveElementSummaryV1 } from '../protocol'
+import { buildStudioDeepLink, validateStudioBaseUrl } from '../studio-link'
+import { getGoClosureEventsSnapshot, subscribeGoClosureEvents } from './closure-events'
 import { publishMuweaveDataChanged, subscribeMuweaveDataChanged } from './data-events'
 import type { MuweaveTranslator } from './i18n'
 import { getSharedMuweaveRpcClient, type MuweaveRpcClient } from './rpc-client'
@@ -343,9 +346,21 @@ export function FloatingAgentOverlay({
 }: DshFloatingAgentProps) {
   const snap = useSyncExternalStore(subscribeFloatingAgent, getFloatingAgentSnapshot, getFloatingAgentSnapshot)
   const activeRoomId = useSyncExternalStore(subscribeTheater, getActiveTheaterRoomId, getActiveTheaterRoomId)
+  const closureEv = useSyncExternalStore(subscribeGoClosureEvents, getGoClosureEventsSnapshot, getGoClosureEventsSnapshot)
   const [, setTick] = useState(0)
   const ar = useMemo(() => rpc ?? getSharedMuweaveRpcClient(), [rpc])
   const [bs, setBs] = useState<{ roster: FloatBotRow[]; workers: number; sess: { botId: string; ok: boolean; ref?: string } | null; bind?: boolean; mem: Array<Record<string, unknown>> }>({ roster: [], workers: 0, sess: null, mem: [] })
+  const [goUi, setGoUi] = useState<{
+    sessionId?: string
+    busy?: boolean
+    reply?: string
+    err?: string
+    trace: GoInternalTraceStep[]
+    actions: GoPendingAction[]
+    traceOpen?: boolean
+    tasteCount: number
+    studioBaseUrl?: string
+  }>({ trace: [], actions: [], tasteCount: 0 })
 
   useEffect(() => {
     const onResize = () => setTick((n) => n + 1)
@@ -368,7 +383,17 @@ export function FloatingAgentOverlay({
       ...(r?.ok && Array.isArray(r.data?.bots) ? { roster: (r.data.bots as FloatBotRow[]).filter((b) => b.state !== 'retired') } : {}),
       ...(tR?.ok && Array.isArray(tR.data?.tasks) ? { workers: (tR.data.tasks as Array<{ status?: string; assignedTo?: { botId?: string } }>).filter((tk) => tk.assignedTo?.botId && tk.assignedTo.botId !== 'muweave-manager' && /^(?:running|assigned|waiting_)/.test(tk.status ?? '')).length } : {}),
     }))
-  }, [ar, visible, workspaceId])
+    if (snap.mode === 'panel') {
+      const cs = await ar.call<{ available?: boolean; activeTasteRules?: GoTasteRule[]; studioBaseUrl?: string }>('closure.status' as never, {}).catch(() => null)
+      if (cs?.ok && cs.data) {
+        setGoUi((g) => ({
+          ...g,
+          tasteCount: Array.isArray(cs.data.activeTasteRules) ? cs.data.activeTasteRules.length : 0,
+          ...(typeof cs.data.studioBaseUrl === 'string' ? { studioBaseUrl: cs.data.studioBaseUrl } : {}),
+        }))
+      }
+    }
+  }, [ar, snap.mode, visible, workspaceId])
 
   useEffect(() => {
     if (!visible) return undefined
@@ -378,7 +403,7 @@ export function FloatingAgentOverlay({
 
   const syncBot = useCallback(
     async (botId: string, bindRef?: string): Promise<{ ok: boolean; ref?: string }> => {
-      if (botId === 'muweave-manager') { setBs((s) => ({ ...s, sess: null })); return { ok: true, ref: getSid?.() } }
+      if (botId === 'muweave-manager' || botId === 'go-producer') { setBs((s) => ({ ...s, sess: null })); return { ok: true, ref: botId === 'go-producer' ? 'go-producer' : getSid?.() } }
       const res = await ar.call((bindRef ? 'bot.session.bind' : 'bot.session.get') as never, bindRef ? { botId, workspaceId: workspaceId || 'default', sessionRef: bindRef } : { botId, ...(workspaceId ? { workspaceId } : {}) })
       const ref = res.ok ? (sessionRefFrom(res.data) ?? bindRef) : undefined
       if (!res.ok || !ref) { setBs((s) => ({ ...s, sess: { botId, ok: false } })); return { ok: false } }
@@ -403,7 +428,7 @@ export function FloatingAgentOverlay({
     return () => ac.abort()
   }, [visible, snap.mode, memM, mSrc])
 
-  const botOpts = useMemo(() => [...new Set(['muweave-manager', ...bs.roster.map((b) => b.botId), ...(snap.targetBotId ? [snap.targetBotId] : [])])], [bs.roster, snap.targetBotId])
+  const botOpts = useMemo(() => [...new Set(['muweave-manager', 'go-producer', ...bs.roster.map((b) => b.botId), ...(snap.targetBotId ? [snap.targetBotId] : [])])], [bs.roster, snap.targetBotId])
 
   if (!visible) return null
 
@@ -416,6 +441,36 @@ export function FloatingAgentOverlay({
 
   const send = async () => {
     const text = [...snap.staged.map((s) => s.serializedLine), snap.draftText.trim()].filter(Boolean).join('\n')
+    if (snap.targetBotId === 'go-producer') {
+      if (!text) return
+      setFloatingAgentMode('panel')
+      setGoUi((g) => ({ ...g, busy: true, err: undefined }))
+      const res = await ar.call<{ sessionId?: string; studioBaseUrl?: string; turn?: { content?: string; trace?: GoInternalTraceStep[]; pending_actions?: GoPendingAction[] } }>(
+        'closure.assistant.turn' as never,
+        {
+          message: text,
+          ...(goUi.sessionId ? { sessionId: goUi.sessionId } : {}),
+          ...(activeRoomId ? { route: activeRoomId } : {}),
+          ...(snap.staged.length > 0 ? { selected_refs: snap.staged.map((s) => s.ref) } : {}),
+        },
+      )
+      if (!res.ok) {
+        setGoUi((g) => ({ ...g, busy: false, err: res.error?.message || res.error?.code }))
+        return
+      }
+      setFloatingAgentDraft('')
+      setGoUi((g) => ({
+        ...g,
+        busy: false,
+        sessionId: res.data.sessionId ?? g.sessionId,
+        studioBaseUrl: res.data.studioBaseUrl ?? g.studioBaseUrl,
+        reply: res.data.turn?.content,
+        trace: res.data.turn?.trace ?? [],
+        actions: res.data.turn?.pending_actions ?? [],
+      }))
+      publishMuweaveDataChanged({ source: 'go-kernel' })
+      return
+    }
     if (snap.targetBotId && snap.targetBotId !== 'muweave-manager') {
       const cur = bs.sess?.botId === snap.targetBotId ? bs.sess : await syncBot(snap.targetBotId)
       if (!cur.ok || !cur.ref) return
@@ -579,6 +634,73 @@ export function FloatingAgentOverlay({
             // The input row already carries the placeholder; repeating it here wastes the panel body.
             <p className="mw-fa-hint">{t('agentPanelHint')}</p>
           )}
+          {goUi.tasteCount > 0 ? (
+            <div className="mw-row" data-gap="xs" data-muweave-float-taste-badge="true">
+              <span className="mw-chip">{isEn ? `${goUi.tasteCount} cross-ep taste rules active` : `跨集品味规则生效中 · ${goUi.tasteCount} 条`}</span>
+              <button
+                type="button"
+                className="mw-float-quick-chip"
+                onClick={() => {
+                  const url = buildStudioDeepLink({ baseUrl: goUi.studioBaseUrl, app: 'storyboard' })
+                  if (url && typeof window !== 'undefined' && validateStudioBaseUrl(new URL(url).origin)) window.open(url, '_blank', 'noopener,noreferrer')
+                }}
+              >
+                {isEn ? 'Studio' : '去 Studio'}
+              </button>
+            </div>
+          ) : null}
+          {(() => {
+            const steps = closureEv.liveSteps.length > 0 ? closureEv.liveSteps : goUi.trace
+            const actions = goUi.actions.length > 0 ? goUi.actions : closureEv.lastPendingActions
+            const reply = goUi.reply ?? closureEv.lastTurnReply
+            if (!goUi.busy && !goUi.err && !reply && steps.length === 0 && actions.length === 0) return null
+            const activeStep = steps.find((s) => s.status === 'running' || s.status === 'retrying') ?? steps[steps.length - 1]
+            return (
+              <div className="mw-fa-trace-box" data-muweave-float-trace="true">
+                {goUi.err ? <div className="mw-dsh-muted" role="alert">{goUi.err}</div> : null}
+                {reply ? <div className="mw-dsh-muted">{reply}</div> : null}
+                {(goUi.busy || steps.length > 0) ? (
+                  <div className="mw-row" data-gap="xs">
+                    <span className="mw-chip" data-mono="true">{goUi.busy ? (isEn ? 'Running' : '执行中') : `${steps.length} 步`}</span>
+                    {activeStep ? <span className="mw-dsh-muted">{`${activeStep.sub_role} · ${activeStep.label}`}</span> : null}
+                    {steps.length > 0 ? (
+                      <button type="button" className="mw-float-quick-chip" aria-expanded={Boolean(goUi.traceOpen)} onClick={() => setGoUi((g) => ({ ...g, traceOpen: !g.traceOpen }))}>
+                        {goUi.traceOpen ? (isEn ? 'Hide trace' : '收起轨迹') : (isEn ? 'Trace' : '查看轨迹')}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+                {goUi.traceOpen && steps.length > 0 ? (
+                  <ul className="mw-stack" data-gap="xs">
+                    {steps.map((s) => (
+                      <li key={s.id} className="mw-dsh-muted" data-fa-trace-step={s.id}>
+                        {`[${s.sub_role}] ${s.label}${s.tool ? ` (${s.tool})` : ''}${s.gate_code ? ` · ${s.gate_code}` : ''}`}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {actions.length > 0 ? (
+                  <div className="mw-row" data-gap="xs">
+                    {actions.map((a) => (
+                      <button
+                        key={a.id}
+                        type="button"
+                        className="mw-float-quick-chip"
+                        data-fa-pending-action={a.id}
+                        onClick={() => {
+                          if (a.studioUrl && typeof window !== 'undefined' && validateStudioBaseUrl(new URL(a.studioUrl).origin)) {
+                            window.open(a.studioUrl, '_blank', 'noopener,noreferrer')
+                          }
+                        }}
+                      >
+                        {a.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            )
+          })()}
           {quickChipsRow}
         </div>
       ) : (

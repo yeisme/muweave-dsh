@@ -48,10 +48,12 @@ describe('MuWeave MCP Server (local stdio + remote Streamable HTTP)', () => {
       const ping = await server.handleJsonRpc({ jsonrpc: '2.0', id: 3, method: 'ping' })
       expect(ping?.result).toEqual({})
 
-      // tools/list: 27 tools, NEVER exposes job.approve
+      // tools/list: 27 core + 11 Go kernel tools = 38 tools, NEVER exposes job.approve
       const toolsRes = await server.handleJsonRpc({ jsonrpc: '2.0', id: 4, method: 'tools/list' })
       const tools = (toolsRes?.result as { tools: Array<{ name: string }> }).tools
-      expect(tools).toHaveLength(27)
+      expect(tools).toHaveLength(38)
+      expect(tools.some((t) => t.name === 'muweave_project_status')).toBe(true)
+      expect(tools.some((t) => t.name === 'muweave_export_jianying')).toBe(true)
       expect(tools.some((t) => t.name === 'muweave_ref_resolve')).toBe(true)
       expect(tools.some((t) => t.name === 'muweave_workspace_snapshot')).toBe(true)
       expect(tools.some((t) => t.name === 'muweave_batch_query')).toBe(true)

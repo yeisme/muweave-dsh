@@ -227,6 +227,7 @@ async function assertAgentControlDrawer(page) {
   await pill.click()
   const drawer = page.locator('[data-muweave-agent-control-drawer="true"]').first()
   await drawer.waitFor({ state: 'visible', timeout: 10_000 })
+  await drawer.locator('[data-ac-go-status]').first().waitFor({ state: 'visible', timeout: 10_000 })
   await assertToolCardsSafe(page, 'agent-control-drawer')
   await assertForbiddenText(page, 'agent-control-drawer', path.join(evidenceDir, 'agent-control-drawer-forbidden.png'))
   await page.screenshot({ path: path.join(evidenceDir, 'agent-control-drawer.png'), animations: 'disabled' })
@@ -238,8 +239,13 @@ async function dismissStartupDialogs(page) {
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const dialog = page.locator('[role="dialog"], [aria-modal="true"]').first()
     if ((await dialog.count()) === 0 || !(await dialog.isVisible().catch(function () { return false }))) return
-    const checkbox = dialog.locator('input[type="checkbox"]:not(:checked)').first()
-    if (await checkbox.count()) await checkbox.click().catch(function () {})
+    const ackLabel = dialog.getByText(/我已阅读并理解/).first()
+    if (await ackLabel.count() && await ackLabel.isVisible().catch(function () { return false })) {
+      await ackLabel.click().catch(function () {})
+    } else {
+      const checkbox = dialog.locator('input[type="checkbox"]:not(:checked)').first()
+      if (await checkbox.count()) await checkbox.click({ force: true }).catch(function () {})
+    }
     const button = dialog.locator('button:not([disabled])').filter({ hasText: /知道了|我已知晓|继续|确定|开始|关闭|Got it|Continue|OK|Close|Dismiss/i }).first()
     if (await button.count() && await button.isVisible().catch(function () { return false })) await button.click().catch(function () {})
     else await page.keyboard.press('Escape')
@@ -250,7 +256,10 @@ async function dismissStartupDialogs(page) {
 async function openCreatorSession(page) {
   const firstTab = page.getByRole('tab', { name: /^(做剧总览|Production)$/ }).first()
   if (await firstTab.count() && await firstTab.isVisible().catch(function () { return false })) return
-  let sessionRow = page.locator('aside button, [data-sidebar] button, nav button').filter({ hasText: /小时|天|分钟|秒|\d+h|\d+d|\d+m/ }).first()
+  let sessionRow = page.getByText(/查看四格漫画图片|研究X帖子内容/).first()
+  if ((await sessionRow.count()) === 0 || !(await sessionRow.isVisible().catch(function () { return false }))) {
+    sessionRow = page.locator('aside button, [data-sidebar] button, nav button, button, [role="button"], li').filter({ hasText: /小时|天|分钟|秒|\d+h|\d+d|\d+m/ }).first()
+  }
   if ((await sessionRow.count()) === 0 || !(await sessionRow.isVisible().catch(function () { return false }))) {
     const defaultWs = page.getByText(/默认工作区|Default Workspace/).first()
     if (await defaultWs.count() && await defaultWs.isVisible().catch(function () { return false })) {
@@ -352,8 +361,33 @@ async function run() {
       await page.screenshot({ path: path.join(evidenceDir, 'room-' + (index + 1) + '.png'), animations: 'disabled' })
     }
     await assertAgentControlDrawer(page)
+    const goSmoke = await page.evaluate(async () => {
+      const rpcCall = async (action, payload = {}, headers = {}) => {
+        const res = await fetch('/api/muweave-dsh/rpc', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json', ...headers },
+          body: JSON.stringify({ action, payload }),
+        })
+        return { status: res.status, json: await res.json() }
+      }
+      const mcp = await rpcCall('go.mcp.list')
+      const closure = await rpcCall('closure.status')
+      const poll = await rpcCall('closure.events.poll', { sinceSeq: 0, limit: 10 })
+      const spendBlocked = await rpcCall('closure.spend.approve', { approvalId: 'smoke_test' })
+      return {
+        mcpOk: mcp.json?.ok === true,
+        mcpCount: Array.isArray(mcp.json?.data?.tools) ? mcp.json.data.tools.length : 0,
+        closureStatus: closure.json?.data?.status ?? 'unknown',
+        pollOk: poll.json?.ok === true,
+        spendBlockedStatus: spendBlocked.status,
+      }
+    })
+    if (!goSmoke.mcpOk || goSmoke.mcpCount !== 11 || !goSmoke.pollOk || goSmoke.spendBlockedStatus !== 403) {
+      throw new Error('3082 Go-kernel bridge verification failed: ' + JSON.stringify(goSmoke))
+    }
     if (pageErrors.length || serverErrors.length) throw new Error('Browser diagnostics failed')
-    await writeFile(path.join(evidenceDir, 'summary.json'), JSON.stringify({ schema_version: 'yeisme.integration_test_evidence.v1', project: 'muweave-dsh', run_id: 'smoke-3082-' + stamp, layer: 'e2e', command: 'node scripts/smoke-3082.mjs', status: 'passed', exit_code: 0, target: SMOKE_ORIGIN, header_tabs: EXPECTED_HEADER_TABS.map(function (tab) { return tab.zh }), rooms: REGISTERED_ROOMS, host_info: info, forbidden_text_checks: forbiddenChecks, diagnostics: { page_errors: pageErrors.length, server_errors: serverErrors.length }, evidence: { directory: evidenceDir, screenshots: 'tab-*.png, room-*.png, workbench-charts.png, agent-control-drawer.png' }, redaction: { enabled: true, policy: 'tokens, cookies, authorization headers, prompts and host paths excluded' } }, null, 2) + '\n')
+    await writeFile(path.join(evidenceDir, 'summary.json'), JSON.stringify({ schema_version: 'yeisme.integration_test_evidence.v1', project: 'muweave-dsh', run_id: 'smoke-3082-' + stamp, layer: 'e2e', command: 'node scripts/smoke-3082.mjs', status: 'passed', exit_code: 0, target: SMOKE_ORIGIN, header_tabs: EXPECTED_HEADER_TABS.map(function (tab) { return tab.zh }), rooms: REGISTERED_ROOMS, host_info: info, go_kernel_bridge: goSmoke, forbidden_text_checks: forbiddenChecks, diagnostics: { page_errors: pageErrors.length, server_errors: serverErrors.length }, evidence: { directory: evidenceDir, screenshots: 'tab-*.png, room-*.png, workbench-charts.png, agent-control-drawer.png' }, redaction: { enabled: true, policy: 'tokens, cookies, authorization headers, prompts and host paths excluded' } }, null, 2) + '\n')
     process.stdout.write('3082 smoke passed. Evidence: ' + evidenceDir + '\n')
   } finally {
     await browser.close().catch(function () {})

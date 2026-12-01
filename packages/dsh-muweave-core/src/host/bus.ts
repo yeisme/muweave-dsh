@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { MUWEAVE_MEDIA_PATH, MUWEAVE_PROTOCOL_REVISION, MUWEAVE_RPC_PATH, RETIRED_RPC_ACTIONS } from '../protocol'
+import { MUWEAVE_EVENTS_PATH, MUWEAVE_MEDIA_PATH, MUWEAVE_PROTOCOL_REVISION, MUWEAVE_RPC_PATH, RETIRED_RPC_ACTIONS } from '../protocol'
 import { CreatorHostService, type CreatorHostServiceOptions, type DshDisposer, type DshHostContextLike } from './service'
 
 export interface SharedHostBusState {
@@ -7,6 +7,7 @@ export interface SharedHostBusState {
   routeRefCount: number
   disposeRpc?: DshDisposer
   disposeMedia?: DshDisposer
+  disposeEvents?: DshDisposer
   protocolRevision: number
   servedBy: string
   staleServiceDetected: boolean
@@ -79,11 +80,20 @@ export function mountSharedMuweaveHostRoutes(
           requestBody: 'buffered',
           fetch: state.service.createMediaFetchHandler(),
         })
+        state.disposeEvents = ctx.connection.fetch.register({
+          path: MUWEAVE_EVENTS_PATH,
+          methods: ['GET'],
+          requestBody: 'buffered',
+          fetch: state.service.createEventsFetchHandler(),
+        })
         state.disposeRpc = disposeRpc
       } catch (err) {
         void disposeRpc?.()
+        void state.disposeMedia?.()
+        void state.disposeEvents?.()
         state.disposeRpc = undefined
         state.disposeMedia = undefined
+        state.disposeEvents = undefined
         throw err
       }
     }
@@ -93,10 +103,13 @@ export function mountSharedMuweaveHostRoutes(
       if (state.routeRefCount === 0) {
         const d1 = state.disposeRpc
         const d2 = state.disposeMedia
+        const d3 = state.disposeEvents
         state.disposeRpc = undefined
         state.disposeMedia = undefined
+        state.disposeEvents = undefined
         void d1?.()
         void d2?.()
+        void d3?.()
       }
     }
   }, `${pluginLabel}: shared muweave host routes`)

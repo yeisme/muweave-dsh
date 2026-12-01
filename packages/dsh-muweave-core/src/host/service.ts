@@ -1,3 +1,4 @@
+import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
@@ -102,7 +103,10 @@ import { handleImpactAction } from './handlers/impact'
 import { handleVaultAction } from './handlers/vault'
 import { handleChartsAction } from './handlers/charts'
 import { handleAgentContextAction } from './handlers/agent-context'
+import { handleClosureAction, type RpcCallSecurityContext } from './handlers/closure'
 import { AgentContextInputError, AgentContextStore } from '../agent-context'
+import { GoKernelEventRelay, GoKernelHttpClient, GoMcpStdioBridge, type GoClosureSnapshot } from '../go-kernel'
+import { resolveGoMuweaveBin } from '../go-kernel/bin'
 
 export interface DshRequestLike {
   method?: string
@@ -408,6 +412,11 @@ export interface CreatorHostServiceOptions {
   logger?: DshHostContextLike['logger']
   servedBy?: string
   staleServiceDetected?: boolean
+  goKernelBaseUrl?: string
+  studioBaseUrl?: string
+  goKernelFetchImpl?: typeof globalThis.fetch
+  goBinPath?: string
+  enableGoKernelInTest?: boolean
 }
 
 export class CreatorHostService {
@@ -452,6 +461,12 @@ export class CreatorHostService {
   readonly vaultOverlay: VaultOverlayStore
   readonly vaultLedger: VaultLedgerStore
   private readonly agentContext: AgentContextStore
+  readonly goKernel: GoKernelHttpClient
+  readonly goEventRelay: GoKernelEventRelay
+  readonly goMcpBridge: GoMcpStdioBridge
+  private readonly goKernelTestDisabled: boolean
+  private hostGoKernelCache?: { expiresAt: number; value: HostInfoResultV1['goKernel'] }
+  private managedServeChild: ChildProcess | null = null
   private productionIndexCache?: { key: string; index: ProductionIndex }
 
   constructor(options: CreatorHostServiceOptions = {}) {
@@ -479,6 +494,26 @@ export class CreatorHostService {
     this.vaultOverlay = new VaultOverlayStore(this.pluginDataDir)
     this.vaultLedger = new VaultLedgerStore(this.pluginDataDir)
     this.agentContext = new AgentContextStore(this.pluginDataDir)
+    const goFetch = options.goKernelFetchImpl ?? options.fetchImpl ?? globalThis.fetch.bind(globalThis)
+    this.goKernelTestDisabled =
+      Boolean(process.env.VITEST) &&
+      !options.goKernelBaseUrl &&
+      !options.goKernelFetchImpl &&
+      !options.enableGoKernelInTest &&
+      !process.env.MUWEAVE_KERNEL_URL
+    this.goKernel = new GoKernelHttpClient({
+      baseUrl: options.goKernelBaseUrl,
+      studioBaseUrl: options.studioBaseUrl,
+      fetchImpl: goFetch,
+    })
+    this.goEventRelay = new GoKernelEventRelay({
+      baseUrl: this.goKernel.baseUrl,
+      fetchImpl: goFetch,
+    })
+    this.goMcpBridge = new GoMcpStdioBridge({
+      binPath: options.goBinPath,
+      studioBaseUrl: this.goKernel.studioBaseUrl,
+    })
     this.restorePersistedLedgerSync()
     this.capabilities = new CapabilityService({
       pluginDataDir: this.pluginDataDir,
@@ -498,7 +533,11 @@ export class CreatorHostService {
       pluginDataDir: this.pluginDataDir,
       logger: (event, fields) => this.logger?.('muweave').info({ event, hostInstanceId: this.hostInstanceId, ...fields }),
       onTasksCancelled: (ids) => this.capabilities.cancelJobsForTasks(ids),
+      getGoClosureSnapshot: () => this.readGoClosureSnapshotForInbox(),
     })
+    if (!this.goKernelTestDisabled && process.env.MUWEAVE_AUTO_START_SERVE === '1') {
+      void this.maybeAutoStartGoServe(initialWs)
+    }
   }
 
   /** Agent tools call this directly; it creates a waiting_approval job and has no approve counterpart. */
@@ -509,14 +548,96 @@ export class CreatorHostService {
     })
   }
 
-  /** Stops the job poller; safe to call more than once. */
+  /** Stops the job poller, Go bridges, and managed child processes; safe to call more than once. */
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
     this.capabilities.dispose()
     this.botTask.dispose()
+    this.goEventRelay.dispose()
+    this.goMcpBridge.dispose()
+    if (this.managedServeChild) {
+      try {
+        this.managedServeChild.kill('SIGTERM')
+      } catch {
+        // ignore exit race
+      }
+      this.managedServeChild = null
+    }
     this.mediaGrants.clear()
     this.mutationTails.clear()
+  }
+
+  private async maybeAutoStartGoServe(projectDir: string): Promise<void> {
+    if (this.disposed || this.managedServeChild) return
+    const probe = await this.goKernel.probe()
+    if (probe.available) return
+    const bin = await resolveGoMuweaveBin()
+    if (!bin || this.disposed) return
+    try {
+      const addr = new URL(this.goKernel.baseUrl).host
+      const child = spawn(bin, ['serve', '--addr', addr, '--project-dir', projectDir], {
+        stdio: 'ignore',
+      })
+      child.unref?.()
+      child.on('exit', () => {
+        if (this.managedServeChild === child) this.managedServeChild = null
+      })
+      this.managedServeChild = child
+    } catch {
+      // Optional auto-start failure degrades cleanly to offline probe state
+    }
+  }
+
+  private async readGoClosureSnapshotForInbox(): Promise<GoClosureSnapshot | null> {
+    if (this.goKernelTestDisabled) return null
+    try {
+      return await Promise.race([
+        this.goKernel.getClosureSnapshot(),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 900)),
+      ])
+    } catch {
+      return null
+    }
+  }
+
+  async getHostGoKernelInfo(): Promise<HostInfoResultV1['goKernel']> {
+    if (this.goKernelTestDisabled) {
+      return {
+        available: false,
+        status: 'offline',
+        studioBaseUrl: this.goKernel.studioBaseUrl,
+        binaryFound: false,
+      }
+    }
+    const now = Date.now()
+    if (this.hostGoKernelCache && this.hostGoKernelCache.expiresAt > now) {
+      return this.hostGoKernelCache.value
+    }
+    const [probe, bin] = await Promise.all([
+      this.goKernel.probe(),
+      this.goMcpBridge.resolveBinary(),
+    ])
+    const value: HostInfoResultV1['goKernel'] = {
+      available: probe.available,
+      status: probe.status,
+      studioBaseUrl: this.goKernel.studioBaseUrl,
+      binaryFound: Boolean(bin),
+    }
+    this.hostGoKernelCache = { expiresAt: now + 5000, value }
+    return value
+  }
+
+  getAllowedRoots(): readonly string[] {
+    return this.allowedRoots
+  }
+
+  resolveWorkspaceDirOptional(workspaceId?: string): string | undefined {
+    try {
+      return this.resolveWorkspace(workspaceId).dir
+    } catch {
+      return this.workspaces.get(this.defaultWorkspaceId)?.dir
+    }
   }
 
   markStaleServiceDetected(): void {
@@ -817,9 +938,13 @@ export class CreatorHostService {
     })
   }
 
-  async handleRpcAction(action: string, payload: Record<string, unknown>): Promise<RpcEnvelope<unknown>> {
+  async handleRpcAction(
+    action: string,
+    payload: Record<string, unknown>,
+    callCtx: RpcCallSecurityContext = {},
+  ): Promise<RpcEnvelope<unknown>> {
     try {
-      return stampHost(await this.dispatchRpcAction(action, payload), this.hostInstanceId)
+      return stampHost(await this.dispatchRpcAction(action, payload, callCtx), this.hostInstanceId)
     } catch (err) {
       this.logger?.('muweave').warn({
         event: 'host.error',
@@ -1070,9 +1195,16 @@ export class CreatorHostService {
     return { reports }
   }
 
-  private async dispatchRpcAction(action: string, payload: Record<string, unknown>): Promise<RpcEnvelope<unknown>> {
+  private async dispatchRpcAction(
+    action: string,
+    payload: Record<string, unknown>,
+    callCtx: RpcCallSecurityContext = {},
+  ): Promise<RpcEnvelope<unknown>> {
     if (isRetiredRpcAction(action)) return rpcFail(this.generation, 'muweave/action_retired', 'Action retired in v11', { retryable: false, details: { retiredIn: 'v11', action } })
     if (action === 'host.info') return (await handleHostInfoAction(this as any, action))!
+    if (action.startsWith('closure.') || action.startsWith('go.mcp.')) {
+      return (await handleClosureAction(this as any, action, payload, callCtx))!
+    }
     if (action.startsWith('guided.')) return (await handleGuidedAction(this as any, action, payload))!
     if (action.startsWith('impact.')) return (await handleImpactAction(this as any, action, payload))!
     if (action.startsWith('vault.')) return (await handleVaultAction(this as any, action, payload))!
@@ -1146,15 +1278,29 @@ export class CreatorHostService {
             headers,
           })
         }
-        if (validated.action === 'job.approve' && site !== 'same-origin') {
-          // Approval must come from the user's browser, which always sends sec-fetch-site: same-origin.
-          // Residual (documented, not solved): an agent with shell access to the machine can still act as the user.
+        const humanIntent = request.headers?.get('x-muweave-human-action') === '1'
+        if (
+          (validated.action === 'job.approve' ||
+            validated.action === 'closure.spend.approve' ||
+            validated.action === 'closure.taste_rule.toggle') &&
+          site !== 'same-origin'
+        ) {
+          // Approval and human-gate actions must come from the user's same-origin browser UI.
           return new Response(
             JSON.stringify(rpcFail(this.generation, 'APPROVAL_REQUIRED', 'Approval must be given from the browser UI', { retryable: false })),
             { status: 403, headers },
           )
         }
-        const envelope = await this.handleRpcAction(validated.action, validated.payload)
+        if (validated.action === 'closure.spend.approve' && !humanIntent) {
+          return new Response(
+            JSON.stringify(rpcFail(this.generation, 'APPROVAL_REQUIRED', 'Explicit human approval header is required', { retryable: false })),
+            { status: 403, headers },
+          )
+        }
+        const envelope = await this.handleRpcAction(validated.action, validated.payload, {
+          isSameOriginBrowser: site === 'same-origin',
+          hasHumanIntentHeader: humanIntent,
+        })
         return new Response(JSON.stringify(envelope), { status: 200, headers })
       } catch (err) {
         const msg = err instanceof Error ? stripHostPaths(err.message.slice(0, 160)) : 'Unexpected host error'
@@ -1162,6 +1308,34 @@ export class CreatorHostService {
           status: 200,
           headers,
         })
+      }
+    }
+  }
+
+  createEventsFetchHandler(): (request: DshRequestLike) => Promise<Response> {
+    return async (request) => {
+      try {
+        const method = (request.method ?? 'GET').toUpperCase()
+        if (method !== 'GET') {
+          return new Response(null, { status: 405 })
+        }
+        const site = request.headers?.get('sec-fetch-site')
+        if (site && site !== 'same-origin' && site !== 'none') {
+          return new Response(null, { status: 403 })
+        }
+        const url = new URL(request.url ?? 'http://127.0.0.1/api/muweave-dsh/events', 'http://127.0.0.1')
+        const rawSince = url.searchParams.get('sinceSeq') ?? request.headers?.get('last-event-id') ?? '0'
+        const sinceSeq = Number.isFinite(Number(rawSince)) ? Math.max(0, Math.floor(Number(rawSince))) : 0
+        return new Response(this.goEventRelay.createSseStream(sinceSeq, request.signal), {
+          status: 200,
+          headers: {
+            'content-type': 'text/event-stream; charset=utf-8',
+            'cache-control': 'no-cache, no-transform',
+            'x-content-type-options': 'nosniff',
+          },
+        })
+      } catch {
+        return new Response(null, { status: 500 })
       }
     }
   }
@@ -1174,6 +1348,35 @@ export class CreatorHostService {
           return new Response(null, { status: 403 })
         }
         const url = new URL(request.url ?? 'http://127.0.0.1/api/muweave-dsh/media', 'http://127.0.0.1')
+        if (url.searchParams.get('source') === 'go-kernel') {
+          const rel = url.searchParams.get('rel') ?? ''
+          const rawW = url.searchParams.get('w')
+          const w = rawW ? Number(rawW) : 360
+          const fmtParam = url.searchParams.get('fmt')
+          const fmt = fmtParam === 'jpeg' || fmtParam === 'png' ? fmtParam : 'webp'
+          const ifNoneMatch = request.headers?.get('if-none-match') ?? undefined
+          const proxied = await this.goKernel.fetchMediaThumb(rel, { w, fmt, ifNoneMatch })
+          const proxyHeaders: Record<string, string> = {
+            'cache-control': 'private, max-age=30',
+            'x-content-type-options': 'nosniff',
+            'content-security-policy': "default-src 'none'",
+            ...(proxied.etag ? { etag: proxied.etag } : {}),
+            ...(proxied.contentType ? { 'content-type': proxied.contentType } : {}),
+          }
+          if (proxied.status === 304) {
+            return new Response(null, { status: 304, headers: proxyHeaders })
+          }
+          if (proxied.status !== 200 || !proxied.body) {
+            return new Response(null, { status: proxied.status, headers: proxyHeaders })
+          }
+          return new Response(new Uint8Array(proxied.body), {
+            status: 200,
+            headers: {
+              ...proxyHeaders,
+              'content-length': String(proxied.body.byteLength),
+            },
+          })
+        }
         const token = url.searchParams.get('token') ?? ''
         const grant = this.mediaGrants.get(token)
         if (!grant || Date.now() > grant.expiresAtMs) {

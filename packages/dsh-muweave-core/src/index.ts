@@ -1,4 +1,17 @@
 export * from './protocol'
+export {
+  DEFAULT_STUDIO_BASE_URL,
+  isValidStudioRouteId,
+  validateStudioBaseUrl,
+  normalizeGoSafeRef,
+  buildStudioDeepLink,
+  buildStudioDeepLinkFromPendingAction,
+  type StudioStandaloneAppId,
+  type StudioHubRouteId,
+  type StudioRouteId,
+  type StudioDeepLinkInput,
+} from './studio-link'
+export * from './go-kernel'
 export * from './projections'
 export * from './tools'
 export * from './vault-overlay-store'

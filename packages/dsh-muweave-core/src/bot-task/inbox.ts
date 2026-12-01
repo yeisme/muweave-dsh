@@ -2,7 +2,9 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { atomicWriteJson, containsHostPath, findPlaintextCredential, stripHostPaths } from '@yeisme/muweave-bundle'
 import type { JobRecordV1 } from '../capability-protocol'
+import type { GoClosureSnapshot } from '../go-kernel/types'
 import { rpcFail, rpcOk, type RpcEnvelope } from '../protocol'
+import { buildStudioDeepLink } from '../studio-link'
 import type {
   BotRecordV1,
   BotTaskLogger,
@@ -20,6 +22,7 @@ export interface InboxServiceDeps {
   tasks: TaskLedger
   logger?: BotTaskLogger
   getJobs?: () => readonly JobRecordV1[]
+  getGoClosureSnapshot?: () => Promise<GoClosureSnapshot | null>
 }
 
 const SNOOZE_SCHEMA = 'muweave.inbox-snoozes.v1'
@@ -274,6 +277,101 @@ export class InboxService {
       })
     }
 
+    // Read-only live Go kernel gates (Gate 1 bible lock, Gate 2 spend approval, Taste candidates)
+    let goSnapshot: GoClosureSnapshot | null = null
+    if (this.deps.getGoClosureSnapshot) {
+      try {
+        goSnapshot = await this.deps.getGoClosureSnapshot()
+      } catch {
+        goSnapshot = null
+      }
+    }
+    const nowIso = new Date(nowMs).toISOString()
+    if (goSnapshot?.available && goSnapshot.project) {
+      const wsScope = workspaceId ?? goSnapshot.project.project_id
+      if (goSnapshot.activeGates.includes('waiting_bible_lock')) {
+        const studioUrl = buildStudioDeepLink({
+          baseUrl: goSnapshot.studioBaseUrl,
+          app: 'canvas',
+          focus: goSnapshot.unlockedBibleRefs.slice(0, 5),
+          view: 'bible',
+        })
+        rawItems.push({
+          itemId: 'go:gate:bible',
+          priority: 1,
+          category: 'approval',
+          label: 'needs_approval',
+          kind: 'go_gate_bible',
+          workspaceId: wsScope,
+          title: redact(`硬闸 1 · 锁定剧集圣经 (${goSnapshot.bibleLocked}/${goSnapshot.bibleTotal})`),
+          summary: redact(`《${goSnapshot.project.title}》需先锁定全部剧集圣经条目后才能推进生成`),
+          createdAt: goSnapshot.project.updated_at ?? nowIso,
+          updatedAt: goSnapshot.project.updated_at ?? nowIso,
+          status: 'waiting_bible_lock',
+          nextAction: 'open_studio',
+          source: 'go-kernel',
+          gateCode: 'waiting_bible_lock',
+          ...(studioUrl ? { studioUrl } : {}),
+        })
+      }
+
+      for (const approval of goSnapshot.pendingApprovals) {
+        const amountYuan = (approval.estimated_minor / 100).toFixed(2)
+        const currency = goSnapshot.spendLedger?.currency ?? 'CNY'
+        const studioUrl = buildStudioDeepLink({
+          baseUrl: goSnapshot.studioBaseUrl,
+          app: 'storyboard',
+          focus: approval.shot_ids.slice(0, 5),
+          view: 'cost',
+        })
+        rawItems.push({
+          itemId: `go:spend:${approval.approval_id}`,
+          priority: 1,
+          category: 'approval',
+          label: 'needs_approval',
+          kind: 'go_gate_spend',
+          workspaceId: wsScope,
+          title: redact(`硬闸 2 · 批复费用 (${amountYuan} ${currency})`),
+          summary: redact(`第 ${approval.episode_number ?? 1} 集 · 涉及 ${approval.shot_ids.length} 个镜头`),
+          createdAt: approval.created_at ?? nowIso,
+          updatedAt: approval.created_at ?? nowIso,
+          status: 'waiting_spend_approval',
+          nextAction: 'approve',
+          source: 'go-kernel',
+          gateCode: 'waiting_spend_approval',
+          approvalId: approval.approval_id,
+          estimatedMinor: approval.estimated_minor,
+          shotCount: approval.shot_ids.length,
+          ...(studioUrl ? { studioUrl } : {}),
+        })
+      }
+
+      for (const rule of goSnapshot.candidateTasteRules) {
+        const studioUrl = buildStudioDeepLink({
+          baseUrl: goSnapshot.studioBaseUrl,
+          app: 'storyboard',
+        })
+        rawItems.push({
+          itemId: `go:taste:${rule.id}`,
+          priority: 2,
+          category: 'info',
+          label: 'needs_info',
+          kind: 'go_taste_candidate',
+          workspaceId: wsScope,
+          title: redact(`候选品味规则 · ${rule.domain}`),
+          summary: redact(rule.summary),
+          createdAt: rule.created_at ?? nowIso,
+          updatedAt: rule.created_at ?? nowIso,
+          status: 'candidate',
+          nextAction: 'toggle_taste',
+          source: 'go-kernel',
+          tasteRuleId: rule.id,
+          ...(rule.source_tag ? { sourceTag: redact(rule.source_tag) } : {}),
+          ...(studioUrl ? { studioUrl } : {}),
+        })
+      }
+    }
+
     const includeSnoozed = payload.includeSnoozed === true
     let snoozedCount = 0
     const activeItems: InboxItemV1[] = []
@@ -311,6 +409,33 @@ export class InboxService {
       schema: 'muweave.inbox.v1',
       items: filtered,
       counts,
+      ...(goSnapshot
+        ? {
+            goKernel: {
+              status: goSnapshot.status,
+              studioBaseUrl: goSnapshot.studioBaseUrl,
+              ...(goSnapshot.project
+                ? {
+                    stage: goSnapshot.project.stage,
+                    projectTitle: redact(goSnapshot.project.title),
+                    bibleLocked: goSnapshot.bibleLocked,
+                    bibleTotal: goSnapshot.bibleTotal,
+                    activeTasteRuleCount: goSnapshot.activeTasteRules.length,
+                    candidateTasteRuleCount: goSnapshot.candidateTasteRules.length,
+                  }
+                : {}),
+              ...(goSnapshot.spendLedger
+                ? {
+                    estimatedMinor: goSnapshot.spendLedger.estimated_minor,
+                    confirmedMinor: goSnapshot.spendLedger.confirmed_minor,
+                    remainingMinor: goSnapshot.spendLedger.remaining_minor,
+                    currency: goSnapshot.spendLedger.currency,
+                  }
+                : {}),
+              ...(goSnapshot.reason ? { reason: redact(goSnapshot.reason) } : {}),
+            },
+          }
+        : {}),
     }
     return rpcOk(generation, result)
   }

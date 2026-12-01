@@ -24,6 +24,7 @@ import type { LEGACY_VISUAL_PRESET_ID } from './tabs-presets'
 
 export const MUWEAVE_RPC_PATH = '/api/muweave-dsh/rpc' as const
 export const MUWEAVE_MEDIA_PATH = '/api/muweave-dsh/media' as const
+export const MUWEAVE_EVENTS_PATH = '/api/muweave-dsh/events' as const
 export const MUWEAVE_PROTOCOL_REVISION = 11 as const
 
 export type ProjectStatus =
@@ -204,6 +205,17 @@ export const RPC_ACTIONS = [
   'learnings.list',
   'learnings.record',
   'learnings.delete',
+  'closure.status',
+  'closure.events.poll',
+  'closure.assistant.capabilities',
+  'closure.assistant.sessions.list',
+  'closure.assistant.sessions.create',
+  'closure.assistant.sessions.get',
+  'closure.assistant.turn',
+  'closure.taste_rule.toggle',
+  'closure.spend.approve',
+  'go.mcp.list',
+  'go.mcp.call',
 ] as const
 
 export const RETIRED_RPC_ACTIONS = [
@@ -221,6 +233,12 @@ export interface HostInfoResultV1 {
   servedBy: string
   staleServiceDetected: boolean
   retired: readonly string[]
+  goKernel?: {
+    available: boolean
+    status: 'ready' | 'offline' | 'unavailable'
+    studioBaseUrl: string
+    binaryFound: boolean
+  }
 }
 
 export type MuweaveRpcAction =

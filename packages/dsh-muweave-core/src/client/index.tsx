@@ -928,3 +928,21 @@ export {
   type ToolCatalogGroups,
   type ToolCatalogIntent,
 } from './tool-catalog'
+export {
+  DEFAULT_STUDIO_BASE_URL,
+  buildStudioDeepLink,
+  buildStudioDeepLinkFromPendingAction,
+  normalizeGoSafeRef,
+  validateStudioBaseUrl,
+  type StudioDeepLinkInput,
+  type StudioHubRouteId,
+  type StudioRouteId,
+  type StudioStandaloneAppId,
+} from '../studio-link'
+export {
+  getGoClosureEventsSnapshot,
+  ingestGoRelayEvent,
+  pollGoClosureEventsOnce,
+  subscribeGoClosureEvents,
+  type GoClosureClientState,
+} from './closure-events'

@@ -8,6 +8,7 @@ import { InboxService } from './inbox'
 import type { BotTaskLogger } from './protocol'
 import type { RpcEnvelope } from '../protocol'
 import type { JobRecordV1 } from '../capability-protocol'
+import type { GoClosureSnapshot } from '../go-kernel/types'
 
 /**
  * Dispatch for the bot/task/event/inbox RPC families.
@@ -24,6 +25,7 @@ export interface BotTaskServiceDeps {
   staleTaskMs?: number
   getJobs?: () => readonly JobRecordV1[]
   reconcileJob?: (jobId: string) => Promise<JobRecordV1>
+  getGoClosureSnapshot?: () => Promise<GoClosureSnapshot | null>
 }
 
 export class BotTaskService {
@@ -51,6 +53,7 @@ export class BotTaskService {
       tasks: this.tasks,
       logger: deps.logger,
       getJobs: deps.getJobs,
+      getGoClosureSnapshot: deps.getGoClosureSnapshot,
     })
   }
 

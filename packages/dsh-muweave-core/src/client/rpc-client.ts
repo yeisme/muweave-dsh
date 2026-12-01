@@ -21,8 +21,17 @@ export interface MediaBatchRequestItem {
   mimeType?: string
 }
 
+export interface MuweaveRpcCallOptions {
+  humanAction?: boolean
+}
+
 export interface MuweaveRpcClient {
-  call<T = unknown>(action: MuweaveRpcAction | CapabilityRpcAction, payload?: Record<string, unknown>, signal?: AbortSignal): Promise<RpcEnvelope<T>>
+  call<T = unknown>(
+    action: MuweaveRpcAction | CapabilityRpcAction,
+    payload?: Record<string, unknown>,
+    signal?: AbortSignal,
+    options?: MuweaveRpcCallOptions,
+  ): Promise<RpcEnvelope<T>>
   resolveMediaUrl(blobDigest: string, mimeType?: string): Promise<string | undefined>
   resolveMediaUrlBatch?(items: readonly MediaBatchRequestItem[]): Promise<Record<string, string>>
   generation(): number
@@ -75,6 +84,7 @@ export function createMuweaveRpcClient(fetchImpl?: BrowserFetchLike): MuweaveRpc
     action: MuweaveRpcAction | CapabilityRpcAction,
     payload: Record<string, unknown> = {},
     signal?: AbortSignal,
+    options?: MuweaveRpcCallOptions,
   ): Promise<RpcEnvelope<T>> => {
     const impl = fetchImpl ?? (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : undefined)
     if (!impl) return localEnvelope(guard.currentGeneration(), 'muweave/no_fetch', 'Browser fetch is unavailable', false)
@@ -85,7 +95,10 @@ export function createMuweaveRpcClient(fetchImpl?: BrowserFetchLike): MuweaveRpc
       resp = await impl(new URL(MUWEAVE_RPC_PATH.replace(/^\//, ''), base), {
         method: 'POST',
         credentials: 'same-origin',
-        headers: { 'content-type': 'application/json' },
+        headers: {
+          'content-type': 'application/json',
+          ...(options?.humanAction ? { 'x-muweave-human-action': '1' } : {}),
+        },
         body: JSON.stringify({ action, payload }),
         ...(signal ? { signal } : {}),
       })

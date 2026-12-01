@@ -1,5 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { buildStudioDeepLink, validateStudioBaseUrl } from '../../studio-link'
 import { publishMuweaveDataChanged } from '../data-events'
 import { setFloatingAgentMode, setFloatingAgentTargetBot } from '../floating-agent'
 import { openGeneration } from '../generation-store'
@@ -30,6 +31,40 @@ export interface InboxItemView {
   revision?: number
   status: string
   nextAction?: string
+  source?: 'dsh' | 'go-kernel'
+  gateCode?: 'waiting_bible_lock' | 'waiting_spend_approval'
+  approvalId?: string
+  tasteRuleId?: string
+  estimatedMinor?: number
+  shotCount?: number
+  sourceTag?: string
+  studioUrl?: string
+}
+
+interface GoKernelSummaryView {
+  status: 'ready' | 'offline' | 'unavailable'
+  studioBaseUrl: string
+  stage?: string
+  projectTitle?: string
+  bibleLocked?: number
+  bibleTotal?: number
+  activeTasteRuleCount?: number
+  estimatedMinor?: number
+  confirmedMinor?: number
+  remainingMinor?: number
+  currency?: string
+  reason?: string
+}
+
+function openSafeStudio(url?: string): void {
+  if (!url || typeof window === 'undefined') return
+  try {
+    const parsed = new URL(url)
+    if (!validateStudioBaseUrl(parsed.origin)) return
+    window.open(parsed.toString(), '_blank', 'noopener,noreferrer')
+  } catch {
+    // ignore malformed URL
+  }
 }
 
 interface BotRow { botId: string; role: string; state: string; revision?: number }
@@ -69,7 +104,7 @@ export function AgentControlDrawer({ open, onClose, rpc, t, workspaceId, onChang
   const closeRef = useRef<HTMLButtonElement | null>(null)
   const retRef = useRef<Element | null>(null)
 
-  const [d, setD] = useState<{ items: InboxItemView[]; bots: BotRow[]; tasks: TaskRow[] }>({ items: [], bots: [], tasks: [] })
+  const [d, setD] = useState<{ items: InboxItemView[]; bots: BotRow[]; tasks: TaskRow[]; goKernel?: GoKernelSummaryView }>({ items: [], bots: [], tasks: [] })
   const [flt, setFlt] = useState<InboxLabelFilter>('all')
   const [idleOpen, setIdleOpen] = useState(false)
   const [ui, setUi] = useState<{ l?: boolean; b?: string; e?: string; m?: string }>({})
@@ -77,7 +112,8 @@ export function AgentControlDrawer({ open, onClose, rpc, t, workspaceId, onChang
   const load = useCallback(async () => {
     setUi((s) => ({ ...s, l: true }))
     const [a, b, c] = await Promise.all((['inbox.list', 'bot.roster', 'task.list'] as const).map((m) => client.call<Record<string, unknown>>(m as never, sc).catch(() => null)))
-    setD({ items: arr(a, 'items'), bots: arr(b, 'bots'), tasks: arr(c, 'tasks') })
+    const gk = a?.ok && a.data && typeof a.data.goKernel === 'object' && a.data.goKernel !== null ? (a.data.goKernel as GoKernelSummaryView) : undefined
+    setD({ items: arr(a, 'items'), bots: arr(b, 'bots'), tasks: arr(c, 'tasks'), goKernel: gk })
     setUi((s) => ({ ...s, l: false }))
   }, [client, sc])
 
@@ -105,13 +141,13 @@ export function AgentControlDrawer({ open, onClose, rpc, t, workspaceId, onChang
     return { cnt, vis: flt === 'all' ? d.items : d.items.filter((it) => lblOf(it) === flt), attn, idle }
   }, [d, flt])
 
-  const run = async (k: string, okText: string, action: string, payload: Record<string, unknown>) => {
+  const run = async (k: string, okText: string, action: string, payload: Record<string, unknown>, humanAction = false) => {
     setUi({ b: k })
-    const r = await client.call(action as never, payload)
+    const r = await client.call(action as never, payload, undefined, humanAction ? { humanAction: true } : undefined)
     if (!r.ok) { setUi({ e: r.error.message || r.error.code }); return }
     setUi({ m: okText })
     await load()
-    publishMuweaveDataChanged({ source: 'bot-task' })
+    publishMuweaveDataChanged({ source: humanAction || action.startsWith('closure.') ? 'go-kernel' : 'bot-task' })
     onChanged?.()
   }
 
@@ -152,10 +188,35 @@ export function AgentControlDrawer({ open, onClose, rpc, t, workspaceId, onChang
     }
     if (k === 'circuit_open' && it.botId) return btn(rstLbl, () => void resetCir(it.botId!, it.revision, it.workspaceId), { 'data-ac-reset-circuit': it.botId }, 'primary', ui.b === `c:${it.botId}`)
     const snz = btn(L('稍后', 'Snooze'), () => void run(`s:${it.itemId}`, it.title, 'inbox.list', { ...sc, snoozeItem: { itemId: it.itemId, snoozeUntil: new Date(Date.now() + 900_000).toISOString() } }), { 'data-ac-snooze-btn': it.itemId }, 'ghost', ui.b === `s:${it.itemId}`)
+    if (it.kind === 'go_gate_bible') {
+      const link = it.studioUrl ?? buildStudioDeepLink({ baseUrl: d.goKernel?.studioBaseUrl, app: 'canvas', view: 'bible' })
+      return <>{btn(L('去 Studio 锁圣经', 'Lock in Studio'), () => openSafeStudio(link), { 'data-ac-open-studio-bible': it.itemId }, 'primary')}{snz}</>
+    }
+    if (it.kind === 'go_gate_spend') {
+      const link = it.studioUrl ?? buildStudioDeepLink({ baseUrl: d.goKernel?.studioBaseUrl, app: 'storyboard', view: 'cost' })
+      return (
+        <>
+          {btn(L('去 Studio 批复', 'Review in Studio'), () => openSafeStudio(link), { 'data-ac-open-studio-spend': it.approvalId ?? it.itemId }, 'primary')}
+          {it.approvalId ? btn(L('确认批复', 'Approve Spend'), () => void run(`g:${it.approvalId}`, L('已批复生成费用', 'Spend approved'), 'closure.spend.approve', { approvalId: it.approvalId }, true), { 'data-ac-approve-spend': it.approvalId }, 'quiet', ui.b === `g:${it.approvalId}`) : null}
+          {snz}
+        </>
+      )
+    }
+    if (it.kind === 'go_taste_candidate' && it.tasteRuleId) {
+      return (
+        <>
+          {btn(L('采纳跨集', 'Adopt Rule'), () => void run(`ta:${it.tasteRuleId}`, L('已纳入跨集品味规则', 'Taste rule activated'), 'closure.taste_rule.toggle', { id: it.tasteRuleId, status: 'active' }), { 'data-ac-adopt-taste': it.tasteRuleId }, 'primary', ui.b === `ta:${it.tasteRuleId}`)}
+          {btn(L('忽略', 'Dismiss'), () => void run(`td:${it.tasteRuleId}`, L('已忽略候选规则', 'Taste rule dismissed'), 'closure.taste_rule.toggle', { id: it.tasteRuleId, status: 'dismissed' }), { 'data-ac-dismiss-taste': it.tasteRuleId }, 'ghost', ui.b === `td:${it.tasteRuleId}`)}
+          {snz}
+        </>
+      )
+    }
     if (k === 'needs_approval') return <>{btn(L('去生成台审批', 'Review in Desk'), () => { onClose(); openGeneration({ capabilityId: it.capabilityId }) }, { 'data-ac-open-approval': it.jobId ?? it.itemId }, 'primary')}{snz}</>
     return <>{it.botId ? btn(L('打开会话', 'Open Thread'), () => goBot(it.botId!), { 'data-ac-answer-bot': it.botId }) : null}{snz}</>
   }
 
+  const gk = d.goKernel
+  const studioHome = gk ? buildStudioDeepLink({ baseUrl: gk.studioBaseUrl, app: 'storyboard' }) : undefined
   const node = (
     <div className="mw-dsh-root mw-ac-drawer-portal" role="presentation" data-ac-portal>
       <div className="mw-ac-scrim" role="presentation" onClick={onClose} />
@@ -167,6 +228,25 @@ export function AgentControlDrawer({ open, onClose, rpc, t, workspaceId, onChang
             <button ref={closeRef} type="button" className="mw-dsh-btn" data-icon="true" data-variant="ghost" data-size="sm" aria-label={L('关闭', 'Close')} onClick={onClose}><Icon name="close" /></button>
           </Row>
         </header>
+        {gk ? (
+          gk.status === 'ready' ? (
+            <div className="mw-ac-go-bar" data-ac-go-status="ready">
+              <div className="mw-spread">
+                <Row><span className="mw-title">{gk.projectTitle ?? L('本地闭环', 'Go Closure')}</span><span className="mw-chip">{gk.stage ?? 'ready'}</span></Row>
+                {studioHome ? btn(L('打开 Studio', 'Open Studio'), () => openSafeStudio(studioHome), { 'data-ac-open-studio': 'true' }, 'quiet') : null}
+              </div>
+              <Row>
+                {typeof gk.bibleTotal === 'number' ? <span className="mw-chip">{L(`圣经 ${gk.bibleLocked ?? 0}/${gk.bibleTotal}`, `Bible ${gk.bibleLocked ?? 0}/${gk.bibleTotal}`)}</span> : null}
+                {typeof gk.confirmedMinor === 'number' ? <span className="mw-chip">{L(`已确认 ¥${(gk.confirmedMinor / 100).toFixed(2)}`, `Spent ¥${(gk.confirmedMinor / 100).toFixed(2)}`)}</span> : null}
+                {typeof gk.activeTasteRuleCount === 'number' ? <span className="mw-chip">{L(`品味规则 ${gk.activeTasteRuleCount}`, `Taste ${gk.activeTasteRuleCount}`)}</span> : null}
+              </Row>
+            </div>
+          ) : (
+            <div className="mw-ac-go-bar mw-dsh-muted" data-ac-go-status={gk.status}>
+              {L('本地 Go 闭环未连接（127.0.0.1:4196）', 'Local Go closure offline (127.0.0.1:4196)')}
+            </div>
+          )
+        ) : null}
         {ui.e ? <Callout tone="bad" role="alert">{ui.e}</Callout> : null}
         {ui.m ? <Callout tone="ok" role="status">{ui.m}</Callout> : null}
         <Row role="group" aria-label={L('筛选', 'Filter')}>

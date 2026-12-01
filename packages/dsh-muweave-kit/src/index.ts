@@ -7,6 +7,7 @@ import {
 } from '@yeisme/dsh-muweave-core'
 import { validateEikonaGenerationSpec } from '@yeisme/muweave-bundle'
 import { registerBotTools } from './bot-tools'
+import { registerGoKernelTools } from './go-tools'
 import { TOOL_DEFINITION_MAP } from '@yeisme/dsh-muweave-core/tools'
 
 export const name = '@yeisme/dsh-muweave-kit'
@@ -107,7 +108,8 @@ export const MUWEAVE_RUNTIME_SKILLS: readonly KitRuntimeSkillDef[] = [
       '- Common commands: `muweave status`, `muweave shots list --missing keyframe`, `muweave review set <shotRef> --status approved`, `muweave export cmx3600_edl --out roughcut.edl`, `muweave demo seed`.',
       '- Local stdio MCP: `muweave mcp --workspace ${workspaceFolder}` exposes narrow read/review/export/schedule/estimate tools, `muweave://*` resources, and prompts.',
       '- Remote Streamable HTTP MCP: `muweave mcp --transport http --host 0.0.0.0 --port 3741 --auth-token <token>` (non-loopback bindings require Bearer auth).',
-      '- Paid generation approval (`job.approve`) is never exposed via CLI or MCP; users always approve paid jobs in the MuWeave 生成台 UI.',
+      '- Local Go kernel (`~/.yeisme/bin/muweave mcp --stage all`): exposes 11 single-binary tools (`muweave_project_status`, `muweave_lint_shots`, `muweave_request_spend_approval`, `muweave_list_taste_rules`, `muweave_export_jianying`, `muweave_intake_m2`, `muweave_intake_m4`, `muweave_audit_check`, `muweave_enhance_loudnorm`, `muweave_doctor`, `muweave_operators_list`) plus `muweave_producer_ask`.',
+      '- Dual Hard Gates (`waiting_bible_lock` / `waiting_spend_approval`) and paid `job.approve` can never be bypassed via CLI, Bot, or MCP; humans approve via Frame Studio or same-origin UI controls.',
     ].join('\n'),
   },
 ]
@@ -151,6 +153,7 @@ export function apply(ctx: DshHostContextLike, config: MuweaveKitConfig = {}): v
     if (!toolsSvc?.register) return
     const subCtx = sub as { effect?: (fn: () => () => void, label?: string) => void }
     registerBotTools(toolsSvc, subCtx.effect)
+    registerGoKernelTools(toolsSvc, service, subCtx.effect)
 
     subCtx.effect?.(
       () =>

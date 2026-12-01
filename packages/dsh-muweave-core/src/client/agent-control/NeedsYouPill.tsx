@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { subscribeGoClosureEvents } from '../closure-events'
 import { subscribeMuweaveDataChanged } from '../data-events'
 import type { MuweaveTranslator } from '../i18n'
 import { formatKeyHint } from '../keymap'
@@ -12,6 +13,7 @@ export interface InboxCountsSummary {
   reconcile: number
   circuit: number
   snoozed: number
+  goGates?: number
 }
 
 export interface NeedsYouPillProps {
@@ -30,17 +32,24 @@ export function NeedsYouPill({ rpc, t, open, onToggle, workspaceId }: NeedsYouPi
 
   const load = useCallback(async () => {
     try {
-      const r = await client.call<{ items?: unknown[]; counts?: Partial<InboxCountsSummary> }>('inbox.list' as never, workspaceId ? { workspaceId } : {})
+      const r = await client.call<{ items?: Array<{ kind?: string }>; counts?: Partial<InboxCountsSummary> }>('inbox.list' as never, workspaceId ? { workspaceId } : {})
       const x = r?.ok && r.data && typeof r.data === 'object' ? r.data.counts : undefined
-      const total = typeof x?.total === 'number' && Number.isFinite(x.total) ? Math.max(0, x.total) : r?.ok && Array.isArray(r.data?.items) ? r.data.items.length : null
-      setC(total === null ? null : { total, approval: x?.approval ?? 0, info: x?.info ?? 0, reconcile: x?.reconcile ?? 0, circuit: x?.circuit ?? 0, snoozed: x?.snoozed ?? 0 })
+      const items = r?.ok && Array.isArray(r.data?.items) ? r.data.items : []
+      const total = typeof x?.total === 'number' && Number.isFinite(x.total) ? Math.max(0, x.total) : r?.ok && Array.isArray(r.data?.items) ? items.length : null
+      const goGates = items.filter((it) => it?.kind === 'go_gate_bible' || it?.kind === 'go_gate_spend').length
+      setC(total === null ? null : { total, approval: x?.approval ?? 0, info: x?.info ?? 0, reconcile: x?.reconcile ?? 0, circuit: x?.circuit ?? 0, snoozed: x?.snoozed ?? 0, goGates })
     } catch { setC(null) }
   }, [client, workspaceId])
 
-  useEffect(() => { void load(); return subscribeMuweaveDataChanged(() => { void load() }) }, [load])
+  useEffect(() => {
+    void load()
+    const u1 = subscribeMuweaveDataChanged(() => { void load() })
+    const u2 = subscribeGoClosureEvents(() => undefined, client)
+    return () => { u1(); u2() }
+  }, [client, load])
 
   const k = c !== null, n = c?.total ?? 0
-  const tone = !k ? 'neutral' : c.reconcile > 0 ? 'bad' : n > 0 || c.circuit > 0 ? 'warn' : 'ok'
+  const tone = !k ? 'neutral' : c.reconcile > 0 || (c.goGates ?? 0) > 0 ? 'bad' : n > 0 || c.circuit > 0 ? 'warn' : 'ok'
   const lbl = en ? 'Needs You' : '待处理'
 
   return (

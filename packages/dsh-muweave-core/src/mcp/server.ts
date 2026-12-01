@@ -18,6 +18,7 @@ import { isChartId, type ChartModel } from '../projections'
 import { LEGACY_PRESET_DEPRECATION, TAB_PRESET_IDS, isLegacyVisualPreset, normalizeWorkspaceTabPresetId } from '../tabs-presets'
 import { MUWEAVE_TOOL_NAMES } from '../tools/names'
 import { TOOL_SCHEMAS } from '../tools/definitions'
+import { GO_KERNEL_MCP_TOOLS, isGoKernelMcpToolName } from '../go-kernel/mcp-bridge'
 
 export const MCP_SERVER_NAME = 'muweave-dsh-mcp' as const
 export const MCP_SERVER_VERSION = '0.1.0' as const
@@ -493,6 +494,12 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
       additionalProperties: false,
     },
   },
+]
+
+const MCP_TOOL_NAMES = new Set(MCP_TOOLS.map((t) => t.name))
+export const FEDERATED_MCP_TOOLS: readonly McpToolDefinition[] = [
+  ...MCP_TOOLS,
+  ...GO_KERNEL_MCP_TOOLS.filter((tool) => !MCP_TOOL_NAMES.has(tool.name)),
 ]
 
 export const MCP_RESOURCE_TEMPLATES: readonly McpResourceTemplateDefinition[] = [
@@ -985,8 +992,22 @@ export function createMuweaveMcpServer(options: CreateMuweaveMcpServerOptions = 
         return toolJsonResult({ memory: memRes.data, learnings: learnRes.data })
       }
 
-      default:
+      default: {
+        if (isGoKernelMcpToolName(name)) {
+          const res = await bridge.call('go.mcp.call', { name, arguments: args })
+          if (!res.ok) {
+            return toolJsonResult({ error: res.error }, true)
+          }
+          const payload = res.data as { data?: unknown; isError?: boolean; studioDeepLink?: string }
+          return toolJsonResult(
+            payload.studioDeepLink
+              ? { result: payload.data, studioDeepLink: payload.studioDeepLink }
+              : payload.data,
+            Boolean(payload.isError),
+          )
+        }
         return null
+      }
     }
   }
 
@@ -1242,7 +1263,7 @@ export function createMuweaveMcpServer(options: CreateMuweaveMcpServerOptions = 
         case 'ping':
           return { jsonrpc: '2.0', id, result: {} }
         case 'tools/list':
-          return { jsonrpc: '2.0', id, result: { tools: MCP_TOOLS } }
+          return { jsonrpc: '2.0', id, result: { tools: FEDERATED_MCP_TOOLS } }
         case 'tools/call': {
           const name = typeof params.name === 'string' ? params.name : ''
           const args = (typeof params.arguments === 'object' && params.arguments !== null && !Array.isArray(params.arguments)
@@ -1290,7 +1311,7 @@ export function createMuweaveMcpServer(options: CreateMuweaveMcpServerOptions = 
 
   return {
     handleJsonRpc,
-    listTools: () => MCP_TOOLS,
+    listTools: () => FEDERATED_MCP_TOOLS,
     listResources: () => MCP_RESOURCES,
     listResourceTemplates: () => MCP_RESOURCE_TEMPLATES,
     listPrompts: () => MCP_PROMPTS,

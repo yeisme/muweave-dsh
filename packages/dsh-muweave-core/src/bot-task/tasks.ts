@@ -548,6 +548,7 @@ export class TaskLedger {
     if (
       worker.capabilityGrants.length === 0 ||
       worker.capabilityGrants.includes('job.approve') ||
+      worker.capabilityGrants.includes('closure.spend.approve') ||
       worker.capabilityGrants.some((grant) => !manager.capabilityGrants.includes(grant)) ||
       !(worker.workspaceScopes.includes('*') || worker.workspaceScopes.includes(workspaceId))
     ) {
@@ -804,8 +805,8 @@ export class TaskLedger {
     if (!(toBot.workspaceScopes.includes('*') || toBot.workspaceScopes.includes(task.workspaceId))) {
       throw new LedgerError('BOT_CAPABILITY_NOT_GRANTED', 'Target bot lacks workspace scope for handoff')
     }
-    if (toBot.capabilityGrants.includes('job.approve')) {
-      throw new LedgerError('BOT_CAPABILITY_FORBIDDEN', 'Bots cannot hold job.approve grant')
+    if (toBot.capabilityGrants.includes('job.approve') || toBot.capabilityGrants.includes('closure.spend.approve')) {
+      throw new LedgerError('BOT_CAPABILITY_FORBIDDEN', 'Bots cannot hold approve grant')
     }
     if (toBot.capabilityGrants.length === 0) {
       throw new LedgerError('BOT_CAPABILITY_NOT_GRANTED', 'Target bot has no capability grants')
