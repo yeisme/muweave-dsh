@@ -930,6 +930,7 @@ export {
 } from './tool-catalog'
 export {
   DEFAULT_STUDIO_BASE_URL,
+  STUDIO_V12_APPS,
   buildStudioDeepLink,
   buildStudioDeepLinkFromPendingAction,
   normalizeGoSafeRef,
@@ -943,6 +944,7 @@ export {
   getGoClosureEventsSnapshot,
   ingestGoRelayEvent,
   pollGoClosureEventsOnce,
+  resetGoClosureEventsForTest,
   subscribeGoClosureEvents,
   type GoClosureClientState,
 } from './closure-events'

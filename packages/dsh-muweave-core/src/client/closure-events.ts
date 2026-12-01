@@ -24,6 +24,7 @@ interface SharedHolder {
   state: GoClosureClientState
   listeners: Set<() => void>
   source: EventSource | null
+  openTimer: ReturnType<typeof setTimeout> | null
   pollTimer: ReturnType<typeof setInterval> | null
   refCount: number
   rpc?: MuweaveRpcClient
@@ -57,6 +58,7 @@ function holder(): SharedHolder {
       },
       listeners: new Set(),
       source: null,
+      openTimer: null,
       pollTimer: null,
       refCount: 0,
     }
@@ -134,6 +136,29 @@ export async function pollGoClosureEventsOnce(rpc?: MuweaveRpcClient): Promise<v
   }
 }
 
+const SSE_OPEN_TIMEOUT_MS = 3000
+
+function activateFallbackPolling(h: SharedHolder): void {
+  if (h.openTimer) {
+    clearTimeout(h.openTimer)
+    h.openTimer = null
+  }
+  if (h.source) {
+    h.source.close()
+    h.source = null
+  }
+  if (!h.state.fallbackPolling || h.state.connected) {
+    h.state = { ...h.state, connected: false, fallbackPolling: true }
+    emit()
+  }
+  void pollGoClosureEventsOnce()
+  if (!h.pollTimer) {
+    h.pollTimer = setInterval(() => {
+      void pollGoClosureEventsOnce()
+    }, 4000)
+  }
+}
+
 function startTransport(rpc?: MuweaveRpcClient): void {
   const h = holder()
   if (rpc) h.rpc = rpc
@@ -144,7 +169,17 @@ function startTransport(rpc?: MuweaveRpcClient): void {
   try {
     const src = new EventSource(`${MUWEAVE_EVENTS_PATH}?sinceSeq=${h.state.latestSeq}`)
     h.source = src
+    h.openTimer = setTimeout(() => {
+      h.openTimer = null
+      if (h.source === src && !h.state.connected) {
+        activateFallbackPolling(h)
+      }
+    }, SSE_OPEN_TIMEOUT_MS)
     src.onopen = () => {
+      if (h.openTimer) {
+        clearTimeout(h.openTimer)
+        h.openTimer = null
+      }
       errorStreak = 0
       h.state = { ...h.state, connected: true, fallbackPolling: false }
       emit()
@@ -167,23 +202,20 @@ function startTransport(rpc?: MuweaveRpcClient): void {
       h.state = { ...h.state, connected: false }
       emit()
       if (errorStreak >= 2 && !h.pollTimer) {
-        src.close()
-        if (h.source === src) h.source = null
-        h.state = { ...h.state, fallbackPolling: true }
-        emit()
-        h.pollTimer = setInterval(() => {
-          void pollGoClosureEventsOnce()
-        }, 4000)
+        activateFallbackPolling(h)
       }
     }
   } catch {
-    h.state = { ...h.state, fallbackPolling: true }
-    emit()
+    activateFallbackPolling(h)
   }
 }
 
 function stopTransport(): void {
   const h = holder()
+  if (h.openTimer) {
+    clearTimeout(h.openTimer)
+    h.openTimer = null
+  }
   if (h.source) {
     h.source.close()
     h.source = null
@@ -192,6 +224,11 @@ function stopTransport(): void {
     clearInterval(h.pollTimer)
     h.pollTimer = null
   }
+}
+
+export function resetGoClosureEventsForTest(): void {
+  stopTransport()
+  globalThis.__YEISME_MUWEAVE_CLOSURE_EVENTS__ = undefined
 }
 
 export function getGoClosureEventsSnapshot(): GoClosureClientState {

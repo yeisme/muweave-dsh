@@ -216,14 +216,17 @@ describe('做剧剧场: workspace switcher', () => {
     try {
       render(<WorkspaceShell title="总览" rpc={emptyRpc} t={t} stageTabs={[]} />)
       fireEvent.click(document.querySelector('[data-muweave-open-palette]')!)
-      const canvas = screen.getByRole('option', { name: /画布/ })
+      const canvas = screen.getByRole('option', { name: /^画布/ })
       expect(canvas.closest('ul')?.previousElementSibling?.textContent).toBe(t('commandGroupRecent'))
       expect(document.getElementById('mw-cmdk-room-muweave-draft')).toBeNull()
       expect(document.getElementById('mw-cmdk-room-muweave-stage3d')).toBeNull()
       expect(document.getElementById('mw-cmdk-room-muweave-script')).toBeNull()
+      for (const app of ['analysis', 'script', 'breakdown', 'canvas', 'storyboard'] as const) {
+        expect(document.getElementById(`mw-cmdk-studio-${app}`)).toBeTruthy()
+      }
 
       act(unregister)
-      expect(screen.queryByRole('option', { name: /画布/ })).toBeNull()
+      expect(screen.queryByRole('option', { name: /^画布/ })).toBeNull()
       expect(screen.getByRole('option', { name: /模块台/ })).toBeTruthy()
     } finally {
       unregister()

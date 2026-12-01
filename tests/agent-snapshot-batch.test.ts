@@ -244,6 +244,23 @@ describe('Wave A2: agent.snapshot, agent.batch_query, agent.skill.guide', () => 
           expect(impactItem.error?.errorClass).toBe('permanent')
         }
 
+        // Go kernel read-only actions are allowlisted in agent.batch_query while spend approval stays rejected
+        const goBatch = await host.handleRpcAction('agent.batch_query', {
+          calls: [
+            { id: 'cs', action: 'closure.status' },
+            { id: 'gm', action: 'go.mcp.list' },
+            { id: 'spend', action: 'closure.spend.approve', payload: { approvalId: 'a1' } },
+          ],
+        })
+        expect(goBatch.ok).toBe(true)
+        if (goBatch.ok) {
+          const data = goBatch.data as AgentBatchQueryResultV1
+          expect(data.results.find((r) => r.id === 'cs')?.ok).toBe(true)
+          const spendItem = data.results.find((r) => r.id === 'spend')!
+          expect(spendItem.ok).toBe(false)
+          expect(spendItem.error?.code).toBe('muweave/batch_action_not_allowlisted')
+        }
+
         // Transient vs permanent classification checks
         expect(classifyBatchError('muweave/not_bound', false)).toBe('permanent')
         expect(classifyBatchError('ETIMEDOUT', false)).toBe('transient')
@@ -285,6 +302,9 @@ describe('Wave A2: agent.snapshot, agent.batch_query, agent.skill.guide', () => 
         }
         expect(guide.markdown).toContain('agent.snapshot')
         expect(guide.markdown).toContain('agent.batch_query')
+        expect(guide.markdown).toContain('waiting_bible_lock')
+        expect(guide.markdown).toContain('waiting_spend_approval')
+        expect(guide.markdown).toContain('#/app/storyboard')
       } finally {
         host.dispose()
       }

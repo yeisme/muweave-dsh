@@ -11,7 +11,7 @@ import {
   type MuweaveRpcClient,
 } from '@yeisme/dsh-muweave-core/client'
 import { registerMuweavePanelId, setFloatingAgentDraft } from '../packages/dsh-muweave-core/src/client/floating-agent'
-import { DualGateCard, InternalTraceCard, TasteRuleCard } from '../packages/dsh-muweave-kit/src/toolviews'
+import { DualGateCard, InternalTraceCard, QcTrafficLightCard, TasteRuleCard } from '../packages/dsh-muweave-kit/src/toolviews'
 import { containsHostPath, findPlaintextCredential } from '@yeisme/muweave-bundle/consumer'
 import * as core from '@yeisme/dsh-muweave-core/client'
 
@@ -248,6 +248,12 @@ describe('Wave 2 & 3 Toolviews, Drawer, Pill, and FloatingAgent Go-Kernel UI', (
       expect(document.querySelector('[data-ac-open-studio-bible="go:gate:bible"]')).toBeTruthy()
     })
 
+    for (const app of ['analysis', 'script', 'breakdown', 'canvas', 'storyboard'] as const) {
+      expect(document.querySelector(`[data-ac-studio-app="${app}"]`)).toBeTruthy()
+    }
+    fireEvent.click(document.querySelector('[data-ac-studio-app="analysis"]')!)
+    expect(openSpy).toHaveBeenCalledWith('http://127.0.0.1:4196/#/app/analysis', '_blank', 'noopener,noreferrer')
+
     fireEvent.click(document.querySelector('[data-ac-open-studio-bible="go:gate:bible"]')!)
     expect(openSpy).toHaveBeenCalledWith('http://127.0.0.1:4196/#/app/canvas?focus=bible%3Achar_1&view=bible', '_blank', 'noopener,noreferrer')
 
@@ -341,5 +347,152 @@ describe('Wave 2 & 3 Toolviews, Drawer, Pill, and FloatingAgent Go-Kernel UI', (
 
     fireEvent.click(view.container.querySelector('[data-fa-pending-action="pa1"]')!)
     expect(openSpy).toHaveBeenCalledWith('http://127.0.0.1:4196/#/app/storyboard?focus=shot%3Aep02_shot_001', '_blank', 'noopener,noreferrer')
+  })
+
+  it('renders live Go MCP muweave_project_status & muweave_lint_shots schemas accurately in DualGateCard and QcTrafficLightCard', () => {
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const gateView = render(
+      <DualGateCard
+        phase="result"
+        toolName="muweave_project_status"
+        callId="c-live-gate"
+        block={{
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                project: { project_id: 'proj_live', title: '雨夜回声', stage: 'exported', revision: 4, episode_number: 2 },
+                all_bible_locked: false,
+                bible_locked: 3,
+                bible_total: 4,
+                ledger: { estimated_minor: 500, confirmed_minor: 300, remaining_minor: 49700 },
+                pending_approvals: 1,
+                shot_count: 20,
+                taste_rules_active: 4,
+                projectMatch: 'mismatch',
+              }),
+            },
+          ],
+        }}
+      />,
+    )
+    expect(gateView.container.textContent).toContain('雨夜回声')
+    expect(gateView.container.textContent).toContain('exported')
+    expect(gateView.container.textContent).toContain('预估 ¥5.00')
+    expect(gateView.container.textContent).toContain('20 镜')
+    expect(gateView.container.textContent).toContain('品味规则 4')
+    expect(gateView.container.textContent).toContain('硬闸 2 待批复：1 项')
+    expect(gateView.container.querySelector('[data-gate-mismatch="true"]')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '去 Studio 锁定圣经' })).toBeTruthy()
+    gateView.unmount()
+
+    const greenQc = render(
+      <QcTrafficLightCard
+        phase="result"
+        toolName="muweave_lint_shots"
+        callId="c-qc-green"
+        block={{
+          content: [{ type: 'text', text: JSON.stringify({ passed: true, shot_count: 20, error_count: 0, warning_count: 0, issues: [] }) }],
+        }}
+      />,
+    )
+    expect(greenQc.container.querySelectorAll('.mw-toolcard__light[data-tone="ok"]')).toHaveLength(1)
+    expect(greenQc.container.textContent).toContain('20 镜')
+    greenQc.unmount()
+
+    const redQc = render(
+      <QcTrafficLightCard
+        phase="result"
+        toolName="muweave_lint_shots"
+        callId="c-qc-red"
+        block={{
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                passed: false,
+                shot_count: 12,
+                error_count: 1,
+                warning_count: 2,
+                issues: [{ shot_id: 'ep02_shot_003', code: 'DURATION_BOUNDS', message: '镜头时长越界' }],
+                studioDeepLink: 'http://127.0.0.1:4196/#/app/breakdown',
+              }),
+            },
+          ],
+        }}
+      />,
+    )
+    expect(redQc.container.querySelectorAll('.mw-toolcard__light[data-tone="bad"]')).toHaveLength(1)
+    expect(redQc.container.textContent).toContain('ep02_shot_003')
+    fireEvent.click(redQc.container.querySelector('[data-qc-studio-link="true"]')!)
+    expect(openSpy).toHaveBeenCalledWith('http://127.0.0.1:4196/#/app/breakdown', '_blank', 'noopener,noreferrer')
+  })
+
+  it('auto-resumes latest go-producer session, creates new session, opens Studio #/agent, and shows drawer project mismatch', async () => {
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+    cleanups.push(registerMuweavePanelId('muweave-theater'))
+    setFloatingAgentMode('panel')
+    setFloatingAgentTargetBot('go-producer')
+
+    const { rpc, calls } = mockRpc(async (action) => {
+      if (action === 'closure.status') return { ok: true, generation: 1, data: { available: true, activeTasteRules: [] } }
+      if (action === 'closure.assistant.sessions.list') {
+        return { ok: true, generation: 1, data: { sessions: [{ id: 'sess_latest', title: '第2集复审', updated_at: '2026-12-01T12:00:00Z' }] } }
+      }
+      if (action === 'closure.assistant.sessions.get') {
+        return {
+          ok: true,
+          generation: 1,
+          data: {
+            session: {
+              id: 'sess_latest',
+              title: '第2集复审',
+              updated_at: '2026-12-01T12:00:00Z',
+              turns: [
+                { id: 'u1', role: 'user', content: '上一轮检查结果？', created_at: '2026-12-01T11:59:00Z' },
+                { id: 'a1', role: 'assistant', content: '上一轮 S2 通过率 100%', created_at: '2026-12-01T12:00:00Z' },
+              ],
+            },
+          },
+        }
+      }
+      if (action === 'closure.assistant.sessions.create') {
+        return { ok: true, generation: 2, data: { session: { id: 'sess_new', title: 'DSH 协作会话', updated_at: '2026-12-01T12:05:00Z', turns: [] } } }
+      }
+      if (action === 'inbox.list') {
+        return {
+          ok: true,
+          generation: 1,
+          data: {
+            schema: 'muweave.inbox.v1',
+            items: [],
+            counts: { total: 0, approval: 0, info: 0, reconcile: 0, circuit: 0, snoozed: 0 },
+            goKernel: { status: 'ready', studioBaseUrl: 'http://127.0.0.1:4196', projectId: 'proj_a', workspaceProjectId: 'proj_b', projectMatch: 'mismatch' },
+          },
+        }
+      }
+      return { ok: true, generation: 1, data: { bots: [], tasks: [] } }
+    })
+
+    const faView = render(<FloatingAgentOverlay t={tZh} rpc={rpc} activePanelIdFallback="muweave-theater" />)
+    await waitFor(() => {
+      expect(faView.container.querySelector('[data-muweave-float-go-session="true"]')?.textContent).toContain('第2集复审')
+      expect(faView.container.querySelector('[data-fa-go-history="true"]')?.textContent).toContain('上一轮检查结果？')
+    })
+
+    fireEvent.click(faView.container.querySelector('[data-fa-open-studio-agent="true"]')!)
+    expect(openSpy).toHaveBeenCalledWith('http://127.0.0.1:4196/#/agent', '_blank', 'noopener,noreferrer')
+
+    fireEvent.click(faView.container.querySelector('[data-fa-new-go-session="true"]')!)
+    await waitFor(() => {
+      expect(calls.some((c) => c.action === 'closure.assistant.sessions.create')).toBe(true)
+      expect(faView.container.querySelector('[data-fa-go-history="true"]')).toBeNull()
+    })
+    faView.unmount()
+
+    render(<AgentControlDrawer open rpc={rpc} t={tZh} onClose={() => undefined} />)
+    await waitFor(() => {
+      expect(document.querySelector('[data-ac-go-mismatch="true"]')).toBeTruthy()
+    })
   })
 })

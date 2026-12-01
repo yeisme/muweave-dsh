@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { buildStudioDeepLink, validateStudioBaseUrl } from '../../studio-link'
+import { STUDIO_V12_APPS, buildStudioDeepLink, validateStudioBaseUrl } from '../../studio-link'
 import { publishMuweaveDataChanged } from '../data-events'
 import { setFloatingAgentMode, setFloatingAgentTargetBot } from '../floating-agent'
 import { openGeneration } from '../generation-store'
@@ -44,6 +44,9 @@ export interface InboxItemView {
 interface GoKernelSummaryView {
   status: 'ready' | 'offline' | 'unavailable'
   studioBaseUrl: string
+  projectId?: string
+  workspaceProjectId?: string
+  projectMatch?: 'matched' | 'mismatch' | 'unbound'
   stage?: string
   projectTitle?: string
   bibleLocked?: number
@@ -240,6 +243,29 @@ export function AgentControlDrawer({ open, onClose, rpc, t, workspaceId, onChang
                 {typeof gk.confirmedMinor === 'number' ? <span className="mw-chip">{L(`已确认 ¥${(gk.confirmedMinor / 100).toFixed(2)}`, `Spent ¥${(gk.confirmedMinor / 100).toFixed(2)}`)}</span> : null}
                 {typeof gk.activeTasteRuleCount === 'number' ? <span className="mw-chip">{L(`品味规则 ${gk.activeTasteRuleCount}`, `Taste ${gk.activeTasteRuleCount}`)}</span> : null}
               </Row>
+              <div className="mw-row" data-gap="xs" data-ac-studio-apps="true">
+                {STUDIO_V12_APPS.map((item) => {
+                  const appUrl = buildStudioDeepLink({ baseUrl: gk.studioBaseUrl, app: item.app })
+                  return (
+                    <button
+                      key={item.app}
+                      type="button"
+                      className="mw-float-quick-chip"
+                      data-ac-studio-app={item.app}
+                      onClick={() => openSafeStudio(appUrl)}
+                    >
+                      {L(item.zh, item.en)}
+                    </button>
+                  )
+                })}
+              </div>
+              {gk.projectMatch === 'mismatch' ? (
+                <div data-ac-go-mismatch="true">
+                  <Callout tone="warn" role="status">
+                    {L('当前工作区与本机 :4196 闭环项目不一致，操作前请确认目标项目。', 'Active workspace differs from local :4196 closure project.')}
+                  </Callout>
+                </div>
+              ) : null}
             </div>
           ) : (
             <div className="mw-ac-go-bar mw-dsh-muted" data-ac-go-status={gk.status}>

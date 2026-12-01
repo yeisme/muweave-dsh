@@ -76,6 +76,9 @@ export const BATCH_QUERY_ALLOWLIST = [
   'inbox.list',
   'memory.list',
   'learnings.list',
+  'closure.status',
+  'closure.assistant.capabilities',
+  'go.mcp.list',
 ] as const
 
 export type BatchQueryAllowedAction = (typeof BATCH_QUERY_ALLOWLIST)[number]

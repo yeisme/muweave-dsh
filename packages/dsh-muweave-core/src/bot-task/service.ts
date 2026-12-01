@@ -25,7 +25,7 @@ export interface BotTaskServiceDeps {
   staleTaskMs?: number
   getJobs?: () => readonly JobRecordV1[]
   reconcileJob?: (jobId: string) => Promise<JobRecordV1>
-  getGoClosureSnapshot?: () => Promise<GoClosureSnapshot | null>
+  getGoClosureSnapshot?: (workspaceId?: string) => Promise<GoClosureSnapshot | null>
 }
 
 export class BotTaskService {

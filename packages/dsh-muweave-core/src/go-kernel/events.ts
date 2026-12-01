@@ -279,7 +279,16 @@ export class GoKernelEventRelay {
         }
 
         const replay = this.poll(sinceSeq, 100)
-        for (const ev of replay.events) sendEvent(ev)
+        const initialFrames = [
+          `: connected seq=${this.seq}\n\n`,
+          ...replay.events.map((ev) => `id: ${ev.seq}\nevent: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`),
+        ].join('')
+        try {
+          controller.enqueue(encoder.encode(initialFrames))
+        } catch {
+          cleanup()
+          return
+        }
         unsubscribe = this.subscribe(sendEvent)
         heartbeat = setInterval(() => {
           if (closed) return

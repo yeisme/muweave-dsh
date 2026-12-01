@@ -2,6 +2,15 @@
 
 All notable milestones of the MuWeave DSH Creator Plugin Suite & `.muweave/` workspace bundle are documented here.
 
+## v13 / v13.1 — Local Go Kernel Bridge, 11 MCP Tools, Dual Hard Gates & Studio v12 Deep Links (2026-12-01)
+
+- **Local Go Kernel Bridge (`@yeisme/dsh-muweave-core/go-kernel`)**:
+  - Bridged `~/.yeisme/bin/muweave` (`serve` HTTP `127.0.0.1:4196` + `mcp --stage all`) as the single source of truth via loopback-only `GoKernelHttpClient`, bounded `GoKernelEventRelay` (200-event ring buffer, `/api/muweave-dsh/events` SSE with immediate `: connected` startup flush + `closure.events.poll` 3s client fallback), `/api/muweave-dsh/media?source=go-kernel` ETag `304` passthrough, and 11-tool `GoMcpStdioBridge` expanding MCP to **38 tools** (27 DSH + 11 Go).
+  - Enforced Dual Hard Gates (`waiting_bible_lock` / `waiting_spend_approval`) across HTTP (`Sec-Fetch-Site: same-origin` + `X-Muweave-Human-Action: 1` `403` guard), Bot grants (`BOT_CAPABILITY_FORBIDDEN` for `closure.spend.approve`), `batch_query` allowlist (`closure.status`, `closure.assistant.capabilities`, `go.mcp.list` read-only), and multi-workspace vs `:4196` `projectMatch` (`matched` / `mismatch` / `unbound`) comparison without mutating `.muweave/`.
+- **Toolviews, Control Plane & Studio v12 5-App Handoff**:
+  - Added `InternalTraceCard`, `DualGateCard` (supporting live Go MCP `project` / `ledger` / `pending_approvals` schemas + `projectMatch` alert), `TasteRuleCard`, and live `muweave_lint_shots` / `muweave_audit_check` `QcTrafficLightCard` parity.
+  - Added 5 standalone Studio v12 `#/app/{analysis,script,breakdown,canvas,storyboard}` deep links in `AgentControlDrawer` and `⌘K` Command Palette (`studio-*`), plus `FloatingAgentOverlay` `go-producer` session auto-resume (`closure.assistant.sessions.list|get`), lightweight history, **"新建会话"**, and **`#/agent`** handoff; ratcheted `scripts/bundle-budget.json` (`go_kernel_v13`).
+
 ## v12 — Agent Control Plane, Semantic Context & Memory Loop (2026-12-01)
 
 - **P3 Reliable Orchestration & Optional `dsh-fleet` Bridge (Wave A1)**:

@@ -6,6 +6,14 @@ export type StudioStandaloneAppId = 'analysis' | 'script' | 'breakdown' | 'canva
 export type StudioHubRouteId = 'home' | 'agent' | 'projects' | 'assets' | 'reviews'
 export type StudioRouteId = StudioStandaloneAppId | StudioHubRouteId
 
+export const STUDIO_V12_APPS: ReadonlyArray<{ app: StudioStandaloneAppId; zh: string; en: string }> = [
+  { app: 'analysis', zh: '作品研读', en: 'Analysis' },
+  { app: 'script', zh: '写作台', en: 'Script' },
+  { app: 'breakdown', zh: '文本分镜', en: 'Breakdown' },
+  { app: 'canvas', zh: '创作画布', en: 'Canvas' },
+  { app: 'storyboard', zh: '分镜台', en: 'Storyboard' },
+]
+
 const STANDALONE_APPS = new Set<string>(['analysis', 'script', 'breakdown', 'canvas', 'storyboard'])
 const HUB_ROUTES = new Set<string>(['home', 'agent', 'projects', 'assets', 'reviews'])
 

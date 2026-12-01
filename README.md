@@ -1,16 +1,17 @@
-# 幕织 MuWeave · DeepSeek Harness 创作插件矩阵（v12）
+# 幕织 MuWeave · DeepSeek Harness 创作插件矩阵（v13）
 
 一套跑在 [DeepSeek Harness](https://github.com/deepseek-ai/dsh)（下称 DSH）里的三端合一（**DSH 剧场 UI + Creator CLI + 本地/远程 MCP Server**）短剧/漫剧创作工作台：把「做一部漫剧 / 竖屏短剧」的六个阶段——**灵感 → 剧本 → 视觉 → 分镜 → 声音 → 成片交付**——做成一条可审核、可质检、可无损粗剪、可回滚、可排期的流水线，而不是一堆生成按钮。
 
 面向一人或 2–3 人的创作小组：真正的瓶颈不是「生成不出一张好图」，而是生成之后的**连续性管控、挑镜、导演审片、质检、粗剪导出与排期**。
 
-> **架构边界**：本仓库是编排与交付层（UI / 审核 / 连续性圣经 / 质检 / 无损粗剪 / 空间画布 / 资产库 / 账本 / 能力网关 / Agent 控制面 / CLI / MCP）。`.muweave/` 是可重建的物化元件目录，绝不直接改写 `.eikona/**`、`.auctra/**`、`.scaena/**` 内部数据库。详见 [docs/INTEGRATIONS.md](./docs/INTEGRATIONS.md)。
+> **架构边界**：本仓库是编排与交付层（UI / 审核 / 连续性圣经 / 质检 / 无损粗剪 / 空间画布 / 资产库 / 账本 / 能力网关 / Agent 控制面 / CLI / MCP）。`.muweave/` 是可重建的物化元件目录，绝不直接改写 `.eikona/**`、`.auctra/**`、`.scaena/**` 内部数据库；接入本机 Go 单二进制内核（`~/.yeisme/bin/muweave`）时仅通过标准 HTTP/SSE/MCP 契约桥接，绝不在 TS 侧维护第二套状态机。详见 [docs/INTEGRATIONS.md](./docs/INTEGRATIONS.md)。
 
-## 当前能力总览（v12）
+## 当前能力总览（v13）
 
 | 维度 | 当前状态 |
 | --- | --- |
 | 三端与模块化架构 | **6 个 DSH 插件包 / 7 个剧场 room**（含内置 `muweave-modules` 模块台）+ **4 个 MuWeave Header Tab**（做剧总览、创作画布、资产库、剧本与分镜）+ **`muweave` Creator CLI** + **本地 stdio / 远程 Streamable HTTP MCP Server** |
+| 本地 Go 内核与 Studio v12 交接 | **`GoKernelHttpClient` / `GoKernelEventRelay` / `GoMcpStdioBridge`**：直连 `~/.yeisme/bin/muweave` 11 个 MCP 工具（联合暴露 **38 个 MCP 工具**）、`/api/muweave-dsh/events` SSE 与 3 秒轮询回退、双硬闸（`waiting_bible_lock` / `waiting_spend_approval` 同源人工 `403` 防绕过）、工作区 `:4196` 项目对齐检查、以及 **`AgentControlDrawer` / `⌘K` / `FloatingAgent` 一键深链 Studio v12**（`#/app/{analysis,script,breakdown,canvas,storyboard}` 与 `#/agent`） |
 | 专业工作室 | **空间画布**（`画布`：无限平移缩放、自动铺开、Mermaid 导出）+ **中央资产库**（`资产库`：跨集双向引用矩阵） |
 | 作剧生产台 | 6 轨媒体检查器（`keyframe / reference / video / voice / music / sfx`）+ 5 态乐观锁导演审片 + 原生 HTML5 9:16/16:9 `AnimaticPlayer`（含 **9:16 安全区叠加层**）+ 多集无损粗剪（重排/裁时长/隐藏/转场）+ 批量审片 + 导演键盘流 |
 | 连续性、质检与交付 | **片场连续性圣经**（`project.bible.*`）+ **5 维自动交付质检闸**（`drama.qc.report`）+ **离线甲方审片包 HTML**（零 CDN）与安全反馈回导（默认保护已锁定镜头）+ **FCPXML 1.10 / 剪映草稿 / CMX 3600 EDL / Cut Manifest / CSV / SRT / WebVTT** + `--bundle-dir` 便携媒体包 |
@@ -103,7 +104,7 @@ pnpm muweave schedule list --workspace ./demo-ep01
 
 ## MCP Server（本地 stdio / 远程 HTTP）接入指南
 
-`@yeisme/dsh-muweave-core` 内置零新增依赖的 MCP JSON-RPC 2.0 服务（**27 个脱敏工具、16 个 `muweave://*` 静态资源、3 个创作提示词**），覆盖工作区状态、语义快照、只读批量查询、记忆与经验读取、分镜审片、无损粗剪、NLE/字幕/审片包导出、排期、诊断、连续性圣经、交付质检、自定义 Bridge、模块化顶栏、空间画布、统一资产库与多 Agent 编排控制。v11 Phase 2 固定为 4 个 Header Tab 与 7 个剧场 room，**绝不暴露 `job.approve` 等自动付费审批动作**。
+`@yeisme/dsh-muweave-core` 内置零新增依赖的 MCP JSON-RPC 2.0 服务（联合桥接本机 `~/.yeisme/bin/muweave` 的 11 个工具，共计 **38 个脱敏工具**、**16 个 `muweave://*` 静态资源**、**1 个动态资源模板**与 **3 个创作提示词**），覆盖工作区状态、Go 闭环与双硬闸、语义快照、只读批量查询、记忆与经验读取、分镜审片、无损粗剪、NLE/字幕/审片包导出、排期、诊断、连续性圣经、交付质检、自定义 Bridge、模块化顶栏、空间画布、统一资产库与多 Agent 编排控制。v11 Phase 2 固定为 4 个 Header Tab 与 7 个剧场 room，**绝不暴露 `job.approve` 或免确认扣费审批动作**。
 
 ### 1. 本地 stdio（Claude Desktop / Cursor 等）
 

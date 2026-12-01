@@ -22,7 +22,7 @@ export interface InboxServiceDeps {
   tasks: TaskLedger
   logger?: BotTaskLogger
   getJobs?: () => readonly JobRecordV1[]
-  getGoClosureSnapshot?: () => Promise<GoClosureSnapshot | null>
+  getGoClosureSnapshot?: (workspaceId?: string) => Promise<GoClosureSnapshot | null>
 }
 
 const SNOOZE_SCHEMA = 'muweave.inbox-snoozes.v1'
@@ -281,7 +281,7 @@ export class InboxService {
     let goSnapshot: GoClosureSnapshot | null = null
     if (this.deps.getGoClosureSnapshot) {
       try {
-        goSnapshot = await this.deps.getGoClosureSnapshot()
+        goSnapshot = await this.deps.getGoClosureSnapshot(workspaceId)
       } catch {
         goSnapshot = null
       }
@@ -414,8 +414,11 @@ export class InboxService {
             goKernel: {
               status: goSnapshot.status,
               studioBaseUrl: goSnapshot.studioBaseUrl,
+              ...(goSnapshot.workspaceProjectId ? { workspaceProjectId: goSnapshot.workspaceProjectId } : {}),
+              ...(goSnapshot.projectMatch ? { projectMatch: goSnapshot.projectMatch } : {}),
               ...(goSnapshot.project
                 ? {
+                    projectId: goSnapshot.project.project_id,
                     stage: goSnapshot.project.stage,
                     projectTitle: redact(goSnapshot.project.title),
                     bibleLocked: goSnapshot.bibleLocked,

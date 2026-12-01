@@ -72,6 +72,7 @@ const BATCH_ALLOWLIST = new Set([
   'agent.snapshot', 'guided.status', 'charts.projection', 'impact.preview',
   'bundle.elements.list', 'bundle.refs.resolve', 'task.list', 'bot.roster',
   'inbox.list', 'memory.list', 'learnings.list',
+  'closure.status', 'closure.assistant.capabilities', 'go.mcp.list',
 ])
 
 const jsonSchema = (properties: Record<string, unknown>, required: string[]) => ({

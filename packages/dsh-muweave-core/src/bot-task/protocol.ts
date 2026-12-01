@@ -247,6 +247,9 @@ export interface InboxListResultV1 {
   goKernel?: {
     status: 'ready' | 'offline' | 'unavailable'
     studioBaseUrl: string
+    projectId?: string
+    workspaceProjectId?: string
+    projectMatch?: 'matched' | 'mismatch' | 'unbound'
     stage?: string
     projectTitle?: string
     bibleLocked?: number

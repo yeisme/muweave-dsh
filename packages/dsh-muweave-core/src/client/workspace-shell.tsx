@@ -13,6 +13,7 @@ import { Icon, IconButton, Segmented } from './ui'
 import { formatKeyHint } from './keymap'
 import { resolveVisibleHeaderRooms, useModuleLayoutState } from './theater/module-manager'
 import { StaleHostBanner } from './stale-host-banner'
+import { STUDIO_V12_APPS, buildStudioDeepLink, validateStudioBaseUrl } from '../studio-link'
 
 export type StageSplitMode = 'single' | 'horizontal' | 'vertical'
 export type WorkspacePresetId = 'balanced' | 'focus' | 'compare'
@@ -387,6 +388,25 @@ export function WorkspaceShell({
     )
     if (hasLeft) {
       items.push({ id: 'action-filter', group: t('commandGroupActions'), label: t('paletteFilter'), icon: 'filter', run: () => setFilterOpen(true) })
+    }
+    const studioGroup = isEn ? 'Studio v12' : 'Studio v12 应用'
+    for (const app of STUDIO_V12_APPS) {
+      items.push({
+        id: `studio-${app.app}`,
+        group: studioGroup,
+        label: isEn ? `Open Studio · ${app.en}` : `打开 Studio · ${app.zh}`,
+        hint: `#/app/${app.app}`,
+        icon: 'external',
+        run: () => {
+          const url = buildStudioDeepLink({ app: app.app })
+          if (!url || typeof window === 'undefined') return
+          try {
+            if (validateStudioBaseUrl(new URL(url).origin)) window.open(url, '_blank', 'noopener,noreferrer')
+          } catch {
+            // ignore malformed URL
+          }
+        },
+      })
     }
     return items
     // handleSync is reached through a ref so this list can stay narrow.

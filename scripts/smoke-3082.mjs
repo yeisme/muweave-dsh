@@ -228,6 +228,11 @@ async function assertAgentControlDrawer(page) {
   const drawer = page.locator('[data-muweave-agent-control-drawer="true"]').first()
   await drawer.waitFor({ state: 'visible', timeout: 10_000 })
   await drawer.locator('[data-ac-go-status]').first().waitFor({ state: 'visible', timeout: 10_000 })
+  if (await drawer.locator('[data-ac-go-status="ready"]').count()) {
+    for (const app of ['analysis', 'script', 'breakdown', 'canvas', 'storyboard']) {
+      await drawer.locator(`[data-ac-studio-app="${app}"]`).first().waitFor({ state: 'visible', timeout: 5_000 })
+    }
+  }
   await assertToolCardsSafe(page, 'agent-control-drawer')
   await assertForbiddenText(page, 'agent-control-drawer', path.join(evidenceDir, 'agent-control-drawer-forbidden.png'))
   await page.screenshot({ path: path.join(evidenceDir, 'agent-control-drawer.png'), animations: 'disabled' })
@@ -375,12 +380,38 @@ async function run() {
       const closure = await rpcCall('closure.status')
       const poll = await rpcCall('closure.events.poll', { sinceSeq: 0, limit: 10 })
       const spendBlocked = await rpcCall('closure.spend.approve', { approvalId: 'smoke_test' })
+      let sseImmediateFlush = false
+      let sseFirstChunkSnippet = ''
+      try {
+        const ac = new AbortController()
+        const timer = setTimeout(() => ac.abort(), 2000)
+        const sseRes = await fetch('/api/muweave-dsh/events?sinceSeq=0', {
+          credentials: 'same-origin',
+          headers: { accept: 'text/event-stream' },
+          signal: ac.signal,
+        })
+        if (sseRes.ok && sseRes.body) {
+          const reader = sseRes.body.getReader()
+          const first = await reader.read()
+          if (first.value) {
+            sseFirstChunkSnippet = new TextDecoder().decode(first.value).slice(0, 80)
+            sseImmediateFlush = sseFirstChunkSnippet.includes(': connected')
+          }
+          await reader.cancel().catch(() => {})
+        }
+        clearTimeout(timer)
+      } catch {
+        // DSH buffered fetch runtime falls back cleanly to closure.events.poll within 3s
+      }
       return {
         mcpOk: mcp.json?.ok === true,
         mcpCount: Array.isArray(mcp.json?.data?.tools) ? mcp.json.data.tools.length : 0,
         closureStatus: closure.json?.data?.status ?? 'unknown',
+        projectMatch: closure.json?.data?.projectMatch ?? 'none',
         pollOk: poll.json?.ok === true,
         spendBlockedStatus: spendBlocked.status,
+        sseImmediateFlush,
+        sseFirstChunkSnippet,
       }
     })
     if (!goSmoke.mcpOk || goSmoke.mcpCount !== 11 || !goSmoke.pollOk || goSmoke.spendBlockedStatus !== 403) {

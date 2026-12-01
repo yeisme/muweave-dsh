@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
@@ -13,6 +13,12 @@ import {
   parseGoTurn,
   resolveGoKernelBaseUrl,
 } from '@yeisme/dsh-muweave-core'
+import {
+  getGoClosureEventsSnapshot,
+  resetGoClosureEventsForTest,
+  subscribeGoClosureEvents,
+  type MuweaveRpcClient,
+} from '@yeisme/dsh-muweave-core/client'
 import { containsHostPath, findPlaintextCredential } from '@yeisme/muweave-bundle'
 
 const tempDirs: string[] = []
@@ -266,12 +272,118 @@ describe('GoKernelHttpClient, 7e038cd wire schema, SSE relay & 403/409 gates', (
       const reader = ok.body!.getReader()
       const chunk = await reader.read()
       const text = new TextDecoder().decode(chunk.value)
+      expect(text).toContain(': connected seq=1')
       expect(text).toContain('event: bible.locked')
       expect(text).toContain('"id":"char_1"')
       ac.abort()
       await reader.cancel().catch(() => undefined)
+
+      // Empty replay stream also flushes : connected immediately without waiting 15s keepalive
+      const emptyRelay = new GoKernelEventRelay({
+        baseUrl: 'http://127.0.0.1:4196',
+        fetchImpl: async () => new Response(null, { status: 404 }),
+      })
+      const ac2 = new AbortController()
+      const emptyReader = emptyRelay.createSseStream(0, ac2.signal).getReader()
+      const firstChunk = await emptyReader.read()
+      expect(new TextDecoder().decode(firstChunk.value)).toContain(': connected seq=0')
+      ac2.abort()
+      await emptyReader.cancel().catch(() => undefined)
+      emptyRelay.dispose()
     } finally {
       relay.dispose()
     }
+  })
+
+  it('switches closure-events client to polling fallback after 3s if EventSource stays connecting', async () => {
+    vi.useFakeTimers()
+    const origEs = globalThis.EventSource
+    class HangingEventSource {
+      onopen: (() => void) | null = null
+      onerror: (() => void) | null = null
+      onmessage: ((ev: MessageEvent) => void) | null = null
+      addEventListener() {}
+      close() {}
+    }
+    ;(globalThis as unknown as { EventSource: unknown }).EventSource = HangingEventSource
+
+    const pollCalls: number[] = []
+    const rpc = {
+      async call(action: string) {
+        if (action === 'closure.events.poll') pollCalls.push(1)
+        return { ok: true, generation: 1, data: { events: [], latestSeq: 2, connected: false } }
+      },
+    } as unknown as MuweaveRpcClient
+
+    const unsub = subscribeGoClosureEvents(() => undefined, rpc)
+    try {
+      expect(getGoClosureEventsSnapshot().fallbackPolling).toBe(false)
+      await vi.advanceTimersByTimeAsync(3100)
+      expect(getGoClosureEventsSnapshot().fallbackPolling).toBe(true)
+      expect(pollCalls.length).toBeGreaterThanOrEqual(1)
+    } finally {
+      unsub()
+      resetGoClosureEventsForTest()
+      ;(globalThis as unknown as { EventSource: unknown }).EventSource = origEs
+      vi.useRealTimers()
+    }
+  })
+
+  it('computes workspace vs :4196 projectMatch without creating .muweave/ and fails closed on unknown workspaceId', async () => {
+    const ws = await mkdtemp(path.join(tmpdir(), 'mw-match-ws-'))
+    const pd = await mkdtemp(path.join(tmpdir(), 'mw-match-pd-'))
+    tempDirs.push(ws, pd)
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/project')) {
+        return new Response(JSON.stringify({ project: { project_id: 'proj_live', title: '雨夜回声', stage: 'ready', revision: 1 } }), { status: 200 })
+      }
+      if (url.endsWith('/api/v1/bible')) return new Response(JSON.stringify({ entries: [] }), { status: 200 })
+      if (url.endsWith('/api/v1/cost')) return new Response(JSON.stringify({ ledger: { currency: 'CNY', budget_limit_minor: 50000, estimated_minor: 0, confirmed_minor: 0, remaining_minor: 50000 }, approvals: [] }), { status: 200 })
+      if (url.endsWith('/api/v1/taste_rules')) return new Response(JSON.stringify({ rules: [] }), { status: 200 })
+      if (url.endsWith('/api/v1/assistant/capabilities')) return new Response(JSON.stringify({ enabled: true }), { status: 200 })
+      return new Response('{}', { status: 404 })
+    }
+
+    const service = new CreatorHostService({
+      defaultWorkspaceDir: ws,
+      pluginDataDir: pd,
+      goKernelBaseUrl: 'http://127.0.0.1:4196',
+      goKernelFetchImpl: fakeFetch,
+      enableGoKernelInTest: true,
+    })
+    services.push(service)
+
+    const unbound = await service.handleRpcAction('closure.status', {})
+    expect(unbound.ok).toBe(true)
+    if (unbound.ok) expect((unbound.data as { projectMatch?: string }).projectMatch).toBe('unbound')
+
+    await mkdir(path.join(ws, '.muweave'), { recursive: true })
+    await writeFile(path.join(ws, '.muweave', 'project.json'), JSON.stringify({ project_id: 'proj_other' }))
+    const mismatch = await service.handleRpcAction('closure.status', {})
+    expect(mismatch.ok).toBe(true)
+    if (mismatch.ok) {
+      expect((mismatch.data as { projectMatch?: string; workspaceProjectId?: string }).projectMatch).toBe('mismatch')
+      expect((mismatch.data as { workspaceProjectId?: string }).workspaceProjectId).toBe('proj_other')
+    }
+
+    const inboxRes = await service.handleRpcAction('inbox.list', {})
+    expect(inboxRes.ok).toBe(true)
+    if (inboxRes.ok) {
+      expect((inboxRes.data as { goKernel?: { projectMatch?: string } }).goKernel?.projectMatch).toBe('mismatch')
+    }
+
+    await writeFile(path.join(ws, '.muweave', 'project.json'), JSON.stringify({ project_id: 'proj_live' }))
+    const matched = await service.handleRpcAction('closure.status', {})
+    expect(matched.ok).toBe(true)
+    if (matched.ok) expect((matched.data as { projectMatch?: string }).projectMatch).toBe('matched')
+
+    const unknownWsCall = await service.handleRpcAction('go.mcp.call', {
+      name: 'muweave_project_status',
+      arguments: { workspaceId: 'ws_nonexistent_xyz' },
+    })
+    expect(unknownWsCall.ok).toBe(false)
+    if (!unknownWsCall.ok) expect(unknownWsCall.error.code).toBe('WORKSPACE_NOT_FOUND')
   })
 })

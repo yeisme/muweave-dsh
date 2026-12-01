@@ -24,7 +24,8 @@ export async function handleClosureAction(
 
   switch (action) {
     case 'closure.status': {
-      const snapshot = await ctx.goKernel.getClosureSnapshot()
+      const workspaceId = asTrimmedString(payload.workspaceId)
+      const snapshot = await ctx.getClosureSnapshotForWorkspace(workspaceId)
       return rpcOk(ctx.generation, snapshot)
     }
 
@@ -210,15 +211,27 @@ export async function handleClosureAction(
           : {}
       const res = await ctx.goMcpBridge.callTool(name, args, {
         allowedRoots: ctx.getAllowedRoots(),
-        resolveWorkspaceDir: (wsId) => ctx.resolveWorkspaceDirOptional(wsId),
+        resolveWorkspaceDir: (wsId) => ctx.resolveWorkspaceDirStrict(wsId),
         studioBaseUrl: ctx.goKernel.studioBaseUrl,
       })
       if (!res.ok) {
         return rpcFail(ctx.generation, res.code, res.message, { retryable: false })
       }
+      let outData = res.data
+      if (name === 'muweave_project_status' && outData && typeof outData === 'object' && !Array.isArray(outData)) {
+        const rec = outData as Record<string, unknown>
+        const proj = rec.project && typeof rec.project === 'object' ? (rec.project as { project_id?: unknown }) : undefined
+        const goProjId = typeof proj?.project_id === 'string' ? proj.project_id.trim() : undefined
+        const wsId = asTrimmedString(args.workspaceId) ?? asTrimmedString(payload.workspaceId)
+        const wsProjId = typeof ctx.readWorkspaceProjectId === 'function' ? ctx.readWorkspaceProjectId(wsId) : undefined
+        const projectMatch = goProjId ? (!wsProjId ? 'unbound' : wsProjId === goProjId ? 'matched' : 'mismatch') : undefined
+        if (projectMatch) {
+          outData = { ...rec, ...(wsProjId ? { workspaceProjectId: wsProjId } : {}), projectMatch }
+        }
+      }
       return rpcOk(ctx.generation, {
         toolName: res.toolName,
-        data: res.data,
+        data: outData,
         isError: res.isError,
         ...(res.studioDeepLink ? { studioDeepLink: res.studioDeepLink } : {}),
       })

@@ -3,6 +3,7 @@ import { buildStudioDeepLinkFromPendingAction } from '../studio-link'
 
 export type GoKernelAvailability = 'ready' | 'unavailable' | 'offline'
 export type GoClosureGateCode = 'waiting_bible_lock' | 'waiting_spend_approval'
+export type GoWorkspaceProjectMatch = 'matched' | 'mismatch' | 'unbound'
 
 export const GO_CLOSURE_EVENT_TYPES = [
   'project.updated',
@@ -152,6 +153,8 @@ export interface GoClosureSnapshot {
   candidateTasteRules: GoTasteRule[]
   activeGates: GoClosureGateCode[]
   assistantCapabilities?: GoAssistantCapabilities
+  workspaceProjectId?: string
+  projectMatch?: GoWorkspaceProjectMatch
 }
 
 const HOST_PATH_RE = /(?<![A-Za-z0-9._-])\/(?:Users|home|root|var|tmp|etc|opt|private|mnt|srv|proc)\/[^\s"'<>]+|[A-Za-z]:\\[^\s"'<>]+/g

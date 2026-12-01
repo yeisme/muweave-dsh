@@ -17,8 +17,8 @@
 - **THEN** the bridge and host RPC handler SHALL reject the request with `muweave/tool_not_allowlisted`, `muweave/path_outside_workspace`, `BOT_CAPABILITY_FORBIDDEN`, or HTTP `403 APPROVAL_REQUIRED`
 
 ### Requirement: DSH Native Control Plane, Toolviews, and Studio Deep Links SHALL Surface Trace, Dual Gates, and Taste Compounding
-`NeedsYouPill`, `AgentControlDrawer`, `FloatingAgentOverlay`, `InternalTraceCard`, `DualGateCard`, `TasteRuleCard`, and `buildStudioDeepLink()` SHALL surface Go gate queue items (`go_gate_bible`, `go_gate_spend`), candidate/active `taste_rules`, collapsible `internal_trace[]`, `go-producer` session turns, and normalized `#/app/<id>` Studio deep links without exceeding `agent_v12` bundle budgets.
+`NeedsYouPill`, `AgentControlDrawer`, `FloatingAgentOverlay`, `WorkspaceShell`, and the Go toolviews SHALL surface Dual Hard Gate queues, live Go MCP schemas, workspace `projectMatch` alerts, `taste_rules`, `internal_trace[]`, `go-producer` session auto-resume, and all 5 `#/app/<id>` Studio deep links within `go_kernel_v13` bundle budgets.
 
 #### Scenario: Studio deep links normalize bare Go refs and DSH UI surfaces trace, gates, and taste rules cleanly
-- **WHEN** `buildStudioDeepLinkFromPendingAction` receives `{ target_route: '#/app/storyboard', safe_ref: 'ep02_shot_001' }` or creators inspect `AgentControlDrawer`, `FloatingAgentOverlay`, and toolviews
-- **THEN** bare refs SHALL normalize to `shot:ep02_shot_001` under validated Studio origins, dual gates and `taste_rules` toggles SHALL reflect real host responses, DOM text SHALL contain zero plaintext credentials, host paths, or query tokens, and `agent_v12` bundle budgets SHALL pass
+- **WHEN** `buildStudioDeepLinkFromPendingAction` receives `{ target_route: '#/app/storyboard', safe_ref: 'ep02_shot_001' }` or creators inspect `AgentControlDrawer`, `WorkspaceShell` `⌘K`, `FloatingAgentOverlay`, and toolviews
+- **THEN** bare refs SHALL normalize to `shot:ep02_shot_001` under validated Studio origins, live Go MCP schemas and `projectMatch` warnings SHALL render accurately, `go-producer` SHALL auto-resume the latest session without `localStorage` prompt storage, DOM text SHALL contain zero plaintext credentials, host paths, or query tokens, and `go_kernel_v13` bundle budgets SHALL pass

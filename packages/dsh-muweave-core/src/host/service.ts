@@ -105,7 +105,7 @@ import { handleChartsAction } from './handlers/charts'
 import { handleAgentContextAction } from './handlers/agent-context'
 import { handleClosureAction, type RpcCallSecurityContext } from './handlers/closure'
 import { AgentContextInputError, AgentContextStore } from '../agent-context'
-import { GoKernelEventRelay, GoKernelHttpClient, GoMcpStdioBridge, type GoClosureSnapshot } from '../go-kernel'
+import { GoKernelEventRelay, GoKernelHttpClient, GoMcpStdioBridge, sanitizeGoString, type GoClosureSnapshot, type GoWorkspaceProjectMatch } from '../go-kernel'
 import { resolveGoMuweaveBin } from '../go-kernel/bin'
 
 export interface DshRequestLike {
@@ -533,7 +533,7 @@ export class CreatorHostService {
       pluginDataDir: this.pluginDataDir,
       logger: (event, fields) => this.logger?.('muweave').info({ event, hostInstanceId: this.hostInstanceId, ...fields }),
       onTasksCancelled: (ids) => this.capabilities.cancelJobsForTasks(ids),
-      getGoClosureSnapshot: () => this.readGoClosureSnapshotForInbox(),
+      getGoClosureSnapshot: (wsId) => this.readGoClosureSnapshotForInbox(wsId),
     })
     if (!this.goKernelTestDisabled && process.env.MUWEAVE_AUTO_START_SERVE === '1') {
       void this.maybeAutoStartGoServe(initialWs)
@@ -589,11 +589,54 @@ export class CreatorHostService {
     }
   }
 
-  private async readGoClosureSnapshotForInbox(): Promise<GoClosureSnapshot | null> {
+  readWorkspaceProjectId(workspaceId?: string): string | undefined {
+    const wsDir = this.resolveWorkspaceDirStrict(workspaceId)
+    if (!wsDir) return undefined
+    const goProjPath = path.join(wsDir, '.muweave', 'project.json')
+    if (existsSync(goProjPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(goProjPath, 'utf8')) as { project_id?: unknown }
+        if (typeof parsed.project_id === 'string' && parsed.project_id.trim()) {
+          return sanitizeGoString(parsed.project_id.trim())
+        }
+      } catch {
+        // ignore unreadable project.json
+      }
+    }
+    const bundlePath = path.join(wsDir, '.muweave', 'bundle.v1.json')
+    if (existsSync(bundlePath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(bundlePath, 'utf8')) as { projectId?: unknown }
+        if (typeof parsed.projectId === 'string' && parsed.projectId.trim()) {
+          return sanitizeGoString(parsed.projectId.trim())
+        }
+      } catch {
+        // ignore unreadable bundle.v1.json
+      }
+    }
+    return undefined
+  }
+
+  async getClosureSnapshotForWorkspace(workspaceId?: string): Promise<GoClosureSnapshot> {
+    const snapshot = await this.goKernel.getClosureSnapshot()
+    const workspaceProjectId = this.readWorkspaceProjectId(workspaceId)
+    let projectMatch: GoWorkspaceProjectMatch | undefined
+    if (snapshot.available && snapshot.project?.project_id) {
+      if (!workspaceProjectId) projectMatch = 'unbound'
+      else projectMatch = workspaceProjectId === snapshot.project.project_id ? 'matched' : 'mismatch'
+    }
+    return {
+      ...snapshot,
+      ...(workspaceProjectId ? { workspaceProjectId } : {}),
+      ...(projectMatch ? { projectMatch } : {}),
+    }
+  }
+
+  private async readGoClosureSnapshotForInbox(workspaceId?: string): Promise<GoClosureSnapshot | null> {
     if (this.goKernelTestDisabled) return null
     try {
       return await Promise.race([
-        this.goKernel.getClosureSnapshot(),
+        this.getClosureSnapshotForWorkspace(workspaceId),
         new Promise<null>((resolve) => setTimeout(() => resolve(null), 900)),
       ])
     } catch {
@@ -630,6 +673,16 @@ export class CreatorHostService {
 
   getAllowedRoots(): readonly string[] {
     return this.allowedRoots
+  }
+
+  resolveWorkspaceDirStrict(workspaceId?: string): string | undefined {
+    const explicit = typeof workspaceId === 'string' ? workspaceId.trim() : ''
+    if (!explicit) return this.workspaces.get(this.defaultWorkspaceId)?.dir
+    try {
+      return this.resolveWorkspace(explicit).dir
+    } catch {
+      return undefined
+    }
   }
 
   resolveWorkspaceDirOptional(workspaceId?: string): string | undefined {
