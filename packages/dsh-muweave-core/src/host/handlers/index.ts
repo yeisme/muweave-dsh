@@ -14,5 +14,6 @@ export const HOST_HANDLER_PREFIXES = {
   bot: ['bot.', 'bot.session.', 'task.', 'event.'],
   vault: ['vault.'],
   charts: ['charts.'],
+  agentContext: ['agent.', 'memory.', 'learnings.'],
   hostInfo: ['host.info'],
 } as const

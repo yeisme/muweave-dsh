@@ -195,6 +195,15 @@ export const RPC_ACTIONS = [
   'vault.batch.apply',
   'vault.batch.undo',
   'charts.projection',
+  'agent.snapshot',
+  'agent.batch_query',
+  'agent.skill.guide',
+  'memory.list',
+  'memory.upsert',
+  'memory.delete',
+  'learnings.list',
+  'learnings.record',
+  'learnings.delete',
 ] as const
 
 export const RETIRED_RPC_ACTIONS = [
@@ -902,3 +911,5 @@ export type ChartsProjectionResultV1 =
       revision: string
       models: Partial<Record<import('./projections').ChartId, import('./projections').ChartModel>>
     }
+
+export * from './agent-context/types'

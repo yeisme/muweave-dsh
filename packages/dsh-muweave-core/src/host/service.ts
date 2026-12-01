@@ -101,6 +101,8 @@ import { handleGuidedAction } from './handlers/guided'
 import { handleImpactAction } from './handlers/impact'
 import { handleVaultAction } from './handlers/vault'
 import { handleChartsAction } from './handlers/charts'
+import { handleAgentContextAction } from './handlers/agent-context'
+import { AgentContextInputError, AgentContextStore } from '../agent-context'
 
 export interface DshRequestLike {
   method?: string
@@ -449,6 +451,7 @@ export class CreatorHostService {
   private readonly canvasBoards: CanvasBoardStore
   readonly vaultOverlay: VaultOverlayStore
   readonly vaultLedger: VaultLedgerStore
+  private readonly agentContext: AgentContextStore
   private productionIndexCache?: { key: string; index: ProductionIndex }
 
   constructor(options: CreatorHostServiceOptions = {}) {
@@ -475,6 +478,7 @@ export class CreatorHostService {
     this.canvasBoards = new CanvasBoardStore(this.pluginDataDir)
     this.vaultOverlay = new VaultOverlayStore(this.pluginDataDir)
     this.vaultLedger = new VaultLedgerStore(this.pluginDataDir)
+    this.agentContext = new AgentContextStore(this.pluginDataDir)
     this.restorePersistedLedgerSync()
     this.capabilities = new CapabilityService({
       pluginDataDir: this.pluginDataDir,
@@ -875,6 +879,12 @@ export class CreatorHostService {
       if (err instanceof VaultOverlayStoreError || err instanceof VaultLedgerStoreError) {
         return stampHost(rpcFail(this.generation, err.code, err.message, { retryable: false, ...(err instanceof VaultOverlayStoreError && err.details ? { details: err.details } : {}) }), this.hostInstanceId)
       }
+      if (err instanceof AgentContextInputError) {
+        return stampHost(rpcFail(this.generation, err.code, err.message, {
+          retryable: false,
+          ...(err.details ? { details: err.details } : {}),
+        }), this.hostInstanceId)
+      }
       throw err
     }
   }
@@ -1067,6 +1077,9 @@ export class CreatorHostService {
     if (action.startsWith('impact.')) return (await handleImpactAction(this as any, action, payload))!
     if (action.startsWith('vault.')) return (await handleVaultAction(this as any, action, payload))!
     if (action.startsWith('charts.')) return (await handleChartsAction(this as any, action, payload))!
+    if (action.startsWith('agent.') || action.startsWith('memory.') || action.startsWith('learnings.')) {
+      return (await handleAgentContextAction(this as any, action, payload))!
+    }
     if (this.capabilities.isCapabilityAction(action)) return this.capabilities.handle(action, payload)
     if (this.botTask.isBotTaskAction(action)) return (await handleBotAction(this as any, action, payload))!
     const ctx = this as any

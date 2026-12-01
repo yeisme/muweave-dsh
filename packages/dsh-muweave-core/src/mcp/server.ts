@@ -132,11 +132,35 @@ function sanitizeResourceUriForError(uri: string): string {
   return findPlaintextCredential(stripped) || FORBIDDEN_URI_TOKEN_RE.test(stripped) ? '[redacted-uri]' : stripped
 }
 
-function sanitizeOutput<T>(value: T): T {
-  const stripped = stripHostPaths(value)
-  if (findPlaintextCredential(stripped)) {
+function assertNoCredentials(value: unknown, depth = 0): void {
+  if (depth > 32) {
     throw new Error('REDACTED_CREDENTIAL_BLOCKED')
   }
+  if (typeof value === 'string') {
+    if (findPlaintextCredential(value)) {
+      throw new Error('REDACTED_CREDENTIAL_BLOCKED')
+    }
+    return
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      assertNoCredentials(item, depth + 1)
+    }
+    return
+  }
+  if (typeof value === 'object' && value !== null) {
+    for (const [k, v] of Object.entries(value)) {
+      if (findPlaintextCredential({ [k]: '' })) {
+        throw new Error('REDACTED_CREDENTIAL_BLOCKED')
+      }
+      assertNoCredentials(v, depth + 1)
+    }
+  }
+}
+
+function sanitizeOutput<T>(value: T): T {
+  const stripped = stripHostPaths(value)
+  assertNoCredentials(stripped)
   return stripped
 }
 
@@ -389,6 +413,86 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
     description: 'Preview read-only impact of changing a master asset or scene line.',
     inputSchema: { type: 'object', properties: { workspaceId: { type: 'string' }, target: { type: 'object' } }, required: ['target'], additionalProperties: false },
   },
+  {
+    name: 'muweave_workspace_snapshot',
+    description: 'Capture a compact, read-only semantic snapshot with deterministic @1..@N refs for production, canvas, assets, drama, or charts.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workspaceId: { type: 'string' },
+        view: { type: 'string', enum: ['production', 'canvas', 'assets', 'drama', 'charts'] },
+        episodeRef: { type: 'string' },
+        maxChars: { type: 'integer', minimum: 128, maximum: 32000 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'muweave_batch_query',
+    description: 'Execute up to 8 allowlisted read-only RPC queries declaratively (zero JS eval, per-call errorClass).',
+    inputSchema: {
+      type: 'object',
+      required: ['calls'],
+      properties: {
+        workspaceId: { type: 'string' },
+        calls: {
+          type: 'array',
+          maxItems: 8,
+          items: {
+            type: 'object',
+            required: ['action'],
+            properties: {
+              id: { type: 'string' },
+              action: { type: 'string' },
+              payload: { type: 'object' },
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'muweave_task_handoff',
+    description: 'Hand off an active orchestration task with a structured, redacted HandoffBriefV1.',
+    inputSchema: {
+      type: 'object',
+      required: ['taskId', 'toBotId', 'summary'],
+      properties: {
+        taskId: { type: 'string' },
+        workspaceId: { type: 'string' },
+        fromBotId: { type: 'string' },
+        toBotId: { type: 'string' },
+        summary: { type: 'string' },
+        completedCheckpoints: { type: 'array', items: { type: 'string' } },
+        refs: { type: 'array', items: { type: 'string' } },
+        openQuestions: { type: 'array', items: { type: 'string' } },
+        requiredCapabilities: { type: 'array', items: { type: 'string' } },
+        idempotencyKey: { type: 'string' },
+        expectedRevision: { type: 'integer' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'muweave_memory_read',
+    description: 'Read sanitized 3-tier creator memory entries and/or user-confirmed distilled workflow learnings.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        scope: { type: 'string', enum: ['memory', 'learnings', 'both'] },
+        tier: { type: 'string', enum: ['studio_prefs', 'project_memory', 'episode_notes'] },
+        workspaceId: { type: 'string' },
+        scopeId: { type: 'string' },
+        episodeRef: { type: 'string' },
+        domain: { type: 'string' },
+        query: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 200 },
+      },
+      additionalProperties: false,
+    },
+  },
 ]
 
 export const MCP_RESOURCE_TEMPLATES: readonly McpResourceTemplateDefinition[] = [
@@ -472,6 +576,36 @@ export const MCP_RESOURCES: readonly McpResourceDefinition[] = [
     name: 'Guided Production Status',
     description: 'Current guided production projection and next action.',
     mimeType: 'application/json',
+  },
+  {
+    uri: 'muweave://snapshot/production',
+    name: 'Production Semantic Snapshot',
+    description: 'Compact semantic snapshot of the bound production with deterministic @1..@N references.',
+    mimeType: 'application/json',
+  },
+  {
+    uri: 'muweave://memory/studio',
+    name: 'Studio Preferences Memory',
+    description: 'Sanitized studio-tier creator memory preferences.',
+    mimeType: 'application/json',
+  },
+  {
+    uri: 'muweave://learnings/catalog',
+    name: 'Distilled Workflow Learnings Catalog',
+    description: 'User-confirmed distilled workflow recipes and checklists.',
+    mimeType: 'application/json',
+  },
+  {
+    uri: 'muweave://inbox/needs-you',
+    name: 'Needs-You Orchestration Inbox',
+    description: 'Aggregated approvals, human questions, reconcile items, and open circuits.',
+    mimeType: 'application/json',
+  },
+  {
+    uri: 'muweave://skill/guide',
+    name: 'MuWeave Agent Skill Guide',
+    description: 'Version-aligned Markdown guide reflecting live RPC actions, charts, Chinese skills, and snapshot/batch syntax.',
+    mimeType: 'text/markdown',
   },
 ]
 
@@ -817,6 +951,40 @@ export function createMuweaveMcpServer(options: CreateMuweaveMcpServerOptions = 
         return toolJsonResult(res.ok ? res.data : { error: res.error }, !res.ok)
       }
 
+      case 'muweave_workspace_snapshot': {
+        const res = await bridge.call('agent.snapshot', args)
+        return toolJsonResult(res.ok ? res.data : { error: res.error }, !res.ok)
+      }
+
+      case 'muweave_batch_query': {
+        const res = await bridge.call('agent.batch_query', args)
+        return toolJsonResult(res.ok ? res.data : { error: res.error }, !res.ok)
+      }
+
+      case 'muweave_task_handoff': {
+        const res = await bridge.call('task.handoff', args)
+        return toolJsonResult(res.ok ? res.data : { error: res.error }, !res.ok)
+      }
+
+      case 'muweave_memory_read': {
+        const scope = typeof args.scope === 'string' ? args.scope : 'both'
+        if (scope === 'memory') {
+          const res = await bridge.call('memory.list', args)
+          return toolJsonResult(res.ok ? { memory: res.data } : { error: res.error }, !res.ok)
+        }
+        if (scope === 'learnings') {
+          const res = await bridge.call('learnings.list', args)
+          return toolJsonResult(res.ok ? { learnings: res.data } : { error: res.error }, !res.ok)
+        }
+        const [memRes, learnRes] = await Promise.all([
+          bridge.call('memory.list', args),
+          bridge.call('learnings.list', args),
+        ])
+        if (!memRes.ok) return toolJsonResult({ error: memRes.error }, true)
+        if (!learnRes.ok) return toolJsonResult({ error: learnRes.error }, true)
+        return toolJsonResult({ memory: memRes.data, learnings: learnRes.data })
+      }
+
       default:
         return null
     }
@@ -902,6 +1070,33 @@ export function createMuweaveMcpServer(options: CreateMuweaveMcpServerOptions = 
         const res = await bridge.call('canvas.board.get', {})
         const body = sanitizeOutput(res.ok ? res.data : { error: res.error })
         return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(body, null, 2) }] }
+      }
+      case 'muweave://snapshot/production': {
+        const res = await bridge.call('agent.snapshot', { view: 'production' })
+        const body = sanitizeOutput(res.ok ? res.data : { error: res.error })
+        return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(body, null, 2) }] }
+      }
+      case 'muweave://memory/studio': {
+        const res = await bridge.call('memory.list', { tier: 'studio_prefs' })
+        const body = sanitizeOutput(res.ok ? res.data : { error: res.error })
+        return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(body, null, 2) }] }
+      }
+      case 'muweave://learnings/catalog': {
+        const res = await bridge.call('learnings.list', {})
+        const body = sanitizeOutput(res.ok ? res.data : { error: res.error })
+        return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(body, null, 2) }] }
+      }
+      case 'muweave://inbox/needs-you': {
+        const res = await bridge.call('inbox.list', {})
+        const body = sanitizeOutput(res.ok ? res.data : { error: res.error })
+        return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(body, null, 2) }] }
+      }
+      case 'muweave://skill/guide': {
+        const res = await bridge.call('agent.skill.guide', {})
+        const markdown = res.ok
+          ? sanitizeOutput(String((res.data as { markdown?: unknown }).markdown ?? ''))
+          : `[muweave:skill] unavailable: ${sanitizeOutput(res.error.code)}\n`
+        return { contents: [{ uri, mimeType: 'text/markdown', text: markdown }] }
       }
       default: {
         if (uri.startsWith('muweave://chart/')) {

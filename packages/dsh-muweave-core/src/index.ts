@@ -56,3 +56,22 @@ export {
   testCustomAdapter,
   type CustomAdapterTestResultV1,
 } from './capabilities/custom-adapters'
+export {
+  AgentContextStore,
+  AgentContextInputError,
+  MEMORY_SCHEMA,
+  MemoryStore,
+  atomicWriteJson0600,
+  detectSensitiveContent,
+  LEARNINGS_MAX_ENTRIES,
+  LEARNINGS_SCHEMA,
+  LearningsStore,
+  buildAgentSnapshot,
+  classifyBatchError,
+  executeBatchQuery,
+  isBatchQueryAllowedAction,
+  CREATOR_CHINESE_SKILLS_GUIDE,
+  buildSkillGuide,
+  type SnapshotContextLike,
+  type BatchRpcDispatcher,
+} from './agent-context'

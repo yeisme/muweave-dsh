@@ -13,7 +13,7 @@ import {
 } from '@yeisme/dsh-muweave-core'
 
 describe('MuWeave MCP Server (local stdio + remote Streamable HTTP)', () => {
-  it('supports MCP JSON-RPC 2.0, exposes 23 safe tools (no job.approve), 11 resources, and 3 prompts', async () => {
+  it('supports MCP JSON-RPC 2.0, exposes 27 safe tools (no job.approve), 16 resources, and 3 prompts', async () => {
     const ws = await mkdtemp(path.join(tmpdir(), 'muweave-mcp-core-'))
     const dataDir = path.join(ws, 'plugin-data')
     try {
@@ -48,11 +48,15 @@ describe('MuWeave MCP Server (local stdio + remote Streamable HTTP)', () => {
       const ping = await server.handleJsonRpc({ jsonrpc: '2.0', id: 3, method: 'ping' })
       expect(ping?.result).toEqual({})
 
-      // tools/list: 21 tools, NEVER exposes job.approve
+      // tools/list: 27 tools, NEVER exposes job.approve
       const toolsRes = await server.handleJsonRpc({ jsonrpc: '2.0', id: 4, method: 'tools/list' })
       const tools = (toolsRes?.result as { tools: Array<{ name: string }> }).tools
-      expect(tools).toHaveLength(23)
+      expect(tools).toHaveLength(27)
       expect(tools.some((t) => t.name === 'muweave_ref_resolve')).toBe(true)
+      expect(tools.some((t) => t.name === 'muweave_workspace_snapshot')).toBe(true)
+      expect(tools.some((t) => t.name === 'muweave_batch_query')).toBe(true)
+      expect(tools.some((t) => t.name === 'muweave_task_handoff')).toBe(true)
+      expect(tools.some((t) => t.name === 'muweave_memory_read')).toBe(true)
       expect(tools.some((t) => /approve/i.test(t.name))).toBe(false)
 
       // tools/call: muweave_ref_resolve resolves agent references without exposing raw promptExcerpt or host paths
@@ -132,10 +136,56 @@ describe('MuWeave MCP Server (local stdio + remote Streamable HTTP)', () => {
       const diagText = (diagCall?.result as { content: Array<{ text: string }> }).content[0]!.text
       expect(JSON.parse(diagText)).toHaveProperty('migrationReport.schema', 'muweave.migration-report.v1')
 
-      // resources/list & resources/read (all 11)
+      // tools/call: Wave A2 narrow tools (snapshot, batch_query, memory_read)
+      const snapCall = await server.handleJsonRpc({
+        jsonrpc: '2.0',
+        id: 801,
+        method: 'tools/call',
+        params: { name: 'muweave_workspace_snapshot', arguments: { view: 'production' } },
+      })
+      const snapText = (snapCall?.result as { content: Array<{ text: string }> }).content[0]!.text
+      const snapParsed = JSON.parse(snapText) as { schema: string; refs: Record<string, unknown> }
+      expect(snapParsed.schema).toBe('muweave.agent-snapshot.v1')
+      expect(snapParsed.refs['@1']).toBeDefined()
+      expect(containsHostPath(snapText)).toBe(false)
+
+      const batchCall = await server.handleJsonRpc({
+        jsonrpc: '2.0',
+        id: 802,
+        method: 'tools/call',
+        params: {
+          name: 'muweave_batch_query',
+          arguments: {
+            calls: [
+              { id: 'q1', action: 'guided.status' },
+              { id: 'q2', action: 'memory.list' },
+            ],
+          },
+        },
+      })
+      const batchParsed = JSON.parse((batchCall?.result as { content: Array<{ text: string }> }).content[0]!.text) as {
+        succeededCount: number
+        results: Array<{ id: string; ok: boolean }>
+      }
+      expect(batchParsed.succeededCount).toBe(2)
+
+      const memReadCall = await server.handleJsonRpc({
+        jsonrpc: '2.0',
+        id: 803,
+        method: 'tools/call',
+        params: { name: 'muweave_memory_read', arguments: { scope: 'both' } },
+      })
+      const memReadParsed = JSON.parse((memReadCall?.result as { content: Array<{ text: string }> }).content[0]!.text) as {
+        memory: { schema: string }
+        learnings: { schema: string }
+      }
+      expect(memReadParsed.memory.schema).toBe('muweave.memory.v1')
+      expect(memReadParsed.learnings.schema).toBe('muweave.learnings.v1')
+
+      // resources/list & resources/read (all 16)
       const resList = await server.handleJsonRpc({ jsonrpc: '2.0', id: 9, method: 'resources/list' })
       const resources = (resList?.result as { resources: Array<{ uri: string }> }).resources
-      expect(resources).toHaveLength(11)
+      expect(resources).toHaveLength(16)
       for (const r of resources) {
         const readRes = await server.handleJsonRpc({
           jsonrpc: '2.0',
@@ -147,6 +197,9 @@ describe('MuWeave MCP Server (local stdio + remote Streamable HTTP)', () => {
         expect(text.length).toBeGreaterThan(0)
         expect(containsHostPath(text)).toBe(false)
         expect(findPlaintextCredential(text)).toBeUndefined()
+        if (r.uri === 'muweave://skill/guide') {
+          expect(text).toMatch(/^\[muweave:skill\] v\d+\.\d+\.\d+ protocol=11/)
+        }
       }
 
       // resources/templates/list & dynamic muweave://element/... + muweave://chart/... resource reads
