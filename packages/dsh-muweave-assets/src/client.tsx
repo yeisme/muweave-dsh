@@ -44,7 +44,9 @@ const zh = {
   heroEyebrow: 'MuWeave · 资产库',
   heroLede: '跨领域角色、场景、道具、视觉与音频资产总览，双向追踪镜头引用与未挂载资产。',
   tabCatalog: '中央资产库',
-  tabUsage: '跨集引用矩阵',
+  tabMasters: '母版资产',
+  tabCandidates: '候选池',
+  tabUsage: '跨集引用',
   statTotal: '总资产',
   statLinked: '已引用',
   statUnused: '未引用',
@@ -72,7 +74,9 @@ const en: Record<keyof typeof zh, string> = {
   heroEyebrow: 'MuWeave · Asset Vault',
   heroLede: 'Unified cross-domain asset catalog with 4-axis readiness and bidirectional shot reference tracking.',
   tabCatalog: 'Asset Catalog',
-  tabUsage: 'Usage Matrix',
+  tabMasters: 'Masters',
+  tabCandidates: 'Candidates',
+  tabUsage: 'Cross-Episode Usage',
   statTotal: 'Assets',
   statLinked: 'Referenced',
   statUnused: 'Unreferenced',
@@ -104,6 +108,22 @@ export function AssetsIcon({ size = 16, active = false }: { size?: number; activ
 }
 
 type AssetCategory = 'all' | 'character' | 'scene' | 'prop' | 'visual' | 'audio'
+
+const segmentIds = ['masters', 'candidates', 'usage'] as const
+const segmentKeys = { masters: 'tabMasters', candidates: 'tabCandidates', usage: 'tabUsage' } as const
+const categoryKeys = {
+  all: 'catAll', character: 'catCharacter', scene: 'catScene', prop: 'catProp', visual: 'catVisual', audio: 'catAudio',
+} as const satisfies Record<AssetCategory, keyof typeof zh>
+const kindLabelsZh: Record<string, string> = {
+  'drama.asset_readiness': '四轴就绪',
+  'drama.edit_timeline': '剪辑时间线',
+  'eikona.master_binding': '母版绑定',
+  'eikona.candidate_group': '候选图组',
+  'auctra.scene_card': '场次卡',
+  'script.scene_card': '场次卡',
+  'drama.storyboard_table': '分镜摘要',
+  'bible.character_anchor': '角色锚点',
+}
 
 interface VaultAsset {
   id: string
@@ -158,7 +178,9 @@ export function AssetsMainPage({
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [triageSlice, setTriageSlice] = useState<string | undefined>()
   const [undoToast, setUndoToast] = useState<{ batchId: string; revision: string; label: string } | null>(null)
-  const lang = coreT('langCode')
+  const lang = coreT('langCode') === 'en' ? 'en' : 'zh'
+  const labels = lang === 'en' ? en : zh
+  const kindLabel = (kind: string) => lang === 'zh' ? kindLabelsZh[kind] ?? kind : kind
   const galleryT = useCallback((key: string) => {
     const dict = (lang === 'en' ? EIKONA_DICT_EN : EIKONA_DICT_ZH) as Record<string, string>
     return dict[key] ?? key
@@ -312,15 +334,6 @@ export function AssetsMainPage({
     }
   }
 
-  const categories: ReadonlyArray<{ id: AssetCategory; labelKey: string }> = [
-    { id: 'all', labelKey: 'catAll' },
-    { id: 'character', labelKey: 'catCharacter' },
-    { id: 'scene', labelKey: 'catScene' },
-    { id: 'prop', labelKey: 'catProp' },
-    { id: 'visual', labelKey: 'catVisual' },
-    { id: 'audio', labelKey: 'catAudio' },
-  ]
-
   return (
     <WorkspaceShell
       title={t('panelTitle')}
@@ -328,7 +341,21 @@ export function AssetsMainPage({
       t={coreT}
       onSyncRequested={loadAll}
       chrome="toolbar"
-      headerActions={<><div className="mw-vault-segments" role="tablist" data-mw-segment={segment}>{(['masters', 'candidates', 'usage'] as const).map((id) => <button key={id} type="button" role="tab" aria-selected={segment === id} data-mw-vault-segment={id} onClick={() => { setSegment(id); document.getElementById('mw-tab-' + id)?.click() }}>{id}</button>)}</div><VaultViewPopover value={prefs} onChange={updatePrefs} /></>}
+      activeTabId={segment}
+      onTabChange={(id) => setSegment(id as typeof segment)}
+      headerActions={
+        <>
+          <div className="mw-vault-segments" role="tablist" aria-label={t('roomTitle')} data-mw-segment={segment}>
+            {segmentIds.map((id) => (
+              <button key={id} type="button" role="tab" data-mw-vault-segment={id}
+                aria-controls={`mw-tabpanel-${id}`} aria-selected={segment === id} onClick={() => setSegment(id)}>
+                {labels[segmentKeys[id]]}
+              </button>
+            ))}
+          </div>
+          <VaultViewPopover value={prefs} onChange={updatePrefs} lang={lang} />
+        </>
+      }
       hero={
         <RoomHero
           eyebrow={t('heroEyebrow')}
@@ -344,25 +371,32 @@ export function AssetsMainPage({
       stageTabs={[
         {
           id: 'masters',
-          label: () => 'Masters',
+          label: () => t(segmentKeys.masters),
           render: () => (
             <div className="mw-ast-shell mw-stack" data-gap="md" data-assets-catalog="true" data-mw-vault-segment="masters" style={{ '--mw-vault-gap': `${prefs.spacing / 16}rem`, '--mw-vault-card-size': `${prefs.size / 16}rem` } as CSSProperties}>
-              <TriageSlices counts={triage} onSelect={setTriageSlice} />
-              <div className="mw-vault-pockets" data-mw-pockets={prefs.pockets}>{pockets.map((pocket) => <button key={pocket.pocketId} type="button" data-mw-pocket={pocket.pocketId} onClick={() => setTriageSlice(pocket.pocketId)}><span>{pocket.label}</span><b>{pocket.count}</b><ReadinessBadge compact /></button>)}</div>
+              <TriageSlices counts={triage} onSelect={setTriageSlice} activeSlice={triageSlice} lang={lang} />
+              <div className="mw-vault-pockets" data-mw-pockets={prefs.pockets}>
+                {pockets.map((pocket) => (
+                  <button key={pocket.pocketId} type="button" data-mw-pocket={pocket.pocketId} onClick={() => setTriageSlice(pocket.pocketId)}>
+                    <span>{pocket.label.replace(/^(?:eikona:)?\/\/collections\//, '')}</span>
+                    <b>{pocket.count}</b><ReadinessBadge compact />
+                  </button>
+                ))}
+              </div>
               <div className="mw-ast-filter mw-spread">
                 <div className="mw-row" data-gap="xs" role="group">
-                  {categories.map((cat) => (
+                  {(Object.keys(categoryKeys) as AssetCategory[]).map((id) => (
                     <button
-                      key={cat.id}
+                      key={id}
                       type="button"
                       className="mw-dsh-btn"
                       data-size="sm"
-                      data-variant={category === cat.id ? 'primary' : 'quiet'}
-                      aria-pressed={category === cat.id}
-                      data-assets-cat={cat.id}
-                      onClick={() => setCategory(cat.id)}
+                      data-variant={category === id ? 'primary' : 'quiet'}
+                      aria-pressed={category === id}
+                      data-assets-cat={id}
+                      onClick={() => setCategory(id)}
                     >
-                      {t(cat.labelKey)}
+                      {t(categoryKeys[id])}
                     </button>
                   ))}
                 </div>
@@ -395,7 +429,7 @@ export function AssetsMainPage({
                           sha256={asset.sha256}
                           alt={asset.title}
                           pendingLabel="..."
-                          emptyLabel={asset.kind}
+                          emptyLabel={kindLabel(asset.kind)}
                         />
                       ) : null}
                       <div className="mw-spread">
@@ -403,10 +437,8 @@ export function AssetsMainPage({
                         <StatusTag status={asset.status} lang={lang} />
                       </div>
                       <div className="mw-row" data-gap="xs">
-                        <span className="mw-chip">{asset.category}</span>
-                        <span className="mw-chip" data-mono="true">
-                          {asset.kind}
-                        </span>
+                        <span className="mw-chip">{labels[categoryKeys[asset.category]]}</span>
+                        <span className="mw-chip">{kindLabel(asset.kind)}</span>
                         <span className="mw-chip" data-asset-usage-count={asset.referencedByShots.length}>
                           {asset.referencedByShots.length > 0
                             ? `${asset.referencedByShots.length} ${t('shotLinks')}`
@@ -441,10 +473,10 @@ export function AssetsMainPage({
         },
         {
           id: 'candidates',
-          label: () => 'Candidates',
+          label: () => t(segmentKeys.candidates),
           render: () => (
             <div className="mw-vault-candidates mw-stack" data-mw-vault-segment="candidates" data-mw-candidate-piles={piles.length}>
-              {piles.length === 0 ? <EmptyState>No candidate piles.</EmptyState> : piles.map((pile) => (
+              {piles.length === 0 ? <EmptyState>{lang === 'zh' ? '暂无候选图组。' : 'No candidate piles.'}</EmptyState> : piles.map((pile) => (
                 <section key={pile.pileId} className="mw-vault-pile" data-mw-pile={pile.pileId}>
                   <div className="mw-spread"><strong>{pile.groupId}</strong><span className="mw-chip" data-mw-pile-count={pile.count}>{pile.count}</span></div>
                   <div className="mw-row" data-gap="xs">{pile.candidateIds.slice(0, 4).map((id) => <button key={id} type="button" className="mw-chip" aria-pressed={selected.has(id)} data-mw-candidate={id} onClick={() => setSelected((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next })}>{id}</button>)}</div>
@@ -477,7 +509,7 @@ export function AssetsMainPage({
         },
         {
           id: 'usage',
-          label: () => t('tabUsage'),
+          label: () => t(segmentKeys.usage),
           render: () => (
             <div className="mw-ast-matrix mw-stack" data-gap="md" data-assets-usage="true">
               {vaultAssets.length === 0 && shots.length === 0 ? (
@@ -496,7 +528,7 @@ export function AssetsMainPage({
                         >
                           <div className="mw-row" data-gap="xs">
                             <span className="mw-title">{asset.title}</span>
-                            <span className="mw-chip">{asset.category}</span>
+                            <span className="mw-chip">{labels[categoryKeys[asset.category]]}</span>
                           </div>
                           <div className="mw-row" data-gap="xs">
                             {unused ? (
