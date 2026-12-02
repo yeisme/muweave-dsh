@@ -138,6 +138,8 @@ describe('@yeisme/dsh-muweave-kit PTC preset parity, scoped runtime skills, and 
     )
 
     expect(registeredSkills).toEqual(MUWEAVE_RUNTIME_SKILLS.map((s) => s.name))
+    expect(registeredSkills).toHaveLength(7)
+    expect(registeredSkills).toContain('muweave-go-closure-studio')
     expect(registeredSkills).toContain('muweave-cli-mcp-assist')
     for (const skillName of ['muweave-drama-router', 'muweave-eikona-visual', 'muweave-storyboard-breakdown']) {
       const skill = MUWEAVE_RUNTIME_SKILLS.find((s) => s.name === skillName)

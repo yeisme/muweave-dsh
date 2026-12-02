@@ -2,7 +2,16 @@
 
 先按问题查阅。状态是文档治理标记，不等同于功能交付状态。
 
-## 想了解当前 v8 交付与下一步
+## v13.2 入口
+
+| 查阅问题 | 当前依据 |
+| --- | --- |
+| 哪个房间或 Header Tab 负责这个界面？ | [六插件与七房间](../architecture/muweave-bundle-and-dsh-surfaces.md) |
+| Go 如何推进关卡与跨集偏好，何时交给 Studio v12？ | [Go 内核与 Studio 图解](../architecture/go-kernel-and-studio-bridge-v13.md) |
+| 哪个创作技能或工程 Agent 接单？ | [技能、触发词与工具路由](../architecture/skills-and-agent-workflows.md) |
+| 怎样拆分 worktree、合并和验收 3082？ | [Herdr 流程与六层门禁](../architecture/dev-workflow-and-gates.md) |
+
+## 历次交付与专题设计
 
 | 文件 | 状态 | 一句话作用 | 何时读它 |
 | --- | --- | --- | --- |
@@ -12,14 +21,14 @@
 | [f3-spec.md](./f3-spec.md) | 现行 | F3 项目诊断的只读契约、异常映射和交互验收 | 需要核对已交付诊断契约或后续评审时 |
 | [project-management-arch.md](./project-management-arch.md) | 现行 | 项目注册表、RPC 边界、P0-P2 架构验收 | 需要核对项目数据边界、错误码和长期兼容预留时 |
 | [refocus-v11/TECH-SPEC.md](./refocus-v11/TECH-SPEC.md) | 现行 | v11 Phase 1–4 的 surface、协议、迁移、脚本和验收契约 | 需要核对 4 个 Header Tab、协议修订号 11、WO 边界或 3082 验收时 |
-| [tab-room-mapping.md](./tab-room-mapping.md) | 现行 | v11 Phase 1 的 7 插件 / 8 剧场 room / 20 stage tab 与 4 个 Header Tab 源码映射 | 需要核对 room、分组、plugin owner、Header Tab 或 stage tab ID 时 |
+| [tab-room-mapping.md](./tab-room-mapping.md) | 历史快照 | v11 Phase 1 的 7 插件 / 8 剧场 room / 20 stage tab 与 4 个 Header Tab 源码映射 | 需要追溯 Phase 1 的 room、插件与 stage tab ID 时 |
 | [drama-studio-v2.md](./drama-studio-v2.md) | 现行 | Drama Studio v2/v3 导演审片、6 轨媒体、Animatic、粗剪导出与多 Agent P3 规格 | 需要核对 `muweave-drama` v2/v3 RPC 契约、导出格式、UI 交互或 P3 级联取消时 |
 | [tri-surface-cli-mcp-v5.md](./tri-surface-cli-mcp-v5.md) | 现行 | v5 三端合一（Creator CLI、Demo 种子、本地 stdio / 远程 HTTP MCP 与 UX 升级）规格 | 需要核对 `muweave` CLI、MCP 工具/鉴权或 Kit 接入向导时 |
 | [orchestration-ecosystem-v6.md](./orchestration-ecosystem-v6.md) | 现行 | v6 多 Agent 编排控制面、能力预检、`demo.image.preview` 本地适配器与视觉收口规格 | 需要核对编排面板、`muweave doctor --capabilities` 或零费用本地适配器时 |
 | [bridge-cut-export-v7.md](./bridge-cut-export-v7.md) | 现行 | v7 自定义引擎 Bridge、多集无损粗剪层与 FCPXML 1.10 / 剪映便携导出规格 | 需要核对 `adapter.custom.*` SSRF/零密钥围栏、`drama.cut.*` 或 `--bundle-dir` 导出时 |
 | [qc-bible-review-deck-v8.md](./qc-bible-review-deck-v8.md) | 现行 | v8 连续性圣经、自动交付质检闸、离线甲方审片包 HTML、字幕导出与 9:16 安全区规格 | 需要核对 `project.bible.*`、`drama.qc.report`、`drama.shot.review.import` 或安全区叠加层时 |
-| [modular-studio-tabs-v9.md](./modular-studio-tabs-v9.md) | 参考（历史） | v9 模块化顶栏与模块台的历史规格，当前清单以 v11 Phase 1 映射表为准 | 需要追溯 `workspace.tabs.*` 迁移或模块台来源时 |
-| [spatial-reference-canvas-v10.md](./spatial-reference-canvas-v10.md) | 参考（历史） | v10 无限空间参考墙与 `muweave://element/...` Agent 引用规格，当前入口与协议以 v11 Phase 1 映射和协议修订号 11 为准 | 需要追溯空间画布引擎或 Eikona/Drama 空间视图来源时 |
+| [modular-studio-tabs-v9.md](./modular-studio-tabs-v9.md) | 参考（历史） | v9 模块化顶栏与模块台的历史规格，当前清单见 v13.2 表面文档 | 需要追溯 `workspace.tabs.*` 迁移或模块台来源时 |
+| [spatial-reference-canvas-v10.md](./spatial-reference-canvas-v10.md) | 参考（历史） | v10 无限空间参考墙与 `muweave://element/...` Agent 引用规格，当前入口见 v13.2 表面文档 | 需要追溯空间画布引擎或 Eikona/Drama 空间视图来源时 |
 | [f1-delivery.md](./f1-delivery.md) | 参考（不改） | F1 的实现范围、证据、提交和已知未做项 | 需要核对 F1 已交付事实或验证数字时 |
 | [schedule-v2-delivery.md](./schedule-v2-delivery.md) | 参考（不改） | 已交付的排期项目维度、legacy 处理与验证数字 | 需要核对排期归属判定依据时 |
 | [f2-delivery.md](./f2-delivery.md) | 参考（不改） | F2 的实现范围、证据、提交和已知未做项 | 需要核对 F2 认领向导事实或验证数字时 |
