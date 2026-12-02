@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { buildStudioDeepLinkFromPendingAction } from '@yeisme/dsh-muweave-core/client'
+import { buildStudioDeepLink, buildStudioDeepLinkFromPendingAction, normalizeGoSafeRef, type StudioRouteId } from '@yeisme/dsh-muweave-core/client'
 import { openStudioUrl, readToolCardContext, text, withBoundary, type ToolCallOwnerProps } from './ToolCardBoundary'
 
 interface TraceStepView {
@@ -30,6 +30,11 @@ const ROLE_LABELS: Record<string, string> = {
   s2_auditor: 'S2 一致性',
   exporter: '导出打包',
   agent: '协作代理',
+}
+
+const REF_APPS: Readonly<Record<string, StudioRouteId>> = {
+  shot: 'storyboard', bible: 'canvas', char: 'canvas', prop: 'canvas',
+  sc: 'script', scene: 'script', beat: 'analysis', clip: 'analysis',
 }
 
 function readTraceSteps(payload: Record<string, unknown>): TraceStepView[] {
@@ -95,6 +100,7 @@ function InternalTraceBody(props: ToolCallOwnerProps): JSX.Element {
   const ctx = readToolCardContext(props, 'trace')
   const [expanded, setExpanded] = useState(false)
   const steps = readTraceSteps(ctx.payload)
+  const baseUrl = typeof ctx.payload.studioBaseUrl === 'string' ? ctx.payload.studioBaseUrl : undefined
   const actions = readPendingActions(ctx.payload)
   const reply = typeof ctx.payload.reply === 'string' ? ctx.payload.reply : typeof ctx.payload.content === 'string' ? ctx.payload.content : ctx.meta?.summary
   const totalMs = steps.reduce((sum, s) => sum + (s.durationMs ?? 0), 0)
@@ -140,13 +146,22 @@ function InternalTraceBody(props: ToolCallOwnerProps): JSX.Element {
                       <span className="mw-toolcard__title">{text(step.label)}</span>
                       {step.tool ? <span className="mw-toolcard__badge">{text(step.tool)}</span> : null}
                       {step.durationMs !== undefined ? <span className="mw-toolcard__muted">{Math.round(step.durationMs)}ms</span> : null}
+                      {(step.retryCount ?? 0) > 0 ? <span className="mw-toolcard__badge" data-tone="warn">重抽 ×{step.retryCount}</span> : null}
                     </div>
                     {step.summary ? <div className="mw-toolcard__muted">{text(step.summary)}</div> : null}
                     {step.safeRefs.length > 0 ? (
                       <div className="mw-toolcard__row">
-                        {step.safeRefs.slice(0, 6).map((ref) => (
-                          <span key={ref} className="mw-toolcard__badge">{text(ref)}</span>
-                        ))}
+                        {[...new Set(step.safeRefs)].map((ref) => {
+                          const focus = normalizeGoSafeRef(ref, 'home')
+                          if (!focus) return null
+                          const app = REF_APPS[focus.split(':')[0]] ?? 'storyboard'
+                          const url = buildStudioDeepLink({ baseUrl, app, focus: [focus] })
+                          return (
+                            <button key={ref} type="button" className="mw-toolcard__button" data-trace-saferef={ref} disabled={!url} onClick={() => openStudioUrl(url)}>
+                              {text(ref)}
+                            </button>
+                          )
+                        })}
                       </div>
                     ) : null}
                   </div>

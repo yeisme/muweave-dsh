@@ -1,5 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { sanitizeGoString } from '../../go-kernel/types'
 import { STUDIO_V12_APPS, buildStudioDeepLink, validateStudioBaseUrl } from '../../studio-link'
 import { publishMuweaveDataChanged } from '../data-events'
 import { setFloatingAgentMode, setFloatingAgentTargetBot } from '../floating-agent'
@@ -92,9 +93,23 @@ function lblOf(x: InboxItemView): Exclude<InboxLabelFilter, 'all'> {
   return x.category === 'approval' || x.kind === 'job_approval' || x.label === 'needs_approval' ? 'needs_approval' : 'needs_info'
 }
 
-const FILTERS: ReadonlyArray<readonly [InboxLabelFilter, string, string]> = [
-  ['all', '全部', 'All'], ['needs_approval', '待批准', 'Needs Approval'], ['needs_info', '待补充', 'Needs Info'], ['needs_reconcile', '待对账', 'Needs Reconcile'], ['circuit_open', '熔断', 'Circuit Open'],
-]
+const FILTER_LABELS = {
+  all: ['全部', 'All'],
+  needs_approval: ['待批准', 'Needs Approval'],
+  needs_info: ['待补充', 'Needs Info'],
+  needs_reconcile: ['待对账', 'Needs Reconcile'],
+  circuit_open: ['熔断', 'Circuit Open'],
+} as const satisfies Record<InboxLabelFilter, readonly [string, string]>
+const FILTERS = Object.keys(FILTER_LABELS) as InboxLabelFilter[]
+
+function inboxSummary(summary: string, en: boolean) {
+  const safe = sanitizeGoString(summary)
+  if (en) return safe
+  if (safe === 'Orphaned task requires reconcile') return '任务已失去关联，需要对账。'
+  if (safe === 'Stale running task requires reconcile') return '运行中的任务长时间未更新，需要对账。'
+  if (safe === 'Circuit open after repeated failures') return '连续失败，断路器已熔断。'
+  return safe.replace(/^Circuit open \((.+)\)$/, '断路器已熔断（$1）')
+}
 
 const arr = <T,>(r: { ok?: boolean; data?: Record<string, unknown> } | null, k: string): T[] =>
   r?.ok && Array.isArray(r.data?.[k]) ? (r.data[k] as T[]) : []
@@ -185,11 +200,11 @@ export function AgentControlDrawer({ open, onClose, rpc, t, workspaceId, onChang
   }
 
   const acts = (it: InboxItemView, k: Exclude<InboxLabelFilter, 'all'>) => {
+    if (k === 'circuit_open' && it.botId) return btn(rstLbl, () => void resetCir(it.botId!, it.revision, it.workspaceId), { 'data-ac-reset-circuit': it.botId }, 'primary', ui.b === `c:${it.botId}`)
     if (isRec(it)) {
       const id = it.taskId ?? it.jobId ?? it.itemId, ok = Boolean(it.taskId || it.kind === 'task_reconcile')
       return btn(L('对账', 'Reconcile'), () => void run(`r:${it.itemId}`, id, ok ? 'task.reconcile' : 'operation.reconcile', ok ? { taskId: id, ...opt(it.revision, it.workspaceId) } : { operationRef: id }), { 'data-ac-reconcile-btn': it.itemId }, 'primary', ui.b === `r:${it.itemId}`)
     }
-    if (k === 'circuit_open' && it.botId) return btn(rstLbl, () => void resetCir(it.botId!, it.revision, it.workspaceId), { 'data-ac-reset-circuit': it.botId }, 'primary', ui.b === `c:${it.botId}`)
     const snz = btn(L('稍后', 'Snooze'), () => void run(`s:${it.itemId}`, it.title, 'inbox.list', { ...sc, snoozeItem: { itemId: it.itemId, snoozeUntil: new Date(Date.now() + 900_000).toISOString() } }), { 'data-ac-snooze-btn': it.itemId }, 'ghost', ui.b === `s:${it.itemId}`)
     if (it.kind === 'go_gate_bible') {
       const link = it.studioUrl ?? buildStudioDeepLink({ baseUrl: d.goKernel?.studioBaseUrl, app: 'canvas', view: 'bible' })
@@ -219,6 +234,8 @@ export function AgentControlDrawer({ open, onClose, rpc, t, workspaceId, onChang
   }
 
   const gk = d.goKernel
+  const workspaceProject = gk?.workspaceProjectId ? ` (${sanitizeGoString(gk.workspaceProjectId)})` : ''
+  const closureProject = gk?.projectTitle ? ` (${sanitizeGoString(gk.projectTitle)})` : ''
   const studioHome = gk ? buildStudioDeepLink({ baseUrl: gk.studioBaseUrl, app: 'storyboard' }) : undefined
   const node = (
     <div className="mw-dsh-root mw-ac-drawer-portal" role="presentation" data-ac-portal>
@@ -262,7 +279,7 @@ export function AgentControlDrawer({ open, onClose, rpc, t, workspaceId, onChang
               {gk.projectMatch === 'mismatch' ? (
                 <div data-ac-go-mismatch="true">
                   <Callout tone="warn" role="status">
-                    {L('当前工作区与本机 :4196 闭环项目不一致，操作前请确认目标项目。', 'Active workspace differs from local :4196 closure project.')}
+                    {L(`当前工作区${workspaceProject} 与本机闭环项目${closureProject} 不一致，操作前请确认目标项目。`, `Active workspace${workspaceProject} differs from the local closure project${closureProject}. Confirm the target before continuing.`)}
                   </Callout>
                 </div>
               ) : null}
@@ -276,9 +293,9 @@ export function AgentControlDrawer({ open, onClose, rpc, t, workspaceId, onChang
         {ui.e ? <Callout tone="bad" role="alert">{ui.e}</Callout> : null}
         {ui.m ? <Callout tone="ok" role="status">{ui.m}</Callout> : null}
         <Row role="group" aria-label={L('筛选', 'Filter')}>
-          {FILTERS.map(([id, z, e]) => (
+          {FILTERS.map((id) => (
             <button key={id} type="button" className="mw-ac-filter-btn" data-ac-filter={id} aria-pressed={flt === id} data-selected={flt === id ? 'true' : 'false'} onClick={() => setFlt(id)}>
-              {L(z, e)} <span className="mw-dsh-code">{vw.cnt[id]}</span>
+              {FILTER_LABELS[id][en ? 1 : 0]} <span className="mw-dsh-code">{vw.cnt[id]}</span>
             </button>
           ))}
         </Row>
@@ -289,8 +306,8 @@ export function AgentControlDrawer({ open, onClose, rpc, t, workspaceId, onChang
               return (
                 <li key={it.itemId} className="mw-dsh-card" data-ac-inbox-item={it.itemId} data-ac-label={k}>
                   <div className="mw-spread"><span className="mw-title">{it.title}</span><StatusTag status={it.status} lang={lang} /></div>
-                  {it.summary ? <p className="mw-dsh-muted">{it.summary}</p> : null}
-                  <Row><span className="mw-chip" data-mono="true">{k}</span>{it.botId ? <span className="mw-chip">{it.botId}</span> : null}{it.taskId || it.jobId ? <span className="mw-dsh-code">{it.taskId ?? it.jobId}</span> : null}</Row>
+                  {it.summary ? <p className="mw-dsh-muted">{inboxSummary(it.summary, en)}</p> : null}
+                  <Row><span className="mw-chip">{FILTER_LABELS[k][en ? 1 : 0]}</span>{it.botId ? <span className="mw-chip">{it.botId}</span> : null}{it.taskId || it.jobId ? <span className="mw-dsh-code">{it.taskId ?? it.jobId}</span> : null}</Row>
                   <Row data-ac-item-actions={it.itemId}>{acts(it, k)}</Row>
                 </li>
               )

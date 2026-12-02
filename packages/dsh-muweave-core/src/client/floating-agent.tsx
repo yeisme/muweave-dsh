@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { parseAgentRefUris } from '@yeisme/muweave-bundle/consumer'
-import type {
-  GoAssistantSession,
-  GoAssistantSessionSummary,
-  GoAssistantTurn,
-  GoInternalTraceStep,
-  GoPendingAction,
-  GoTasteRule,
+import {
+  sanitizeGoString,
+  type GoAssistantSession,
+  type GoAssistantSessionSummary,
+  type GoAssistantTurn,
+  type GoInternalTraceStep,
+  type GoPendingAction,
+  type GoTasteRule,
 } from '../go-kernel/types'
 import type { MuweaveElementSummaryV1 } from '../protocol'
-import { buildStudioDeepLink, validateStudioBaseUrl } from '../studio-link'
+import { buildStudioDeepLink, normalizeGoSafeRef, validateStudioBaseUrl, type StudioRouteId } from '../studio-link'
 import { getGoClosureEventsSnapshot, subscribeGoClosureEvents } from './closure-events'
 import { publishMuweaveDataChanged, subscribeMuweaveDataChanged } from './data-events'
 import type { MuweaveTranslator } from './i18n'
@@ -334,6 +335,17 @@ interface FloatBotRow {
   sessionRef?: string
 }
 
+const GO_SESSION_LIMIT = 8
+
+function includeGoSession(sessions: GoAssistantSessionSummary[], session: GoAssistantSessionSummary) {
+  return [session, ...sessions.filter((item) => item.id !== session.id)].slice(0, GO_SESSION_LIMIT)
+}
+
+const TRACE_REF_APPS: Readonly<Record<string, StudioRouteId>> = {
+  shot: 'storyboard', bible: 'canvas', char: 'canvas', prop: 'canvas',
+  sc: 'script', scene: 'script', beat: 'analysis', clip: 'analysis',
+}
+
 /**
  * Three-state Floating Agent mounted in DSH `shell.overlay`:
  * - Only renders when `activePanelId` belongs to one of our MuWeave global panels.
@@ -352,16 +364,21 @@ export function FloatingAgentOverlay({
   onBindBotSession: bindCb,
 }: DshFloatingAgentProps) {
   const snap = useSyncExternalStore(subscribeFloatingAgent, getFloatingAgentSnapshot, getFloatingAgentSnapshot)
+  const isEn = t('langCode') === 'en'
+  const sessionUnavailable = isEn ? 'Session unavailable' : '会话不可用'
   const activeRoomId = useSyncExternalStore(subscribeTheater, getActiveTheaterRoomId, getActiveTheaterRoomId)
   const closureEv = useSyncExternalStore(subscribeGoClosureEvents, getGoClosureEventsSnapshot, getGoClosureEventsSnapshot)
   const [, setTick] = useState(0)
   const ar = useMemo(() => rpc ?? getSharedMuweaveRpcClient(), [rpc])
   const [bs, setBs] = useState<{ roster: FloatBotRow[]; workers: number; sess: { botId: string; ok: boolean; ref?: string } | null; bind?: boolean; mem: Array<Record<string, unknown>> }>({ roster: [], workers: 0, sess: null, mem: [] })
   const [goUi, setGoUi] = useState<{
+    sessions: GoAssistantSessionSummary[]
+    eventsAtSessionLoad?: ReturnType<typeof getGoClosureEventsSnapshot>
+    requestedSessionId?: string
     sessionId?: string
     sessionTitle?: string
     busy?: boolean
-    loadingSession?: boolean
+    loadingSessions?: boolean
     reply?: string
     err?: string
     history: GoAssistantTurn[]
@@ -370,12 +387,15 @@ export function FloatingAgentOverlay({
     traceOpen?: boolean
     tasteCount: number
     studioBaseUrl?: string
-  }>({ history: [], trace: [], actions: [], tasteCount: 0 })
-  const goLoadedRef = useRef(false)
+  }>({ sessions: [], history: [], trace: [], actions: [], tasteCount: 0 })
 
   useEffect(() => {
     const onResize = () => setTick((n) => n + 1)
     if (typeof window !== 'undefined') {
+      const initial = getFloatingAgentSnapshot()
+      if (window.innerWidth <= 900 && initial.mode === 'bar' && !initial.staged.length && !initial.draftText) {
+        setFloatingAgentMode('pill')
+      }
       window.addEventListener('resize', onResize)
       return () => window.removeEventListener('resize', onResize)
     }
@@ -427,42 +447,54 @@ export function FloatingAgentOverlay({
 
   useEffect(() => { if (visible) void syncBot(snap.targetBotId) }, [visible, snap.targetBotId, syncBot])
 
+  const goPanelOpen = visible && snap.targetBotId === 'go-producer' && snap.mode === 'panel'
+  const goSessionPending = Boolean(goUi.requestedSessionId || (goPanelOpen && goUi.loadingSessions))
   useEffect(() => {
-    if (snap.targetBotId !== 'go-producer') {
-      goLoadedRef.current = false
-      return undefined
-    }
-    if (!visible || snap.mode !== 'panel' || goLoadedRef.current) return undefined
-    goLoadedRef.current = true
-    let cancelled = false
-    setGoUi((g) => ({ ...g, loadingSession: true }))
-    void (async () => {
-      try {
-        const listRes = await ar.call<{ sessions?: GoAssistantSessionSummary[] }>('closure.assistant.sessions.list', {})
-        if (cancelled || !listRes.ok) return
-        const sessions = Array.isArray(listRes.data?.sessions) ? listRes.data.sessions : []
-        const latest = [...sessions].sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''))[0]
-        if (!latest) return
-        const sessRes = await ar.call<{ session?: GoAssistantSession }>('closure.assistant.sessions.get', { sessionId: latest.id })
-        if (cancelled) return
-        const sess = sessRes.ok ? sessRes.data?.session : undefined
-        const recent = (Array.isArray(sess?.turns) ? sess.turns : []).slice(-6)
-        const lastAsst = [...recent].reverse().find((turn) => turn.role === 'assistant')
-        setGoUi((g) => ({
-          ...g,
-          sessionId: g.sessionId ?? sess?.id ?? latest.id,
-          sessionTitle: g.sessionTitle ?? sess?.title ?? latest.title,
-          history: g.history.length > 0 ? g.history : recent,
-          reply: g.reply ?? lastAsst?.content,
-          trace: g.trace.length > 0 ? g.trace : (lastAsst?.trace ?? []),
-          actions: g.actions.length > 0 ? g.actions : (lastAsst?.pending_actions ?? []),
-        }))
-      } finally {
-        if (!cancelled) setGoUi((g) => ({ ...g, loadingSession: false }))
+    if (!goPanelOpen) return
+    const ac = new AbortController()
+    setGoUi((g) => ({ ...g, loadingSessions: true }))
+    void ar.call<{ sessions?: GoAssistantSessionSummary[] }>('closure.assistant.sessions.list', {}, ac.signal).catch(() => null).then((res) => {
+      if (ac.signal.aborted) return
+      if (!res?.ok) {
+        setGoUi((g) => ({ ...g, loadingSessions: false, err: sanitizeGoString(res?.error.message || sessionUnavailable) }))
+        return
       }
-    })()
-    return () => { cancelled = true }
-  }, [ar, snap.mode, snap.targetBotId, visible])
+      const summaries = Array.isArray(res.data.sessions) ? res.data.sessions : []
+      const sessions = [...summaries].sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || '')).slice(0, GO_SESSION_LIMIT)
+      setGoUi((g) => {
+        const active = g.sessions.find((s) => s.id === g.sessionId)
+        return {
+          ...g, loadingSessions: false,
+          sessions: active && !sessions.some((s) => s.id === active.id) ? includeGoSession(sessions, active) : sessions,
+          requestedSessionId: g.sessionId || g.busy ? g.requestedSessionId : sessions[0]?.id,
+        }
+      })
+    })
+    return () => ac.abort()
+  }, [ar, goPanelOpen, sessionUnavailable])
+
+  useEffect(() => {
+    const sessionId = goUi.requestedSessionId
+    if (!sessionId) return
+    const ac = new AbortController()
+    void ar.call<{ session?: GoAssistantSession }>('closure.assistant.sessions.get', { sessionId }, ac.signal).catch(() => null).then((res) => {
+      if (ac.signal.aborted) return
+      const session = res?.ok ? res.data.session : undefined
+      if (!session || session.id !== sessionId) {
+        const err = res && !res.ok ? sanitizeGoString(res.error.message || res.error.code) : sessionUnavailable
+        setGoUi((g) => ({ ...g, requestedSessionId: undefined, err }))
+        return
+      }
+      const history = Array.isArray(session.turns) ? session.turns.slice(-6) : []
+      const last = [...history].reverse().find((turn) => turn.role === 'assistant')
+      const eventsAtSessionLoad = getGoClosureEventsSnapshot()
+      setGoUi((g) => ({
+        ...g, requestedSessionId: undefined, sessionId: session.id, sessionTitle: session.title, history, eventsAtSessionLoad,
+        reply: last?.content, trace: last?.trace ?? [], actions: last?.pending_actions ?? [], traceOpen: false, err: undefined,
+      }))
+    })
+    return () => ac.abort()
+  }, [ar, goUi.requestedSessionId, sessionUnavailable])
 
   const mSrc = useMemo(() => createMuweaveMemoryAtSource({ rpc: { call: (a, p, s) => ar.call(a as never, p, s) }, workspaceId }), [ar, workspaceId])
   const memM = useMemo(() => /(?:^|\s)@mem:([^\s]*)$/.exec(snap.draftText), [snap.draftText])
@@ -480,6 +512,14 @@ export function FloatingAgentOverlay({
 
   if (!visible) return null
 
+  const goTitle = isEn ? 'Producer Session' : '制片人会话'
+  const goSendDisabled = snap.targetBotId === 'go-producer' && Boolean(goUi.busy || goSessionPending)
+  function botLabel(id: string) {
+    if (id === 'muweave-manager') return isEn ? 'Manager Agent (DSH)' : '总控 Agent (DSH)'
+    if (id === 'go-producer') return isEn ? 'Local Producer (Go)' : '本地制片人 (Go 闭环)'
+    return id
+  }
+
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
   const safeL = vw <= 900 ? 68 : 80
   const rawL = snap.pageBounds ? Math.max(snap.pageBounds.left + 8, safeL) : safeL
@@ -490,9 +530,9 @@ export function FloatingAgentOverlay({
   const send = async () => {
     const text = [...snap.staged.map((s) => s.serializedLine), snap.draftText.trim()].filter(Boolean).join('\n')
     if (snap.targetBotId === 'go-producer') {
-      if (!text) return
+      if (!text || goSendDisabled) return
       setFloatingAgentMode('panel')
-      setGoUi((g) => ({ ...g, busy: true, err: undefined }))
+      setGoUi((g) => ({ ...g, busy: true, err: undefined, eventsAtSessionLoad: closureEv }))
       const res = await ar.call<{ sessionId?: string; studioBaseUrl?: string; turn?: { id?: string; content?: string; trace?: GoInternalTraceStep[]; pending_actions?: GoPendingAction[] } }>(
         'closure.assistant.turn' as never,
         {
@@ -508,7 +548,7 @@ export function FloatingAgentOverlay({
       }
       setFloatingAgentDraft('')
       const nowIso = new Date().toISOString()
-      const userTurn: GoAssistantTurn = { id: `u-${Date.now()}`, role: 'user', content: text, created_at: nowIso }
+      const userTurn: GoAssistantTurn = { id: `u-${Date.now()}`, role: 'user', content: sanitizeGoString(text), created_at: nowIso }
       const asstTurn: GoAssistantTurn = {
         id: res.data.turn?.id ?? `a-${Date.now()}`,
         role: 'assistant',
@@ -521,6 +561,9 @@ export function FloatingAgentOverlay({
         ...g,
         busy: false,
         sessionId: res.data.sessionId ?? g.sessionId,
+        sessions: res.data.sessionId ? includeGoSession(g.sessions, {
+          id: res.data.sessionId, title: g.sessionTitle ?? goTitle, updated_at: nowIso,
+        }) : g.sessions,
         studioBaseUrl: res.data.studioBaseUrl ?? g.studioBaseUrl,
         history: [...g.history, userTurn, asstTurn].slice(-6),
         reply: res.data.turn?.content,
@@ -554,7 +597,6 @@ export function FloatingAgentOverlay({
   }
 
   const position = { left: `${left}px`, width: `${tw}px` }
-  const isEn = t('langCode') === 'en'
   const quickChips = (activeRoomId ? ROOM_QUICK_CHIPS[activeRoomId] : undefined) ?? DEFAULT_QUICK_CHIPS
   const workerCount = Math.max(snap.backgroundWorkerCount, bs.workers)
 
@@ -598,7 +640,7 @@ export function FloatingAgentOverlay({
       <label className="mw-row" data-gap="xs">
         <span className="mw-dsh-muted">{isEn ? 'Bot' : '目标'}</span>
         <select className="mw-fa-bot-select" data-muweave-float-bot-selector="true" aria-label={isEn ? 'Target Bot' : '对话目标 Bot'} value={snap.targetBotId} onChange={(e) => setFloatingAgentTargetBot(e.target.value)}>
-          {botOpts.map((id) => <option key={id} value={id}>{id}</option>)}
+          {botOpts.map((id) => <option key={id} value={id}>{botLabel(id)}</option>)}
         </select>
         {workerCount > 0 ? <span className="mw-chip" data-muweave-worker-badge="true">{workerCount}</span> : null}
       </label>
@@ -666,7 +708,7 @@ export function FloatingAgentOverlay({
               <strong>{t('agentPillLabel')}</strong>
             </span>
             <span className="mw-row" data-gap="xs">
-              <IconButton icon="external" size="sm" label={t('agentOpenNativeSession')} onClick={() => void send()} />
+              <IconButton icon="external" size="sm" label={t('agentOpenNativeSession')} disabled={goSendDisabled} onClick={() => void send()} />
               <IconButton icon="collapse" size="sm" label={t('agentCollapseBar')} onClick={() => setFloatingAgentMode('bar')} />
             </span>
           </div>
@@ -695,14 +737,26 @@ export function FloatingAgentOverlay({
           )}
           {snap.targetBotId === 'go-producer' ? (
             <div className="mw-row" data-gap="xs" data-muweave-float-go-session="true">
-              <span className="mw-chip">{goUi.sessionTitle ?? (isEn ? 'Producer Session' : '制片人会话')}</span>
+              {goUi.sessions.length > 0 ? (
+                <select className="mw-fa-bot-select" data-fa-go-session-select="true" aria-label={goTitle}
+                  value={goUi.requestedSessionId ?? goUi.sessionId ?? ''} disabled={goUi.busy}
+                  onChange={(e) => {
+                    const requestedSessionId = e.currentTarget.value
+                    setGoUi((g) => ({ ...g, requestedSessionId, err: undefined }))
+                  }}
+                >
+                  {!goUi.sessionId ? <option value="" disabled>{isEn ? 'Choose a session' : '选择会话'}</option> : null}
+                  {goUi.sessions.map((s) => <option key={s.id} value={s.id}>{sanitizeGoString(s.id === goUi.sessionId ? goUi.sessionTitle ?? s.title : s.title)}</option>)}
+                </select>
+              ) : <span className="mw-chip">{goUi.sessionTitle ?? goTitle}</span>}
+              <span className="mw-chip" role="status">{closureEv.connected ? (isEn ? 'SSE live' : 'SSE 实时')
+                : closureEv.fallbackPolling ? (isEn ? 'Polling' : '轮询同步') : (isEn ? 'Ready' : '就绪')}</span>
               <button
                 type="button"
                 className="mw-float-quick-chip"
-                disabled={Boolean(goUi.busy || goUi.loadingSession)}
+                disabled={Boolean(goUi.busy || goSessionPending)}
                 data-fa-new-go-session="true"
                 onClick={() => {
-                  goLoadedRef.current = true
                   setGoUi((g) => ({ ...g, busy: true, err: undefined }))
                   void ar.call<{ session?: GoAssistantSession }>('closure.assistant.sessions.create', {
                     title: isEn ? 'DSH Session' : 'DSH 协作会话',
@@ -712,12 +766,21 @@ export function FloatingAgentOverlay({
                       setGoUi((g) => ({ ...g, busy: false, err: res.error?.message || res.error?.code }))
                       return
                     }
+                    const session = res.data?.session
+                    if (!session) {
+                      setGoUi((g) => ({ ...g, busy: false, err: sessionUnavailable }))
+                      return
+                    }
+                    const eventsAtSessionLoad = getGoClosureEventsSnapshot()
                     setGoUi((g) => ({
                       ...g,
                       busy: false,
-                      sessionId: res.data?.session?.id,
-                      sessionTitle: res.data?.session?.title ?? (isEn ? 'DSH Session' : 'DSH 协作会话'),
+                      sessions: includeGoSession(g.sessions, { id: session.id, title: session.title, updated_at: session.updated_at }),
+                      sessionId: session.id,
+                      sessionTitle: session.title,
+                      eventsAtSessionLoad,
                       history: [],
+                      traceOpen: false,
                       reply: undefined,
                       trace: [],
                       actions: [],
@@ -757,9 +820,11 @@ export function FloatingAgentOverlay({
             </div>
           ) : null}
           {(() => {
-            const steps = closureEv.liveSteps.length > 0 ? closureEv.liveSteps : goUi.trace
-            const actions = goUi.actions.length > 0 ? goUi.actions : closureEv.lastPendingActions
-            const reply = goUi.reply ?? closureEv.lastTurnReply
+            // The relay retains its last turn across sessions. Only use updates received after loading this history.
+            const previous = goUi.eventsAtSessionLoad
+            const steps = closureEv.liveSteps !== previous?.liveSteps && closureEv.liveSteps.length ? closureEv.liveSteps : goUi.trace
+            const actions = goUi.actions.length || closureEv.lastPendingActions === previous?.lastPendingActions ? goUi.actions : closureEv.lastPendingActions
+            const reply = goUi.reply ?? (closureEv.lastTurnReply !== previous?.lastTurnReply ? closureEv.lastTurnReply : undefined)
             const historyRows = goUi.history.filter((turn, idx) =>
               !(idx === goUi.history.length - 1 && turn.role === 'assistant' && reply && turn.content === reply),
             )
@@ -794,6 +859,17 @@ export function FloatingAgentOverlay({
                     {steps.map((s) => (
                       <li key={s.id} className="mw-dsh-muted" data-fa-trace-step={s.id}>
                         {`[${s.sub_role}] ${s.label}${s.tool ? ` (${s.tool})` : ''}${s.gate_code ? ` · ${s.gate_code}` : ''}`}
+                        {s.safe_refs?.length ? (
+                          <div className="mw-row" data-gap="xs">
+                            {[...new Set(s.safe_refs)].map((ref) => {
+                              const focus = normalizeGoSafeRef(ref, 'home')
+                              if (!focus) return null
+                              const app = TRACE_REF_APPS[focus.split(':')[0]] ?? 'storyboard'
+                              const url = buildStudioDeepLink({ baseUrl: goUi.studioBaseUrl, app, focus: [focus] })
+                              return <button key={ref} type="button" className="mw-float-quick-chip" disabled={!url} onClick={() => url && window.open(url, '_blank', 'noopener,noreferrer')}>{ref}</button>
+                            })}
+                          </div>
+                        ) : null}
                       </li>
                     ))}
                   </ul>
@@ -827,7 +903,11 @@ export function FloatingAgentOverlay({
           {snap.staged.length > 0 ? (
             <div className="mw-row" data-gap="xs">
               {stagedChips}
-              <IconButton icon="close" size="sm" label={t('agentClearQueue')} onClick={() => clearFloatingAgentStaged()} />
+              {snap.staged.length > 1 ? (
+                <button type="button" className="mw-float-quick-chip" aria-label={t('agentClearQueue')} onClick={clearFloatingAgentStaged}>
+                  {isEn ? 'Clear' : '清空'}
+                </button>
+              ) : null}
             </div>
           ) : null}
           {quickChipsRow}
@@ -858,7 +938,7 @@ export function FloatingAgentOverlay({
         />
         {snap.mode === 'bar' && !compact ? <IconButton icon="expand" label={t('agentExpandPanel')} onClick={() => setFloatingAgentMode('panel')} /> : null}
         <IconButton icon="minimize" label={t('agentMinimizePill')} onClick={() => setFloatingAgentMode('pill')} />
-        <IconButton icon="send" variant="primary" label={t('agentSend')} onClick={() => void send()} />
+        <IconButton icon="send" variant="primary" label={t('agentSend')} disabled={goSendDisabled} onClick={() => void send()} />
       </div>
     </section>
   )
