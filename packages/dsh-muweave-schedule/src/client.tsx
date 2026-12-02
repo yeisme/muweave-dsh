@@ -450,7 +450,13 @@ export function ScheduleMainPage({
     const add = (el: MuweaveElementSummaryV1, workspaceId?: string) => {
       if (seen.has(el.elementId) || plannedRefs.has(el.elementId)) return
       seen.add(el.elementId)
-      rows.push({ ref: el.elementId, label: el.title, kind: el.kind, status: el.status, workspaceId: workspaceId ?? refWorkspace.get(el.elementId) })
+      rows.push({
+        ref: el.elementId,
+        label: el.title,
+        kind: el.kind,
+        status: el.status === 'in_review' ? 'waiting_review' : el.status,
+        workspaceId: workspaceId ?? refWorkspace.get(el.elementId),
+      })
     }
     // Project workspaces first so their tag wins; the default workspace fills in the rest.
     for (const { workspaceId, element } of projectElements) add(element, workspaceId)
@@ -762,13 +768,9 @@ export function ScheduleMainPage({
           render: () => (
             <div className="mw-stack" data-muweave-schedule-board="true">
               <ScheduleToolbar
-                monthLabel={monthLabel}
                 backlogOpen={backlogPanel.open}
                 backlogCount={backlogTotal}
                 onToggleBacklog={backlogPanel.toggle}
-                onPrev={() => goTo(addMonths(focusedDay, -1))}
-                onToday={() => goTo(today)}
-                onNext={() => goTo(addMonths(focusedDay, 1))}
                 stats={[
                   { id: 'month', label: t('statMonth'), value: monthEntries.length },
                   { id: 'backlog', label: t('statBacklog'), value: backlog.length },
@@ -809,7 +811,7 @@ export function ScheduleMainPage({
                     onNext={() => goTo(addMonths(focusedDay, 1))}
                     t={t}
                   />
-                  <div className="mw-sched-weekhead" style={{ gridTemplateColumns: 'repeat(7, minmax(0, 1fr))' }} aria-hidden="true">
+                  <div className="mw-sched-weekhead mw-sched-week" aria-hidden="true">
                     {weekday.map((d) => (
                       <span key={d}>{d}</span>
                     ))}

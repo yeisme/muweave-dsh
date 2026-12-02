@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import {
   BUILTIN_CREATOR_TEMPLATES,
   closeGeneration,
@@ -8,14 +8,16 @@ import {
   getGenerationSnapshot,
   setActiveTheaterRoom,
   unavailableReasonLabel,
+  type DshClientContextLike,
   type MuweaveRpcClient,
   type TemplateCatalogEntryV1,
 } from '@yeisme/dsh-muweave-core/client'
 import { registerTheaterRoom } from '../packages/dsh-muweave-core/src/client/theater/registry'
 import { VaultGalleryPage } from '@yeisme/dsh-muweave-assets/client'
-import { KitMainPage } from '@yeisme/dsh-muweave-kit/client'
-import { ScheduleMainPage } from '@yeisme/dsh-muweave-schedule/client'
-import { DramaMainPage } from '@yeisme/dsh-muweave-drama/client'
+import { apply as applyWorkbench, WorkbenchMainPage } from '@yeisme/dsh-muweave-workbench/client'
+import { apply as applyKit, KitMainPage } from '@yeisme/dsh-muweave-kit/client'
+import { apply as applySchedule, ScheduleMainPage } from '@yeisme/dsh-muweave-schedule/client'
+import { apply as applyDrama, DramaMainPage } from '@yeisme/dsh-muweave-drama/client'
 import { CanvasMainPage } from '../packages/dsh-muweave-canvas/src/client'
 
 afterEach(() => {
@@ -23,112 +25,19 @@ afterEach(() => {
   closeGeneration()
 })
 
-const KIT_ZH: Record<string, string> = {
-  panelTitle: '创作工具箱',
-  roomTitle: '工具箱',
-  subtitle: 'CLI / Skills / 预设提示词',
-  tabTemplates: '预设提示词',
-  tabSkills: '创作技能',
-  tabCli: 'CLI 操作卡',
-  stageTemplateBtn: '组装并推入助手',
-  copyPromptBtn: '复制提示词',
-  copiedPromptReceipt: '已复制提示词',
-  generateDirectBtn: '直接去生成',
-  catAll: '全部',
-  catEikona: '视觉',
-  catScript: '剧本',
-  catDrama: '分镜',
-  catFilterLabel: '按分类筛选模板',
-  runCliBtn: '执行只读诊断',
-  selectPlaceholder: '请选择',
-  slotCount: '{n} 个插槽',
-  required: '必填',
-  preview: '组装结果',
-  skillsHint: '技能提示',
-  stageSkill: '推入悬浮助手',
-  copyCommand: '复制命令',
-  cliHint: '诊断提示',
-  output: '输出',
-  doctor: '原件体检',
-}
-
-const SCHED_ZH: Record<string, string> = {
-  panelTitle: '幕织排期板',
-  roomTitle: '排期',
-  heroEyebrow: '幕织 · 发布档期',
-  heroTitle: '这周怎么排',
-  heroLede: '排期说明',
-  statMonth: '本月已排',
-  statBacklog: '待排',
-  statOverdue: '已过期',
-  today: '今天',
-  prevMonth: '上个月',
-  nextMonth: '下个月',
-  backlogTitle: '待排池',
-  backlogHint: '点选排期',
-  backlogEmpty: '没有待排内容',
-  monthEmpty: '这个月还没有任何排期。',
-  boardTitle: '发布日历',
-  selected: '已选中',
-  clearSelection: '取消选择',
-  unschedule: '取消排期',
-  planned: '已排期',
-  noteLabel: '备注',
-  notePlaceholder: '备注',
-  savedNotice: '已排到 {date}',
-  clearedNotice: '已取消 {ref} 的排期',
-  failedNotice: '排期失败：{code}',
-  weekdayMon: '一',
-  weekdayTue: '二',
-  weekdayWed: '三',
-  weekdayThu: '四',
-  weekdayFri: '五',
-  weekdaySat: '六',
-  weekdaySun: '日',
-  kindScene: '场次',
-  kindShot: '镜头',
-  kindDraft: '成稿',
-  kindVisual: '视觉',
-  kindArtifact: '工件',
-  kindElement: '元件',
-  legendHint: '提示',
-  undoNotice: '可撤销 {date}',
-  undoAction: '撤销',
-  dayNavHint: '导航',
-  syncEmptyAction: '同步',
-  projectLabel: '项目',
-  projectUnsupported: '不支持',
-  noActiveProject: '未选项目',
-  projectOverviewHint: '在总览切换',
-  backlogCollapse: '收起',
-  backlogExpand: '展开',
-  monthNavLabel: '切换月份',
-  unknownGroupTitle: '归属未知',
-  othersGroupTitle: '其它项目',
-  unknownChipSuffix: '归属未知',
-  othersChipSuffix: '其它项目',
-  unknownOwnershipHint: '未知归属',
-  inferredOwnershipHint: '推断归属',
-  inferredChipMark: '推',
-  inferredChipSuffix: '推断',
-  legacyEntriesHint: '旧排期 {count}',
-  showOtherProjectEntries: '显示其它项目',
-  hideOtherProjectEntries: '隐藏其它项目',
-  projectStatusPreparing: '筹备中',
-  projectStatusInProduction: '制作中',
-  projectStatusReadyToPublish: '待发布',
-  projectStatusPublished: '已发布',
-  projectStatusArchived: '已归档',
-  calPrevShort: '< 上月',
-  calNextShort: '下月 >',
-  calBackToToday: '回到今天',
-  calPlannedCount: '本月已排 {n} 项',
-  backlogSearchPlaceholder: '搜索待排条目…',
-  backlogFilterAll: '全部',
-  backlogFilterVisual: '视觉',
-  backlogFilterScript: '剧本',
-  backlogFilterDrama: '分镜',
-  backlogFilterEmpty: '没有匹配的待排条目。',
+/** Read the room's registered dictionary without mounting the host slots. */
+function roomTranslator(apply: (ctx: DshClientContextLike) => void, lang: 'zh' | 'en' = 'zh') {
+  let dictionary: Record<string, string> = {}
+  const translate = (key: string) => dictionary[key] ?? key
+  apply({
+    effect(run, label) { if (label?.endsWith(': dict')) run() },
+    locale: {
+      register(_ns, translations) { dictionary = translations[lang]; return () => {} },
+      bind: () => translate,
+    },
+    slots: { inject: vi.fn(), register: () => () => {} },
+  })
+  return translate
 }
 
 function makeRpc(handlers: Record<string, (payload: Record<string, unknown>) => unknown>): MuweaveRpcClient {
@@ -156,6 +65,42 @@ describe('product polish v4', () => {
     expect(unavailableReasonLabel('MARKER_MISSING', 'zh')).toBe('缺少工作区标记')
     expect(unavailableReasonLabel('PAID_DISABLED_BY_HOST', 'zh')).toBe('宿主已关闭付费')
     expect(unavailableReasonLabel('CUSTOM_UNKNOWN_CODE', 'zh')).toBe('CUSTOM_UNKNOWN_CODE')
+  })
+
+  it('Workbench refreshes local Go status and only directs users to available options', async () => {
+    const closure = vi.fn().mockReturnValue({ available: true, studioBaseUrl: 'http://localhost:4197' })
+    const catalog = vi.fn().mockReturnValue({ capabilities: [] })
+    const rpc = makeRpc({ 'closure.status': closure, 'capability.catalog': catalog })
+    const coreT = createFallbackTranslator('zh')
+    const { container } = render(<WorkbenchMainPage rpc={rpc} t={roomTranslator(applyWorkbench)} coreT={coreT} />)
+    const go = await screen.findByRole('region', { name: '本地 Go 核能力' })
+    expect(within(go).getByText('Go 核已连接 · 11 个 MCP 工具就绪')).toBeTruthy()
+    expect(closure).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('.mw-hero-lede')?.textContent).toBe('0 个元件中，0 个基线过期，0 项待处理。')
+    const hint = container.querySelector('[data-tool-empty-hint="ready"]')!
+    expect(hint.textContent).toBe('尚未安装或启用外部付费引擎；可在左侧「项目绑定」继续，或直接使用已连接的本地 Go 核。')
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    try {
+      fireEvent.click(within(go).getByRole('button', { name: '打开 Studio' }))
+      expect(open).toHaveBeenCalledWith('http://localhost:4197/#/home', '_blank', 'noopener,noreferrer')
+    } finally {
+      open.mockRestore()
+    }
+
+    closure.mockReturnValue({ available: true, studioBaseUrl: 'http://studio.example.test' })
+    fireEvent.click(screen.getByRole('button', { name: coreT('syncBundle') }))
+    await waitFor(() => expect(within(go).queryByRole('button', { name: '打开 Studio' })).toBeNull())
+    expect(closure).toHaveBeenCalledTimes(2)
+
+    closure.mockReturnValue({ available: false })
+    fireEvent.click(screen.getByRole('button', { name: coreT('syncBundle') }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: '本地 Go 核能力' })).toBeNull())
+    expect(hint.textContent).toBe('尚未安装或启用外部付费引擎；可在左侧「项目绑定」继续。')
+
+    catalog.mockReturnValue({ capabilities: [{ capabilityId: 'scaena.shot.draw', title: '镜头绘制', owner: 'scaena', available: true, costClass: 'paid', costUnit: 'shot' }] })
+    fireEvent.click(screen.getByRole('button', { name: coreT('syncBundle') }))
+    await waitFor(() => expect(hint.textContent).toBe('先在「需要你批准」里选一项。'))
+    expect(closure).toHaveBeenCalledTimes(4)
   })
 
   it('Kit filters templates by category, copies rendered prompt, and opens GenerationDrawer', async () => {
@@ -188,7 +133,7 @@ describe('product polish v4', () => {
     render(
       <KitMainPage
         rpc={rpc}
-        t={(k) => KIT_ZH[k] ?? k}
+        t={roomTranslator(applyKit)}
         coreT={createFallbackTranslator('zh')}
       />,
     )
@@ -196,6 +141,8 @@ describe('product polish v4', () => {
     await waitFor(() => {
       expect(screen.getByText('声景音效配方')).toBeTruthy()
     })
+
+    expect(document.querySelector('.mw-hero-lede')?.textContent).toBe('汇总预设提示词配方、Playbook 编排、创作者记忆与只读诊断命令卡。')
 
     // Filter to drama category
     const dramaPill = document.querySelector('[data-kit-cat-bar="true"] button[data-category="drama"]') as HTMLButtonElement
@@ -230,7 +177,7 @@ describe('product polish v4', () => {
       'bundle.elements.list': () => ({
         elements: [
           { elementId: 'el_vis_1', title: '女主定妆照', kind: 'eikona.candidate_group', status: 'ready', domain: 'eikona' },
-          { elementId: 'el_sc_1', title: '第一场天台对峙', kind: 'auctra.scene_card', status: 'draft', domain: 'script' },
+          { elementId: 'el_sc_1', title: '第一场天台对峙', kind: 'auctra.scene_card', status: 'in_review', domain: 'script' },
           { elementId: 'el_sh_1', title: '镜头01俯拍推镜', kind: 'drama.shot', status: 'ready', domain: 'drama' },
         ],
       }),
@@ -239,17 +186,27 @@ describe('product polish v4', () => {
     render(
       <ScheduleMainPage
         rpc={rpc}
-        t={(k) => SCHED_ZH[k] ?? k}
+        t={roomTranslator(applySchedule)}
         coreT={createFallbackTranslator('zh')}
       />,
     )
 
     const calHeader = document.querySelector('[data-schedule-cal-header="true"]')
-    expect(calHeader).toBeTruthy()
+    const monthNav = screen.getAllByRole('group', { name: '切换月份' })
+    expect(monthNav).toHaveLength(1)
+    expect(calHeader?.contains(monthNav[0]!)).toBe(true)
+    const toolbar = document.querySelector<HTMLElement>('[data-muweave-schedule-toolbar="true"]')!
+    expect(within(toolbar).getAllByRole('button')).toHaveLength(1)
+    expect(toolbar.querySelectorAll('[data-stat]')).toHaveLength(3)
     const titleEl = document.querySelector('[data-sched-cal-title="true"]') as HTMLElement
     const initialMonth = titleEl.textContent
 
     fireEvent.click(document.querySelector('[data-sched-cal-next="true"]') as HTMLButtonElement)
+    expect(titleEl.textContent).not.toBe(initialMonth)
+
+    fireEvent.click(document.querySelector('[data-sched-cal-prev="true"]') as HTMLButtonElement)
+    expect(titleEl.textContent).toBe(initialMonth)
+    fireEvent.click(document.querySelector('[data-sched-cal-prev="true"]') as HTMLButtonElement)
     expect(titleEl.textContent).not.toBe(initialMonth)
 
     fireEvent.click(document.querySelector('[data-sched-cal-today="true"]') as HTMLButtonElement)
@@ -260,6 +217,8 @@ describe('product polish v4', () => {
       expect(screen.getByText('第一场天台对峙')).toBeTruthy()
       expect(screen.getByText('镜头01俯拍推镜')).toBeTruthy()
     })
+
+    expect(screen.getByText('场次 · 待审阅')).toBeTruthy()
 
     // Filter by domain = script
     const scriptPill = document.querySelector('[data-schedule-backlog-filter="true"] button[data-domain="script"]') as HTMLButtonElement
@@ -405,6 +364,38 @@ describe('product polish v4', () => {
       disposeDrama()
       disposeEikona()
     }
+  })
+
+  it.each(['zh', 'en'] as const)('Drama starts with a QC summary and expands findings in %s', async (lang) => {
+    const report = {
+      schema: 'muweave.episode-qc.v1', score: 80, readyForDelivery: false,
+      counts: { blocker: 1, warning: 1, pass: 0 },
+      findings: [
+        { code: 'qc_shot_missing_visual', severity: 'blocker', shotRef: 'shot_1', message: 'Missing visuals.', suggestion: 'Bind a keyframe or video.' },
+        { code: 'qc_episode_duration_range', severity: 'warning', message: 'Episode duration outside target.' },
+      ],
+    }
+    const rpc = makeRpc({
+      'bundle.elements.list': ({ domain }) => ({ elements: domain === 'drama' ? [{ elementId: 'board_1', title: 'EP01', kind: 'drama.storyboard_table', sourceRef: 'ep01' }] : [] }),
+      'bundle.element.get': () => ({ element: { elementId: 'board_1', payload: { rows: [{ order: 1, shotRef: 'shot_1', sceneRef: 'scene_1', plannedDurationMicros: 3_000_000, cells: {} }] } } }),
+      'drama.qc.report': () => ({ report }),
+    })
+    const t = roomTranslator(applyDrama, lang)
+    const { container } = render(<DramaMainPage rpc={rpc} t={t} coreT={createFallbackTranslator(lang)} />)
+    const toggle = await screen.findByRole('button', { name: t('qcExpand') })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelector('[data-qc-score="80"]')).toBeTruthy()
+    expect(container.querySelectorAll('[data-qc-count]')).toHaveLength(3)
+    expect(container.querySelector('[data-inspect-shot="shot_1"]')).toBeTruthy()
+    expect(container.querySelector('[data-qc-finding-shot]')).toBeNull()
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    const shot = container.querySelector<HTMLElement>('[data-qc-finding-shot="shot_1"]')!
+    expect(within(shot).getByText(lang === 'zh' ? '镜头缺少关键帧和视频。' : 'Missing visuals.')).toBeTruthy()
+    expect(shot.title).toBe(lang === 'zh' ? '在镜头详情中生成或绑定关键帧或视频。' : 'Bind a keyframe or video.')
+    expect(screen.getByText(lang === 'zh' ? '整集时长超出 5 至 300 秒的交付范围。' : 'Episode duration outside target.')).toBeTruthy()
+    fireEvent.click(toggle)
+    expect(container.querySelector('[data-qc-finding-shot]')).toBeNull()
   })
 
   it('opens a scene card from the Drama dual timeline and switches to the linear reader', async () => {

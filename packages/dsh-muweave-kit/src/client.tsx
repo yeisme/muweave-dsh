@@ -35,6 +35,7 @@ const zh = {
   panelTitle: '创作工具箱',
   roomTitle: '工具箱',
   subtitle: 'CLI / Skills / 预设提示词',
+  heroLede: '汇总预设提示词配方、Playbook 编排、创作者记忆与只读诊断命令卡。',
   companionTitle: '提示词与 CLI 快捷卡',
   tabTemplates: '预设提示词',
   tabSkills: '创作技能',
@@ -138,6 +139,7 @@ const en: Record<keyof typeof zh, string> = {
   panelTitle: 'Creator Toolkit',
   roomTitle: 'Toolkit',
   subtitle: 'CLI / Skills / Prompts',
+  heroLede: 'Browse prompt recipes, playbooks, creator memories, and read-only diagnostic commands.',
   companionTitle: 'Prompts & Safe CLI',
   tabTemplates: 'Prompt Presets',
   tabSkills: 'Creator Skills',
@@ -922,7 +924,7 @@ export function KitMainPage({
         <RoomHero
           eyebrow={t('subtitle')}
           title={t('panelTitle')}
-          lede={templates[0]?.summary}
+          lede={t('heroLede')}
           stats={[
             { icon: 'spark', value: templates.length, label: t('tabTemplates') },
             { icon: 'at', value: CREATOR_CHINESE_SKILLS.length, label: t('tabSkills') },

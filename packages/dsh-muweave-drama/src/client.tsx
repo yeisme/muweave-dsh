@@ -530,6 +530,33 @@ function RoleReadinessDots({
   )
 }
 
+type QcFinding = EpisodeQcReportV1['findings'][number]
+type QcFindingText = Pick<QcFinding, 'message' | 'suggestion'>
+
+const qcFindingsZh: Readonly<Record<string, QcFindingText>> = {
+  qc_opening_hook_slow: { message: '首镜超过 3.5 秒，开场偏慢。', suggestion: '将首镜剪到 3.5 秒以内。' },
+  qc_opening_hook_ok: { message: '首镜时长符合开场节奏要求。' },
+  qc_pacing_ok: { message: '首镜和整集时长均符合交付要求。' },
+  qc_shot_missing_visual: { message: '镜头缺少关键帧和视频。', suggestion: '在镜头详情中生成或绑定关键帧或视频。' },
+  qc_shot_missing_audio: { message: '镜头尚未关联音轨。', suggestion: '添加配音、音乐或音效，或在混音前确认环境底声。' },
+  qc_shot_lipsync_risk: { message: '含对白的镜头超过 8 秒，口型可能不同步。', suggestion: '拆分对白或缩短镜头后复查口型。' },
+  qc_cas_blob_missing: { message: '找不到镜头引用的媒体文件。', suggestion: '重新同步工作区，或在镜头详情中重新绑定文件。' },
+  qc_media_ok: { message: '所有在用镜头的画面和声音素材均已就绪。' },
+  qc_asset_axis_blocked: { message: '资产未通过四轴就绪检查。', suggestion: '在资产库核对准入、冻结、验收和可用状态。' },
+  qc_assets_ok: { message: '资产四轴检查未发现阻塞项。' },
+  qc_shot_unapproved: { message: '镜头仍是草稿，尚未通过审片。', suggestion: '在镜头详情或批量审片中确认通过或锁定。' },
+  qc_shot_needs_revision: { message: '镜头需要返修。', suggestion: '按导演意见修改，再提交审片。' },
+  qc_reviews_ok: { message: '所有在用镜头均已通过审片检查。' },
+  qc_missing_compliance_disclosure: { message: '尚未填写 AI 生成内容声明。', suggestion: '发布前在「片场连续性圣经」中补充声明。' },
+  qc_compliance_ok: { message: '已填写 AI 生成内容声明。' },
+  qc_empty_episode: { message: '当前剪辑没有在用镜头。', suggestion: '恢复已移出的镜头，或同步分镜表。' },
+  qc_episode_duration_range: { message: '整集时长超出 5 至 300 秒的交付范围。', suggestion: '调整镜头时长，并核对是否漏剪了场次。' },
+}
+
+function localizeQcFinding(finding: QcFinding, lang: string): QcFindingText {
+  return lang === 'zh' ? qcFindingsZh[finding.code] ?? finding : finding
+}
+
 export function DramaIcon({ size = 16, active = false }: { size?: number; active?: boolean }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true" data-active={active ? 'true' : 'false'}>
@@ -566,7 +593,7 @@ export function DramaMainPage({
   const [cutBusy, setCutBusy] = useState(false)
   const [qcReport, setQcReport] = useState<EpisodeQcReportV1 | null>(null)
   const [qcLoading, setQcLoading] = useState(false)
-  const [qcExpanded, setQcExpanded] = useState(true)
+  const [qcExpanded, setQcExpanded] = useState(false)
   const [projectId, setProjectId] = useState<string | undefined>(undefined)
   const pendingFocus = usePendingFocusRef()
 
@@ -1292,6 +1319,7 @@ export function DramaMainPage({
       {qcExpanded && qcReport.findings.length > 0 ? (
         <div className="dr-qc-findings mw-stack" data-gap="xs">
           {qcReport.findings.map((finding, idx) => {
+            const { message, suggestion } = localizeQcFinding(finding, lang)
             const tone = finding.severity === 'blocker' ? 'bad' : finding.severity === 'warning' ? 'warn' : 'ok'
             if (finding.shotRef) {
               return (
@@ -1302,13 +1330,13 @@ export function DramaMainPage({
                   data-gap="xs"
                   data-severity={finding.severity}
                   data-qc-finding-shot={finding.shotRef}
-                  title={finding.suggestion ?? finding.message}
+                  title={suggestion ?? message}
                   onClick={() => setSelectedShotRef(finding.shotRef!)}
                 >
                   <ToneDot tone={tone} />
                   <span className="mw-dsh-code">{finding.shotRef}</span>
-                  <span>{finding.message}</span>
-                  {finding.suggestion ? <span className="mw-dsh-muted">· {finding.suggestion}</span> : null}
+                  <span>{message}</span>
+                  {suggestion ? <span className="mw-dsh-muted">· {suggestion}</span> : null}
                 </button>
               )
             }
@@ -1320,8 +1348,8 @@ export function DramaMainPage({
                 data-severity={finding.severity}
               >
                 <ToneDot tone={tone} />
-                <span>{finding.message}</span>
-                {finding.suggestion ? <span className="mw-dsh-muted">· {finding.suggestion}</span> : null}
+                <span>{message}</span>
+                {suggestion ? <span className="mw-dsh-muted">· {suggestion}</span> : null}
               </div>
             )
           })}

@@ -13,7 +13,12 @@ import {
   Segmented,
   StatusTag,
   WorkspaceShell,
+  buildStagedAgentItems,
+  buildStudioDeepLink,
+  copyAgentLinks,
   getSharedMuweaveRpcClient,
+  stageAgentRefsToFloatingAgent,
+  validateStudioBaseUrl,
   consumePendingFocusRef,
   navigateToTheaterRoom,
   openGeneration,
@@ -34,8 +39,6 @@ import {
   type MuweaveTranslator,
   type OwnerReadinessState,
 } from '@yeisme/dsh-muweave-core/client'
-import { buildStagedAgentItems, copyAgentLinks, SpatialCanvas, stageAgentRefsToFloatingAgent, type SpatialBindDropTarget, type SpatialCanvasItem, type SpatialHeroDetailContext, type SpatialLayoutMode } from '@yeisme/dsh-muweave-core/client/spatial'
-import { SPATIAL_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/spatial.css'
 import { WORKBENCH_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/workbench.css'
 import { GUIDED_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/guided.css'
 import { CHARTS_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/charts.css'
@@ -68,10 +71,10 @@ export const WORKBENCH_COMPANION_ID = 'muweave-workbench/companion'
 export const WORKBENCH_LOCALE_NS = 'muweaveWorkbench'
 
 const zh = {
-  panelTitle: '幕织原件总览',
+  panelTitle: '幕织元件总览',
   roomTitle: '做剧总览',
-  companionTitle: '原件',
-  tabOverview: '原件总览',
+  companionTitle: '元件',
+  tabOverview: '元件总览',
   tabBindWizard: '绑定引用',
   filterTitle: '按领域筛选',
   metricTotal: '元件总数',
@@ -99,9 +102,9 @@ const zh = {
   ownerReadinessTitle: '上游工具连接状态',
   heroEyebrow: '幕织 · 片场总览',
   heroTitle: '今天的片场',
-  heroLede: '{total} 个原件{thumb}里，{stale} 个基线过期，{pending} 个还在等你处理。',
+  heroLede: '{total} 个元件中，{stale} 个基线过期，{pending} 项待处理。',
   nextStep: '下一步',
-  nextStepAllClear: '所有原件都已就绪，可以继续推进下一场。',
+  nextStepAllClear: '所有元件都已就绪，可以继续推进下一场。',
   openElement: '查看详情',
   viewLabel: '总览视图',
   viewByStage: '按阶段',
@@ -132,8 +135,13 @@ const zh = {
   agentLinkFallback: '剪贴板不可用，请手动复制下方 Agent 链接',
   agentLinkBlocked: '脱敏守卫已拦截复制',
   locateOnCanvas: '在画布中定位',
-  spatialWallToggle: '空间墙视图',
-  spatialWallMasonry: '返回卡片流',
+  openCanvas: '在创作画布打开',
+  goCapabilities: '本地 Go 核能力',
+  goConnected: 'Go 核已连接 · 11 个 MCP 工具就绪',
+  openStudio: '打开 Studio',
+  toolsNeedApproval: '先在「需要你批准」里选一项。',
+  noPaidEngines: '尚未安装或启用外部付费引擎；可在左侧「项目绑定」继续。',
+  noPaidEnginesWithGo: '尚未安装或启用外部付费引擎；可在左侧「项目绑定」继续，或直接使用已连接的本地 Go 核。',
   stagedToAgent: '已注入悬浮 Agent',
   alreadyStagedToAgent: '该引用已在悬浮 Agent 待发列表中',
 }
@@ -170,7 +178,7 @@ const en: Record<keyof typeof zh, string> = {
   ownerReadinessTitle: 'Upstream Owner Readiness',
   heroEyebrow: 'MuWeave · On set',
   heroTitle: 'The set today',
-  heroLede: 'Of {total} elements{thumb}, {stale} have a stale baseline and {pending} still wait for you.',
+  heroLede: 'Of {total} elements, {stale} have a stale baseline and {pending} need attention.',
   nextStep: 'Next step',
   nextStepAllClear: 'Every element is ready; move on to the next scene.',
   openElement: 'Inspect',
@@ -203,11 +211,18 @@ const en: Record<keyof typeof zh, string> = {
   agentLinkFallback: 'Clipboard unavailable — copy the agent link below',
   agentLinkBlocked: 'Redaction guard blocked copy',
   locateOnCanvas: 'Locate on Canvas',
-  spatialWallToggle: 'Spatial Wall',
-  spatialWallMasonry: 'Back to Masonry',
+  openCanvas: 'Open in Canvas',
+  goCapabilities: 'Local Go kernel',
+  goConnected: 'Go kernel connected · 11 MCP tools ready',
+  openStudio: 'Open Studio',
+  toolsNeedApproval: 'Choose a tool under “Needs your approval”.',
+  noPaidEngines: 'No external paid engines are installed or enabled. Continue in Project Binding.',
+  noPaidEnginesWithGo: 'No external paid engines are installed or enabled. Continue in Project Binding or use the connected local Go kernel.',
   stagedToAgent: 'Staged to Floating Agent',
   alreadyStagedToAgent: 'Already staged in Floating Agent',
 }
+
+type GoKernelStatus = { available: boolean; studioBaseUrl?: string }
 
 const VALID_SHA256_RE = /^(?:sha256:)?[0-9a-f]{12,64}$/i
 
@@ -295,10 +310,9 @@ export function WorkbenchMainPage({
   const [groupBy, setGroupBy] = useState<'none' | ElementGroupBy>('none')
   const lang = coreT('langCode')
   const covers = useProjectCovers(rpc, 3)
-  /** Optional spatial wall toggle inside Overview `all` mode (masonry remains default). */
-  const [spatialWallOpen, setSpatialWallOpen] = useState(false)
-  const [spatialMode, setSpatialMode] = useState<SpatialLayoutMode>('infinite')
-  const [spatialSelectedIds, setSpatialSelectedIds] = useState<ReadonlySet<string>>(() => new Set())
+  const toolCatalog = useToolCatalog(rpc)
+  const [goKernel, setGoKernel] = useState<GoKernelStatus>()
+  const closureRequest = useRef<AbortController | null>(null)
   const [copyFallbackText, setCopyFallbackText] = useState<string | null>(null)
   const [checkup, setCheckup] = useState<{ loading: boolean; top: Array<{ rule: string; count: number }> }>({ loading: false, top: [] })
   const [activeTabId, setActiveTabId] = useState<string>('guide')
@@ -355,6 +369,20 @@ export function WorkbenchMainPage({
       cancelled = true
     }
   }, [rpc])
+
+  const loadGoKernel = useCallback(async () => {
+    closureRequest.current?.abort()
+    const controller = new AbortController()
+    closureRequest.current = controller
+    const result = await rpc.call<GoKernelStatus>('closure.status', {}, controller.signal).catch(() => undefined)
+    if (controller.signal.aborted) return
+    setGoKernel(result?.ok && result.data?.available ? { available: true, studioBaseUrl: result.data.studioBaseUrl } : undefined)
+  }, [rpc])
+
+  useEffect(() => {
+    void loadGoKernel()
+    return () => closureRequest.current?.abort()
+  }, [loadGoKernel])
 
   useEffect(() => {
     void loadList()
@@ -480,6 +508,10 @@ export function WorkbenchMainPage({
     navigateToTheaterRoom(targetRoom)
   }, [])
 
+  const refreshWorkbench = async () => {
+    await Promise.all([loadList(), toolCatalog.reload(), loadGoKernel()])
+  }
+
   const handleBindSubmit = async () => {
     if (!bindRef.trim()) return
     const bindRes = await rpc.call('bundle.bind', { target: bindTarget, ref: bindRef.trim() })
@@ -490,7 +522,7 @@ export function WorkbenchMainPage({
     await rpc.call('bundle.sync', {})
     setBindRef('')
     setNotice({ tone: 'ok', text: t('boundReceipt').replace('{target}', bindTarget) })
-    await loadList()
+    await refreshWorkbench()
   }
 
   /** The empty stage's 「去同步」: the same bundle.sync the toolbar runs, with failures surfaced, not thrown. */
@@ -501,7 +533,7 @@ export function WorkbenchMainPage({
         setNotice({ tone: 'bad', text: res?.error?.message ?? t('syncFailed') })
         return
       }
-      await loadList()
+      await refreshWorkbench()
     } catch (err) {
       setNotice({ tone: 'bad', text: err instanceof Error ? err.message : String(err) })
     }
@@ -668,128 +700,6 @@ export function WorkbenchMainPage({
     </section>
   )
 
-  const spatialItems = useMemo<SpatialCanvasItem<MuweaveElementSummaryV1>[]>(
-    () =>
-      elements.map((el) => {
-        const firstMedia = el.mediaBlobs?.[0]
-        const aspectRatio =
-          firstMedia?.aspectRatio ??
-          (firstMedia?.width && firstMedia?.height ? firstMedia.width / firstMedia.height : 0.75)
-        return {
-          id: el.elementId,
-          title: el.title,
-          subtitle: `${el.sourceOwner} · ${el.kind}`,
-          aspectRatio,
-          ...(firstMedia?.blobDigest ? { sha256: firstMedia.blobDigest } : {}),
-          ...(firstMedia?.mimeType ? { mimeType: firstMedia.mimeType } : {}),
-          ...(firstMedia?.dominantTone ? { dominantTone: firstMedia.dominantTone } : {}),
-          badgeTone: el.stale ? 'warn' : statusTone(el.status),
-          badgeLabel: el.stale ? statusLabel('stale', lang) : statusLabel(el.status, lang),
-          agentRef: elementToAgentRef(el),
-          data: el,
-        }
-      }),
-    [elements, lang],
-  )
-
-  const spatialDropTargets = useMemo<SpatialBindDropTarget[]>(
-    () => [
-      {
-        id: 'workbench-agent-stage',
-        group: 'agent',
-        label: coreT('insertRefChip'),
-        subtitle: isEn ? 'Stage selected elements' : '注入所选元件引用',
-      },
-    ],
-    [coreT, isEn],
-  )
-
-  const renderSpatialHeroDetail = (
-    item: SpatialCanvasItem<MuweaveElementSummaryV1>,
-    ctx: SpatialHeroDetailContext,
-  ) => {
-    const el = item.data
-    const targetRoom = targetCanvasRoomForElement(el)
-    return (
-      <div className="mw-stack" data-gap="md" data-workbench-hero-element={el.elementId}>
-        <div className="mw-spread">
-          <div className="mw-row" data-gap="xs">
-            <span className="mw-chip">{el.sourceOwner}</span>
-            <span className="mw-chip" data-mono="true">
-              {el.kind}
-            </span>
-          </div>
-          <StatusTag status={el.stale ? 'stale' : el.status} lang={lang} />
-        </div>
-        <p className="mw-dsh-code mw-dsh-muted">{el.sourceRef}</p>
-        <div className="mw-row" data-gap="xs">
-          <button
-            type="button"
-            className="mw-dsh-btn"
-            data-size="sm"
-            data-hero-action="copy-agent-link"
-            onClick={() => void ctx.copyAgentLink('structured')}
-          >
-            <Icon name="copy" />
-            <span>{resolveWbText(t, 'copyAgentLink', '复制 Agent 链接', 'Copy link for agents', isEn)}</span>
-          </button>
-          <button
-            type="button"
-            className="mw-dsh-btn"
-            data-variant="ghost"
-            data-size="sm"
-            data-hero-action="copy-uri-only"
-            onClick={() => void ctx.copyAgentLink('uri_only')}
-          >
-            <Icon name="link" />
-            <span>{resolveWbText(t, 'copyAgentUriOnly', '仅复制 URI', 'URI only', isEn)}</span>
-          </button>
-          <button
-            type="button"
-            className="mw-dsh-btn"
-            data-variant="ghost"
-            data-size="sm"
-            data-hero-action="stage-agent"
-            onClick={() => ctx.stageToAgent()}
-          >
-            <Icon name="at" />
-            <span>{coreT('insertRefChip')}</span>
-          </button>
-        </div>
-        <div className="mw-row" data-gap="xs">
-          <button
-            type="button"
-            className="mw-dsh-btn"
-            data-variant="quiet"
-            data-size="sm"
-            onClick={() => {
-              setSelectedId(el.elementId)
-              ctx.close()
-            }}
-          >
-            {t('openElement')}
-          </button>
-          {targetRoom ? (
-            <button
-              type="button"
-              className="mw-dsh-btn"
-              data-variant="quiet"
-              data-size="sm"
-              data-workbench-locate-canvas={targetRoom}
-              onClick={() => {
-                handleLocateOnCanvas(el)
-                ctx.close()
-              }}
-            >
-              <Icon name="external" />
-              <span>{resolveWbText(t, 'locateOnCanvas', '在画布中定位', 'Locate on Canvas', isEn)}</span>
-            </button>
-          ) : null}
-        </div>
-      </div>
-    )
-  }
-
   const renderOverview = () =>
     elements.length === 0 && domainFilter === 'all' ? (
       <div className="mw-stage-overview" data-muweave-overview-mode="onboarding">
@@ -821,71 +731,36 @@ export function WorkbenchMainPage({
             className="mw-dsh-btn"
             data-variant="ghost"
             data-size="sm"
-            data-workbench-spatial-toggle="true"
-            aria-pressed={spatialWallOpen}
-            onClick={() => setSpatialWallOpen((v) => !v)}
+            data-workbench-open-canvas="true"
+            onClick={() => navigateToTheaterRoom('muweave-canvas')}
           >
             <Icon name="theater" />
-            <span>
-              {spatialWallOpen
-                ? resolveWbText(t, 'spatialWallMasonry', '返回卡片流', 'Back to Masonry', isEn)
-                : resolveWbText(t, 'spatialWallToggle', '空间墙视图', 'Spatial Wall', isEn)}
-            </span>
+            <span>{t('openCanvas')}</span>
           </button>
         </div>
-        {spatialWallOpen ? (
-          <div className="mw-stack" data-gap="sm" data-workbench-spatial-wall="true">
-            <SpatialCanvas
-              items={spatialItems}
-              rpc={rpc}
-              t={coreT}
-              storageKey="muweave.spatial.workbench.v1"
-              mode={spatialMode}
-              onModeChange={setSpatialMode}
-              selectedIds={spatialSelectedIds}
-              onSelectionChange={(next) => {
-                setSpatialSelectedIds(next)
-                const first = Array.from(next)[0]
-                if (first) setSelectedId(first)
-              }}
-              projectId={activeProject?.id}
-              dropTargets={spatialDropTargets}
-              renderCardOverlay={(item) => (
-                <div className="mw-spread" data-workbench-spatial-card={item.data.elementId}>
-                  <span className="mw-chip">{item.data.sourceOwner}</span>
-                  <StatusTag status={item.data.stale ? 'stale' : item.data.status} lang={lang} />
-                </div>
-              )}
-              renderHeroDetail={renderSpatialHeroDetail}
-            />
-          </div>
+        <div className="mw-group-bar" data-element-group-bar="true">{groupToggle}</div>
+        {groupBy === 'none' || elements.length === 0 ? (
+          renderElementCards(elements, nextStepCard)
         ) : (
-          <>
-            <div className="mw-group-bar" data-element-group-bar="true">{groupToggle}</div>
-            {groupBy === 'none' || elements.length === 0 ? (
-              renderElementCards(elements, nextStepCard)
-            ) : (
-              // Re-keyed per dimension so the regrouped list fades in once.
-              <div key={groupBy} className="mw-group-list" data-element-group-by={groupBy}>
-                {groupElements(elements, groupBy).map((group) => (
-                  <section key={group.key} className="mw-group" data-element-group={group.key}>
-                    <header className="mw-group-head">
-                      <span className="mw-eyebrow">{groupTitle(group.key, group.label)}</span>
-                      <span className="mw-group-count">{group.rows.length}</span>
-                    </header>
-                    {renderElementCards(group.rows)}
-                  </section>
-                ))}
-              </div>
-            )}
-          </>
+          // Re-keyed per dimension so the regrouped list fades in once.
+          <div key={groupBy} className="mw-group-list" data-element-group-by={groupBy}>
+            {groupElements(elements, groupBy).map((group) => (
+              <section key={group.key} className="mw-group" data-element-group={group.key}>
+                <header className="mw-group-head">
+                  <span className="mw-eyebrow">{groupTitle(group.key, group.label)}</span>
+                  <span className="mw-group-count">{group.rows.length}</span>
+                </header>
+                {renderElementCards(group.rows)}
+              </section>
+            ))}
+          </div>
         )}
       </div>
     )
 
   const renderDiagnosis = () => (
     <section className="mw-stack" data-muweave-diagnosis="true">
-      <SectionHead title="原件体检" meta="guided.checkup · Top 3" />
+      <SectionHead title="元件体检" meta="guided.checkup · Top 3" />
       <button type="button" className="mw-dsh-btn" data-variant="quiet" disabled={checkup.loading} onClick={() => {
         setCheckup((current) => ({ ...current, loading: true }))
         void rpc.call<{ top?: Array<{ rule?: string; count?: number }> }>('guided.checkup', {}).then((result) => {
@@ -899,12 +774,10 @@ export function WorkbenchMainPage({
   const staleCount = elements.filter((e) => e.stale).length
   const pendingItems = elements.filter((e) => e.stale || statusTone(e.status) !== 'ok')
   const nextItem = pendingItems[0]
-  const [ledeBefore, ledeAfter] = t('heroLede')
+  const heroLede = t('heroLede')
     .replace('{total}', String(elements.length))
     .replace('{stale}', String(staleCount))
     .replace('{pending}', String(pendingItems.length))
-    .split('{thumb}')
-  const firstCover = covers?.[0]
   const nextStepCard = (
     <NoteCard ink eyebrow={t('nextStep')} title={nextItem?.title} data-muweave-next-step="true">
       {nextItem ? (
@@ -956,7 +829,6 @@ export function WorkbenchMainPage({
     </div>
   )
 
-  const toolCatalog = useToolCatalog(rpc)
   const runTool = (entry: ToolCatalogEntry) => {
     const intent = toolCatalogIntent(entry)
     if (intent.kind === 'blocked') return
@@ -989,8 +861,30 @@ export function WorkbenchMainPage({
     )
   }
   const toolGroups = toolCatalog.groups
+  const studioBaseUrl = goKernel?.available ? validateStudioBaseUrl(goKernel.studioBaseUrl) : undefined
+  const studioUrl = studioBaseUrl && buildStudioDeepLink({ baseUrl: studioBaseUrl, app: 'home' })
+  const noEnginesHint = goKernel?.available ? t('noPaidEnginesWithGo') : t('noPaidEngines')
   const toolCatalogPanel = (
     <div className="mw-stack" data-muweave-tool-catalog="true" data-gap="sm">
+      {goKernel?.available && (
+        <section className="mw-stack" data-gap="xs" aria-label={t('goCapabilities')}>
+          <h4 className="mw-eyebrow">{t('goCapabilities')}</h4>
+          <div className="mw-tool-catalog-row">
+            <StatusTag status="ready" lang={lang} label={t('goConnected')} />
+            {studioUrl && (
+              <button
+                type="button"
+                className="mw-dsh-btn"
+                data-variant="quiet"
+                data-size="sm"
+                onClick={() => window.open(studioUrl, '_blank', 'noopener,noreferrer')}
+              >
+                {t('openStudio')}
+              </button>
+            )}
+          </div>
+        </section>
+      )}
       <span className="mw-eyebrow">{coreT('catalogTitle')}</span>
       <p className="mw-dsh-muted">
         {coreT('catalogSummary')
@@ -1006,15 +900,11 @@ export function WorkbenchMainPage({
         ] as const
       ).map(([group, rows]) =>
         rows.length === 0 ? (
-          group === 'ready' ? (
-            // An empty "ready" group is normal when every installed owner capability is paid:
-            // say so, otherwise the panel reads as broken.
+          group === 'ready' && toolCatalog.catalog ? (
             <section key={group} className="mw-stack" data-gap="xs" data-tool-group={group}>
               <h4 className="mw-eyebrow">{coreT('catalogReady')}</h4>
               <p className="mw-dsh-muted" data-tool-empty-hint="ready">
-                {lang === 'en'
-                  ? 'Every installed owner capability needs approval; start from the approval group.'
-                  : '当前安装的 owner 能力都需要审批；先在「需要你批准」里选一项。'}
+                {toolGroups.needsApproval.length > 0 ? t('toolsNeedApproval') : noEnginesHint}
               </p>
             </section>
           ) : null
@@ -1138,7 +1028,7 @@ export function WorkbenchMainPage({
         rpc={rpc}
         t={coreT}
         rightInspector={rightInspector}
-        onSyncRequested={loadList}
+        onSyncRequested={refreshWorkbench}
         notice={notice}
         onDismissNotice={() => setNotice(null)}
         leftTree={leftTree}
@@ -1148,7 +1038,8 @@ export function WorkbenchMainPage({
             {projectNotice}
             {copyFallbackText ? (
               <div
-                className="mw-sc-copy-feedback"
+                className="mw-dsh-card mw-stack"
+                data-gap="sm"
                 data-copy-kind="fallback"
                 data-workbench-copy-fallback="true"
                 role="dialog"
@@ -1173,7 +1064,7 @@ export function WorkbenchMainPage({
                 </div>
                 <textarea
                   ref={fallbackCopyRef}
-                  className="mw-sc-copy-textarea"
+                  className="mw-input mw-dsh-code"
                   readOnly
                   rows={3}
                   value={copyFallbackText}
@@ -1188,13 +1079,7 @@ export function WorkbenchMainPage({
           <RoomHero
             eyebrow={t('heroEyebrow')}
             title={t('heroTitle')}
-            lede={
-              <>
-                {ledeBefore}
-                {firstCover ? <img className="mw-inline-thumb" src={firstCover.url} alt="" /> : null}
-                {ledeAfter}
-              </>
-            }
+            lede={heroLede}
             stats={[
               { icon: 'inbox', value: elements.length, label: t('metricTotal') },
               { icon: 'warn', value: staleCount, label: t('metricStale') },
@@ -1265,7 +1150,7 @@ export function apply(ctx: DshClientContextLike): void {
     },
     MainComponent: WorkbenchMainPage,
     CompanionComponent: WorkbenchCompanionPane,
-    styleChunks: [SPATIAL_CSS_CHUNK, WORKBENCH_CSS_CHUNK, GUIDED_CSS_CHUNK, CHARTS_CSS_CHUNK],
+    styleChunks: [WORKBENCH_CSS_CHUNK, GUIDED_CSS_CHUNK, CHARTS_CSS_CHUNK],
     sessionView: { id: 'muweave-workbench', order: 20, label: () => tFn()('roomTitle'), mode: 'main' },
   })
   let sessions = typeof ctx.inject === 'function' ? undefined : ctx.sessions
