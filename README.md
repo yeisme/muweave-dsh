@@ -17,7 +17,8 @@
 | 连续性、质检与交付 | **片场连续性圣经**（`project.bible.*`）+ **5 维自动交付质检闸**（`drama.qc.report`）+ **离线甲方审片包 HTML**（零 CDN）与安全反馈回导（默认保护已锁定镜头）+ **FCPXML 1.10 / 剪映草稿 / CMX 3600 EDL / Cut Manifest / CSV / SRT / WebVTT** + `--bundle-dir` 便携媒体包 |
 | Agent 控制面与编排 | **v12 Agent Control Plane**：P3 可靠编排（`bot.upsert` / `bot.circuit` 3 次熔断 / `task.reconcile` 零自动重试 / `task.handoff` / `inbox.list` / 委派子树预算与级联取消）+ `agent.snapshot`（`@1..@N`）与 `agent.batch_query`（≤8 只读批量）+ 3 层记忆（`memory.*`）与用户确认经验（`learnings.*`）+ 剧场 **`NeedsYouPill` / `⌘⇧A` `AgentControlDrawer`** + `FloatingAgent` 目标 Bot 切换与 `@mem:` + Kit **Playbook Apps v2** 与「记忆与经验」台 + 可选回环 **`dsh-fleet` Bridge**（`DSH_FLEET_BRIDGE=1`） |
 | 引擎生态与能力网关 | 内置 **Custom Engine Bridge**（OpenAI / ComfyUI / CLI Wrapper，零明文密钥 + SSRF/HTTPS 围栏）+ 可选零费用 `MUWEAVE_LOCAL_PREVIEW_ADAPTER=1` + `muweave doctor --capabilities` |
-| 验证与跨平台 E2E | `pnpm typecheck`、`pnpm test`（覆盖宿主 RPC、Bundle、CLI、MCP、6 插件样式静态门禁与全房间 UI）、`pnpm build`、`pnpm pack:plugins`（6 `.tgz`）与 **macOS + Linux 双平台真机 Playwright E2E**（产出 6 文件脱敏证据包） |
+| 验证与跨平台 E2E | `pnpm verify:all`（串联 `typecheck`、`check:gates` AST/CSS/RPC/MCP 静态门禁、`test`、`build`、`pack:plugins` 6 `.tgz`）与 **macOS + Linux 双平台真机 Playwright E2E** + `3082` 实机冒烟（产出 6 文件脱敏证据包） |
+| Kit 预设与运行时技能 | `muweave-creator` PTC 预设内置 **7 个运行时技能**（含 v13.2 新增 `muweave-go-closure-studio`）与原生 `tool.call.toolview` 卡片 |
 
 Phase 2 收敛为统一资产入口。资产库承接视觉候选、空间墙、母版与连续性圣经，Workbench 以 `GuidedDock`、`HeroScaffold`、6 个里程碑与 **Phase 4 决策图表台（「决策图表」，`C1`–`C8` 轻量 SVG 图表、`charts.projection` RPC、客户端像素色调测量与 `Chart-to-Agent` 定位/`@` 暂存）**推进生产；v12 在此基础上补齐 **P3 Agent 控制面、只读语义快照/批量查询、3 层记忆与经验、Playbook Apps v2 与 `NeedsYouPill` / `⌘⇧A` 控制抽屉**。MCP 暴露 **27 个脱敏工具**、**`muweave://chart/{chartId}` 动态资源模板**与 **16 个静态资源**，旧 `@yeisme/dsh-muweave-eikona` 已退役并统一为 `@yeisme/dsh-muweave-assets`。
 
@@ -50,11 +51,15 @@ Phase 2 已收敛创作入口。旧 room 与 stage tab 只在迁移表中保留�
 ```bash
 pnpm install
 pnpm typecheck
+pnpm check:gates                    # UI / RPC / MCP / 文档静态门禁
 pnpm build                          # 构建 core、CLI、MCP 与 6 个插件
 pnpm test
-pnpm pack:plugins                   # 产出 .work/*.tgz
+pnpm pack:plugins                   # 产出 .work/*.tgz 并校验 bundle-budget
+pnpm verify:all                     # 串联 typecheck -> check:gates -> test -> build -> pack:plugins
 pnpm test:integration               # macOS / Linux 真机 E2E + 6 文件脱敏证据包
 ```
+
+> 多人 / 多 Agent 并行开发严格遵循 [`docs/architecture/dev-workflow-and-gates.md`](./docs/architecture/dev-workflow-and-gates.md) 中的 Herdr Git worktree + 文件租约 + 6 项质量门禁（可配合 `node scripts/dev-chain.mjs`）。
 
 安装至隔离 DSH profile（不要直接覆盖日常 `~/.dsh/profiles/web`）：
 
@@ -149,9 +154,12 @@ MUWEAVE_MCP_TOKEN="<your-mcp-token>" \
 
 ## 设计文档与变更记录
 
-- 设计文档索引：[`docs/design/README.md`](./docs/design/README.md)
+- 文档总索引：[`docs/README.md`](./docs/README.md) · 设计文档索引：[`docs/design/README.md`](./docs/design/README.md)
+- Go 内核与 Studio v12 桥接：[`docs/architecture/go-kernel-and-studio-bridge-v13.md`](./docs/architecture/go-kernel-and-studio-bridge-v13.md)
+- Skills 与 Agent 工作流：[`docs/architecture/skills-and-agent-workflows.md`](./docs/architecture/skills-and-agent-workflows.md)
+- 并行开发 SOP 与门禁：[`docs/architecture/dev-workflow-and-gates.md`](./docs/architecture/dev-workflow-and-gates.md)
 - 引擎与能力契约：[`docs/INTEGRATIONS.md`](./docs/INTEGRATIONS.md)
-- 跨端复用边界：[`docs/architecture/`](./docs/architecture/)
+- 跨端复用边界：[`docs/architecture/muweave-bundle-and-dsh-surfaces.md`](./docs/architecture/muweave-bundle-and-dsh-surfaces.md)
 - 版本演进记录：[`CHANGELOG.md`](./CHANGELOG.md)
 
 ## License

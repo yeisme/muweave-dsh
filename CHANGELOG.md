@@ -2,6 +2,20 @@
 
 All notable milestones of the MuWeave DSH Creator Plugin Suite & `.muweave/` workspace bundle are documented here.
 
+## v13.2 — UI Craft Polish, 88 KB Bundle Slimming, Architecture/Skills Docs & Automated Quality Gates (2026-12-02)
+
+- **Shell, Control Drawer & Floating Agent Polish (`dsh-muweave-core` / `dsh-muweave-kit`)**:
+  - Anchored `AgentControlDrawer` cleanly to the right edge (`flex-direction: row`, `z-index: var(--mw-z-portal)` on `.mw-dsh-root.mw-ac-drawer-portal`), prioritized `circuit_open` triage, localized inbox labels/summaries, and enriched `projectMatch` mismatch notices with workspace ID & project title.
+  - Stabilized `.mw-dsh-topbar` (`flex-shrink: 0`), horizontal tablist scrolling, and bottom stage padding (`7.5rem`) so desktop `FloatingAgentOverlay` never obscures room controls; narrow viewports (`<= 900px`) auto-collapse `FloatingAgent` to `pill` on mount.
+  - Removed duplicate close button (`× ×`) on staged chips in `FloatingAgentOverlay`, added readable bot labels, `data-fa-go-session-select="true"` Go session selector, SSE/poll live status indicator, and clickable Studio `#/app/<id>` / `#/agent` `safe_refs` across `FloatingAgentOverlay` and `InternalTraceCard`.
+- **Room Localization & Bundle Slimming (`assets` / `canvas` / `workbench` / `schedule` / `drama` / `kit`)**:
+  - Removed duplicated `SpatialCanvas` + `SPATIAL_CSS_CHUNK` from `dsh-muweave-workbench` (replaced with 1-click navigation to `muweave-canvas`), shrinking `workbench` from `644,156 B` to `555,386 B` (`v13_2_polish` budget gate) and adding a live `本地 Go 核能力` status card plus accurate all-ready empty hint.
+  - Localized `Asset Vault` (single top segment bar hiding duplicate `.mw-dsh-tablist`, 8 triage slices, View popover with `data-mw-view-trigger="true"`, bounded dark-mode cards/selects), `Canvas` (`聚类方式`, compact `renderWallSummary` non-image cards), `Schedule` (single month bar + localized backlog statuses), `Drama` (`qcExpanded` collapsed by default + `localizeQcFinding`), and dedicated `Kit` hero lede.
+- **Architecture Docs, 7th Runtime Skill & Automated Quality Gates**:
+  - Added 7th scoped runtime skill `muweave-go-closure-studio` in `dsh-muweave-kit`.
+  - Upgraded `AGENTS.md`, `docs/INTEGRATIONS.md`, `docs/README.md`, `docs/design/README.md`, and created `docs/architecture/go-kernel-and-studio-bridge-v13.md`, `docs/architecture/skills-and-agent-workflows.md`, and `docs/architecture/dev-workflow-and-gates.md`.
+  - Added `scripts/check-ui-gates.mjs` (`pnpm check:gates`), `pnpm verify:all` (`typecheck` -> `check:gates` -> `test` -> `build` -> `pack:plugins`), `scripts/dev-chain.mjs` Herdr helper, and `tests/ui-gates.test.ts` AST/CSS/RPC/MCP/doc gate assertions.
+
 ## v13 / v13.1 — Local Go Kernel Bridge, 11 MCP Tools, Dual Hard Gates & Studio v12 Deep Links (2026-12-01)
 
 - **Local Go Kernel Bridge (`@yeisme/dsh-muweave-core/go-kernel`)**:

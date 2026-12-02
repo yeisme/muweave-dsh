@@ -71,4 +71,9 @@ describe('v13.2 UI gates on an isolated worktree fixture', () => {
     expect(result.ok).toBe(false)
     for (const file of [assets, ...docs]) expect(result.violations).toContainEqual(expect.stringContaining(file))
   })
+
+  it('passes against the live repository root', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..')
+    expect(runUiGates(repoRoot)).toEqual({ ok: true, violations: [] })
+  })
 })

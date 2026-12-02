@@ -189,9 +189,9 @@ async function assertAssetVault(page) {
   }
   const viewPopover = root.locator('[data-mw-view-popover="true"]').first()
   await viewPopover.waitFor({ state: 'visible', timeout: 5_000 })
-  await viewPopover.getByRole('button', { name: 'View' }).click()
+  await viewPopover.locator('[data-mw-view-trigger="true"]').click()
   await viewPopover.locator('[role="dialog"]').waitFor({ state: 'visible', timeout: 5_000 })
-  await viewPopover.getByRole('button', { name: 'View' }).click()
+  await viewPopover.locator('[data-mw-view-trigger="true"]').click()
   await root.locator('[data-mw-vault-segment="candidates"]').click()
   const embeddedGallery = root.locator('[data-mw-embedded-gallery="true"]').first()
   await embeddedGallery.waitFor({ state: 'visible', timeout: 10_000 })
@@ -227,6 +227,11 @@ async function assertAgentControlDrawer(page) {
   await pill.click()
   const drawer = page.locator('[data-muweave-agent-control-drawer="true"]').first()
   await drawer.waitFor({ state: 'visible', timeout: 10_000 })
+  const box = await drawer.boundingBox()
+  const vp = page.viewportSize()
+  if (!box || !vp || box.x + box.width < vp.width - 8 || box.x < vp.width * 0.4) {
+    throw new Error(`AgentControlDrawer is not anchored to the right edge: box=${JSON.stringify(box)}, viewport=${JSON.stringify(vp)}`)
+  }
   await drawer.locator('[data-ac-go-status]').first().waitFor({ state: 'visible', timeout: 10_000 })
   if (await drawer.locator('[data-ac-go-status="ready"]').count()) {
     for (const app of ['analysis', 'script', 'breakdown', 'canvas', 'storyboard']) {

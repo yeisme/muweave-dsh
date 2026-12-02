@@ -1,6 +1,6 @@
 {
   "unit": "bytes",
-  "active": "go_kernel_v13",
+  "active": "v13_2_polish",
   "baseline_10": {
     "measuredMaxPluginBytes": 559406,
     "measuredTotalBytes": 4182737,
@@ -40,5 +40,11 @@
     "measuredTotalBytes": 2895397,
     "maxPluginBytes": 650955,
     "maxTotalBytes": 3040167
+  },
+  "v13_2_polish": {
+    "measuredMaxPluginBytes": 555386,
+    "measuredTotalBytes": 2840123,
+    "maxPluginBytes": 583156,
+    "maxTotalBytes": 2982130
   }
 }

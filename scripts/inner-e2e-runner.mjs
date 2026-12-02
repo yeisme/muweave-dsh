@@ -843,6 +843,11 @@ try {
       await needsYouPill.click()
       const acDrawer = page.locator('[data-muweave-agent-control-drawer="true"]').first()
       await acDrawer.waitFor({ state: 'visible', timeout: 5_000 })
+      const drawerBox = await acDrawer.boundingBox()
+      const drawerVp = page.viewportSize()
+      if (!drawerBox || !drawerVp || drawerBox.x + drawerBox.width < drawerVp.width - 8 || drawerBox.x < drawerVp.width * 0.4) {
+        throw new Error(`AgentControlDrawer is not anchored to the right edge: box=${JSON.stringify(drawerBox)}, viewport=${JSON.stringify(drawerVp)}`)
+      }
       await assertSurfaceTextClean(page, 'agent-control-drawer', 'agent-control-drawer-forbidden-text.png')
       await assertNativeToolCardsSafe(page, 'agent-control-drawer')
       const orphanItem = acDrawer.locator('[data-ac-inbox-item="task:task_e2e_orphan"]').first()
@@ -901,7 +906,7 @@ try {
       await page.locator('[data-mw-pocket]').first().waitFor({ state: 'visible', timeout: 5_000 })
       const viewPopover = page.locator('[data-mw-view-popover="true"]').first()
       await viewPopover.waitFor({ state: 'visible', timeout: 5_000 })
-      await viewPopover.getByRole('button', { name: 'View' }).click()
+      await viewPopover.locator('[data-mw-view-trigger="true"]').click()
       await viewPopover.locator('[role="dialog"]').waitFor({ state: 'visible', timeout: 5_000 })
       await page.locator('[data-mw-vault-segment="candidates"]').first().click()
       const embeddedGallery = page.locator('[data-mw-embedded-gallery="true"]').first()
