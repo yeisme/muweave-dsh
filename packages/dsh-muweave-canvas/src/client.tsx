@@ -5,6 +5,7 @@ import {
   SHOT_MEDIA_ROLE_LIST,
   ShotGenerateButton,
   ShotMedia,
+  StatusTag,
   WorkspaceShell,
   consumePendingFocusRef,
   navigateToTheaterRoom,
@@ -36,6 +37,7 @@ import {
   type CanvasEdge,
   type CanvasNode,
   type ClusterBy,
+  type SpatialCanvasItem,
   type SpatialRect,
 } from "@yeisme/dsh-muweave-core/client/spatial";
 import { CANVAS_CSS_CHUNK } from "@yeisme/dsh-muweave-core/client/styles/canvas.css";
@@ -52,6 +54,11 @@ export const inject: readonly string[] = [
 export const CANVAS_PANEL_ID = "muweave-canvas";
 export const CANVAS_COMPANION_ID = "muweave-canvas/companion";
 export const CANVAS_LOCALE_NS = "muweaveCanvas";
+
+const clusterLabels = {
+  zh: { cluster: "聚类方式", none: "不聚类", hue: "按色相", score: "按评分", character: "按角色" },
+  en: { cluster: "Cluster", none: "None", hue: "By Hue", score: "By Score", character: "By Character" },
+};
 
 const zh = {
   panelTitle: "空间画布",
@@ -333,6 +340,7 @@ export function CanvasMainPage({
   coreT: MuweaveTranslator;
 }) {
   const generation = useGenerationStore();
+  const lang = coreT("langCode") === "en" ? "en" : "zh";
   const surface = useOptionalMuweaveSurface();
   const pendingFocus = usePendingFocusRef();
   const [stageTab, setStageTab] = useState<"wall" | "flow">("wall");
@@ -409,6 +417,9 @@ export function CanvasMainPage({
       deriveReferenceWall({ production, elements: data.elements, clusterBy }),
     [production, data.elements, clusterBy],
   );
+  const wallCards = useMemo(() => wall.nodes.map((node) =>
+    node.sha256 ? node : { ...node, aspectRatio: 2 },
+  ), [wall.nodes]);
   const syncRequired = Boolean(
     generation.mediaRevision &&
       (generation.nonce !== lastSync.nonce ||
@@ -660,6 +671,17 @@ export function CanvasMainPage({
       </div>
     );
   };
+  const renderWallSummary = (item: SpatialCanvasItem) => {
+    if (item.sha256) return null;
+    const meta = item.data as Partial<MuweaveElementSummaryV1>;
+    return (
+      <div className="mw-cstudio-wall-summary">
+        <span className="mw-chip">{item.agentRef.owner}</span>
+        {meta.sceneRef || meta.episodeRef ? <span className="mw-chip">{meta.sceneRef || meta.episodeRef}</span> : null}
+        <StatusTag status={meta.stale ? "stale" : meta.status} lang={lang} />
+      </div>
+    );
+  };
   const renderFrameHeader = (frame: { sceneRef?: string; label: string }) => {
     if (!frame.sceneRef) return null;
     const scene = flow.nodes.find(
@@ -813,15 +835,14 @@ export function CanvasMainPage({
     <div className="mw-cstudio-wall" data-canvas-mode="wall">
       <div className="mw-cstudio-cluster">
         <label>
-          clusterBy{" "}
+          {clusterLabels[lang].cluster}
           <select
             value={clusterBy}
             onChange={(event) => setClusterBy(event.target.value as ClusterBy)}
           >
-            <option value="none">none</option>
-            <option value="hue">hue</option>
-            <option value="score">score</option>
-            <option value="character">character</option>
+            {(["none", "hue", "score", "character"] as const).map((value) => (
+              <option key={value} value={value}>{clusterLabels[lang][value]}</option>
+            ))}
           </select>
         </label>
         <span data-canvas-clusters="true">
@@ -829,7 +850,7 @@ export function CanvasMainPage({
         </span>
       </div>
       <SpatialCanvas
-        items={wall.nodes}
+        items={wallCards}
         rpc={rpc}
         t={coreT}
         storageKey="muweave.canvas.wall.v1"
@@ -843,7 +864,7 @@ export function CanvasMainPage({
         engine={radialLayoutEngine}
         initialGap={8}
         initialZoom={1}
-        renderCardOverlay={renderCardOverlay}
+        renderCardOverlay={renderWallSummary}
       />
     </div>
   );
