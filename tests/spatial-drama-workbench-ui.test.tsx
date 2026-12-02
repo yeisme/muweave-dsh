@@ -164,9 +164,9 @@ const DRAMA_ZH_DICT: Record<string, string> = {
 const dramaT = (k: string) => DRAMA_ZH_DICT[k] ?? k
 
 const WB_ZH_DICT: Record<string, string> = {
-  panelTitle: '幕织原件总览',
+  panelTitle: '幕织元件总览',
   roomTitle: '总览',
-  tabOverview: '原件总览',
+  tabOverview: '元件总览',
   tabBindWizard: '绑定引用',
   filterTitle: '按领域筛选',
   metricTotal: '元件总数',
@@ -186,9 +186,9 @@ const WB_ZH_DICT: Record<string, string> = {
   ownerReadinessTitle: '上游工具连接状态',
   heroEyebrow: '幕织 · 片场总览',
   heroTitle: '今天的片场',
-  heroLede: '{total} 个原件{thumb}里，{stale} 个基线过期，{pending} 个还在等你处理。',
+  heroLede: '{total} 个元件中，{stale} 个基线过期，{pending} 项待处理。',
   nextStep: '下一步',
-  nextStepAllClear: '所有原件都已就绪。',
+  nextStepAllClear: '所有元件都已就绪。',
   openElement: '查看详情',
   viewLabel: '总览视图',
   viewByStage: '按阶段',
@@ -207,8 +207,7 @@ const WB_ZH_DICT: Record<string, string> = {
   agentLinkFallback: '剪贴板不可用，请手动复制下方 Agent 链接',
   agentLinkBlocked: '脱敏守卫已拦截复制',
   locateOnCanvas: '在画布中定位',
-  spatialWallToggle: '空间墙视图',
-  spatialWallMasonry: '返回卡片流',
+  openCanvas: '在创作画布打开',
   stagedToAgent: '已注入悬浮 Agent',
 }
 
@@ -617,8 +616,8 @@ describe('Asset Vault 4-axis readiness wall', () => {
   })
 })
 
-describe('Workbench Agent Links, Overview Spatial Toggle & Locate on Canvas', () => {
-  it('copies sanitized Agent Links across domains (cards + Inspector structured/URI-only + clipboard fallback), toggles Overview all spatial wall, and publishes pendingFocusRef + room navigation on Locate on Canvas', async () => {
+describe('Workbench Agent Links and Canvas navigation', () => {
+  it('copies sanitized Agent Links across domains (cards + Inspector structured/URI-only + clipboard fallback), opens the dedicated Canvas room, and publishes pendingFocusRef + room navigation on Locate on Canvas', async () => {
     const copiedTexts: string[] = []
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -636,6 +635,16 @@ describe('Workbench Agent Links, Overview Spatial Toggle & Locate on Canvas', ()
         order: 41,
         title: () => '总览',
         description: () => '总览',
+        icon: () => null,
+        domains: [],
+        Main: () => null,
+        Companion: () => null,
+      }),
+      registerTheaterRoom({
+        id: 'muweave-canvas',
+        order: 42,
+        title: () => '创作画布',
+        description: () => '创作画布',
         icon: () => null,
         domains: [],
         Main: () => null,
@@ -673,7 +682,7 @@ describe('Workbench Agent Links, Overview Spatial Toggle & Locate on Canvas', ()
         expect(container.querySelector('[data-muweave-overview-mode="stage"]')).toBeTruthy()
       })
 
-      // Switch Overview to `all` mode: default stays masonry (no spatial wall yet)
+      // Switch Overview to the complete card list.
       fireEvent.click(screen.getByRole('button', { name: '全部' }))
       await waitFor(() => {
         expect(container.querySelector('[data-muweave-overview-mode="all"]')).toBeTruthy()
@@ -690,19 +699,13 @@ describe('Workbench Agent Links, Overview Spatial Toggle & Locate on Canvas', ()
       expect(findPlaintextCredential(copiedTexts[0]!)).toBeUndefined()
       expect(copiedTexts[0]).not.toContain('token=')
 
-      // Toggle Overview `all` spatial wall on and back off cleanly
-      const spatialToggle = container.querySelector('[data-workbench-spatial-toggle="true"]') as HTMLButtonElement
-      expect(spatialToggle).toBeTruthy()
-      fireEvent.click(spatialToggle)
-      await waitFor(() => {
-        expect(container.querySelector('[data-workbench-spatial-wall="true"]')).toBeTruthy()
-        expect(container.querySelector('[data-spatial-canvas="true"]')).toBeTruthy()
-      })
-      fireEvent.click(spatialToggle)
-      await waitFor(() => {
-        expect(container.querySelector('[data-workbench-spatial-wall="true"]')).toBeNull()
-        expect(container.querySelector('[data-element-group-bar="true"]')).toBeTruthy()
-      })
+      const openCanvas = screen.getByRole('button', { name: '在创作画布打开' })
+      expect(openCanvas.getAttribute('data-workbench-open-canvas')).toBe('true')
+      fireEvent.click(openCanvas)
+      expect(getActiveTheaterRoomId()).toBe('muweave-canvas')
+      expect(container.querySelector('[data-spatial-canvas="true"]')).toBeNull()
+      setActiveTheaterRoom('muweave-workbench')
+      expect(container.querySelector('[data-element-group-bar="true"]')).toBeTruthy()
 
       // Select an Eikona element -> Element Inspector opens with Copy (structured + URI only) & Locate on Canvas
       fireEvent.click(screen.getByRole('button', { name: '雨夜定妆候选 · run_09' }))

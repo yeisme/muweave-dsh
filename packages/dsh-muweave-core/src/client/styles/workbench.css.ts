@@ -1,5 +1,16 @@
 export const WORKBENCH_CSS = `
 
+.mw-tool-catalog-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mw-s-2);
+}
+
+.mw-tool-catalog-row > :is(.mw-chip, .mw-dsh-muted) {
+  white-space: nowrap;
+}
+
 /* ---------- F1: binding inspector and derived groups (docs/design/project-features-next.md F1) ----------
    Hairline-separated rows on the project popover's glass, no new colours; the state pill borrows the
    shared tone map. Both surfaces enter with mw-fade-in; the global reduced-motion rule stops them. */
