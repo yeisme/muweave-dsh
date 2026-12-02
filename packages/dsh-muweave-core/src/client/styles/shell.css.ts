@@ -18,6 +18,7 @@ export const SHELL_CSS = `
 }
 
 .mw-stale-host-banner {
+  flex-shrink: 0;
   padding: var(--mw-s-2) var(--mw-s-3);
   border: 1px solid var(--mw-line);
   border-radius: var(--mw-r-2);
@@ -33,6 +34,7 @@ export const SHELL_CSS = `
 
 .mw-dsh-topbar {
   display: flex;
+  flex-shrink: 0;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
@@ -104,6 +106,7 @@ export const SHELL_CSS = `
 
 .mw-dsh-notice {
   display: flex;
+  flex-shrink: 0;
   align-items: flex-start;
   gap: var(--mw-s-2);
   padding: var(--mw-s-2) var(--mw-s-3);
@@ -237,7 +240,7 @@ export const SHELL_CSS = `
 
 .mw-dsh-tablist {
   display: flex;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
   gap: var(--mw-s-4);
   padding: 0;
@@ -386,6 +389,7 @@ export const SHELL_CSS = `
 .mw-dsh-stage-scroll {
   flex: 1;
   min-height: 0;
+  padding-bottom: 7.5rem;
   overflow: auto;
   display: flex;
   flex-direction: column;
@@ -1972,6 +1976,7 @@ body[data-ds-dark-theme] .mw-ambient > i {
 
 
 .mw-dsh-root[data-immersive-canvas="true"] .mw-dsh-stage-scroll {
+  padding-bottom: 0;
   overflow: hidden;
 }
 

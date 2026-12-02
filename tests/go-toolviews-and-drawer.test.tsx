@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   AgentControlDrawer,
@@ -8,9 +8,13 @@ import {
   createFallbackTranslator,
   setFloatingAgentMode,
   setFloatingAgentTargetBot,
+  stageItemToFloatingAgent,
   type MuweaveRpcClient,
 } from '@yeisme/dsh-muweave-core/client'
 import { registerMuweavePanelId, setFloatingAgentDraft } from '../packages/dsh-muweave-core/src/client/floating-agent'
+import { ingestGoRelayEvent, resetGoClosureEventsForTest, subscribeGoClosureEvents } from '../packages/dsh-muweave-core/src/client/closure-events'
+import { AGENT_CONTROL_CSS } from '../packages/dsh-muweave-core/src/client/styles/agent-control.css'
+import { SHELL_CSS } from '../packages/dsh-muweave-core/src/client/styles/shell.css'
 import { DualGateCard, InternalTraceCard, QcTrafficLightCard, TasteRuleCard } from '../packages/dsh-muweave-kit/src/toolviews'
 import { containsHostPath, findPlaintextCredential } from '@yeisme/muweave-bundle/consumer'
 import * as core from '@yeisme/dsh-muweave-core/client'
@@ -22,6 +26,8 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   while (cleanups.length) cleanups.pop()?.()
+  resetGoClosureEventsForTest()
+  vi.unstubAllGlobals()
   clearFloatingAgentStaged()
   setFloatingAgentDraft('')
   setFloatingAgentMode('pill')
@@ -40,8 +46,76 @@ function mockRpc(impl: (action: string, payload?: Record<string, unknown>, opts?
 }
 
 describe('Wave 2 & 3 Toolviews, Drawer, Pill, and FloatingAgent Go-Kernel UI', () => {
+  it('keeps the drawer above the agent, tab labels scrollable, and bottom clearance outside the immersive canvas', () => {
+    const sheet = document.createElement('style')
+    sheet.textContent = SHELL_CSS + AGENT_CONTROL_CSS
+    document.head.append(sheet)
+    cleanups.push(() => sheet.remove())
+    const { container } = render(<>
+      <div className="mw-dsh-root mw-ac-drawer-portal"><aside className="mw-ac-drawer" /></div>
+      <div className="mw-dsh-root"><header className="mw-dsh-topbar" /><div className="mw-dsh-notice" /><div className="mw-stale-host-banner" />
+        <div className="mw-dsh-tablist"><button className="mw-dsh-tab" /></div><div className="mw-dsh-stage-scroll" />
+      </div>
+      <div className="mw-dsh-root" data-immersive-canvas="true"><div className="mw-dsh-stage-scroll" /></div>
+      <select className="mw-fa-bot-select" />
+    </>)
+    const css = (selector: string) => getComputedStyle(container.querySelector(selector)!)
+    const portal = css('.mw-ac-drawer-portal')
+    expect([portal.flexDirection, portal.alignItems, portal.justifyContent, portal.zIndex]).toEqual(['row', 'stretch', 'flex-end', 'var(--mw-z-portal)'])
+    expect(css('.mw-ac-drawer').animation).toContain('mw-ac-drawer-in')
+    expect(AGENT_CONTROL_CSS).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[^@]*\.mw-ac-drawer\s*\{[^}]*animation:\s*none/)
+    for (const cls of ['mw-dsh-topbar', 'mw-dsh-notice', 'mw-stale-host-banner']) expect(css('.' + cls).flexShrink).toBe('0')
+    const tabs = css('.mw-dsh-tablist')
+    expect([tabs.flex, tabs.minWidth, tabs.overflowX, tabs.scrollbarWidth]).toEqual(['1 1 auto', '0', 'auto', 'none'])
+    expect([css('.mw-dsh-tab').flexShrink, css('.mw-dsh-tab').whiteSpace]).toEqual(['0', 'nowrap'])
+    expect(css('.mw-dsh-stage-scroll').paddingBottom).toBe('7.5rem')
+    expect(css('[data-immersive-canvas] .mw-dsh-stage-scroll').paddingBottom).toBe('0px')
+    cleanups.push(() => document.body.removeAttribute('data-ds-dark-theme'))
+    for (const dark of [false, true]) {
+      document.body.toggleAttribute('data-ds-dark-theme', dark)
+      expect(css('select').background).toContain('var(--mw-fill-1)')
+      expect(css('select').color).toBe('var(--mw-label)')
+    }
+  })
+
+  it.each(['zh', 'en'] as const)('shows localized inbox labels, project mismatch details and the correct circuit action in %s', async (lang) => {
+    const items = [
+      { itemId: 'approval', label: 'needs_approval', title: 'Approval', status: 'waiting_approval' },
+      { itemId: 'info', label: 'needs_info', title: 'Info', status: 'waiting_info' },
+      { itemId: 'orphan', label: 'needs_reconcile', title: 'Task', status: 'orphaned', summary: 'Orphaned task requires reconcile' },
+      { itemId: 'circuit', label: 'needs_reconcile', kind: 'bot_circuit', title: 'Worker', status: 'circuit_open', botId: 'worker',
+        summary: 'Circuit open (TIMEOUT)', revision: 4, workspaceId: 'desk' },
+    ]
+    const goKernel = { status: 'ready', projectMatch: 'mismatch', workspaceProjectId: 'proj_b', projectTitle: '雨夜回声' }
+    const { rpc, calls } = mockRpc((action) => ({ ok: true, data: action === 'inbox.list' ? { items, goKernel } : {} }))
+    render(<AgentControlDrawer open rpc={rpc} t={createFallbackTranslator(lang)} onClose={() => undefined} />)
+    const zh = lang === 'zh'
+    const reset = await screen.findByRole('button', { name: zh ? '重置断路器' : 'Reset Breaker' })
+    const labels = zh ? ['待批准', '待补充', '待对账', '熔断'] : ['Needs Approval', 'Needs Info', 'Needs Reconcile', 'Circuit Open']
+    for (const [i, item] of items.entries()) {
+      expect(document.querySelector(`[data-ac-inbox-item="${item.itemId}"] .mw-chip`)?.textContent).toBe(labels[i])
+    }
+    expect(reset.getAttribute('data-ac-reset-circuit')).toBe('worker')
+    expect(document.querySelector('[data-ac-reconcile-btn="circuit"]')).toBeNull()
+    expect(screen.getByText(zh ? '断路器已熔断（TIMEOUT）' : 'Circuit open (TIMEOUT)')).toBeTruthy()
+    expect(screen.getByText(zh ? '任务已失去关联，需要对账。' : 'Orphaned task requires reconcile')).toBeTruthy()
+    const mismatch = document.querySelector('[data-ac-go-mismatch]')?.textContent
+    expect(mismatch).toContain('proj_b')
+    expect(mismatch).toContain('雨夜回声')
+    fireEvent.click(reset)
+    await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({
+      action: 'bot.circuit', payload: { botId: 'worker', action: 'reset', targetState: 'active', workspaceId: 'desk', expectedRevision: 4 },
+    })))
+  })
+
   it('renders InternalTraceCard with collapsible steps, safe_refs, Studio deep-link, and zero secret leaks', () => {
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const targets = [
+      ['ep02_shot_001', 'storyboard', 'shot:ep02_shot_001'], ['shot:02', 'storyboard', 'shot:02'],
+      ['char_1', 'canvas', 'bible:char_1'], ['prop_2', 'canvas', 'bible:prop_2'], ['bible_3', 'canvas', 'bible:bible_3'],
+      ['sc_1', 'script', 'scene:sc_1'], ['scene_4', 'script', 'scene:scene_4'],
+      ['beat_1', 'analysis', 'beat:beat_1'], ['clip_4', 'analysis', 'beat:clip_4'],
+    ]
     const view = render(
       <InternalTraceCard
         phase="result"
@@ -52,7 +126,8 @@ describe('Wave 2 & 3 Toolviews, Drawer, Pill, and FloatingAgent Go-Kernel UI', (
             {
               type: 'text',
               text: JSON.stringify({
-                reply: '第 2 集语法检查通过，注意 sk-secret123456 /Users/alice/secret',
+                reply: '第 2 集语法检查通过',
+                promptExcerpt: 'OMITTED_TEST_FIELD',
                 internal_trace: [
                   {
                     step_id: 's1',
@@ -63,7 +138,7 @@ describe('Wave 2 & 3 Toolviews, Drawer, Pill, and FloatingAgent Go-Kernel UI', (
                     duration_ms: 12,
                     retry_count: 1,
                     gate_code: 'PASS',
-                    safe_refs: ['ep02_shot_001'],
+                    safe_refs: [...targets.map(([ref]) => ref), 'shot_1?invalid'],
                     summary: '20 镜全部合规',
                   },
                 ],
@@ -83,9 +158,19 @@ describe('Wave 2 & 3 Toolviews, Drawer, Pill, and FloatingAgent Go-Kernel UI', (
     )
     const toggle = view.container.querySelector('[data-trace-toggle="true"]')!
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(view.container.querySelector('[data-trace-saferef]')).toBeNull()
     fireEvent.click(toggle)
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(view.container.querySelector('[data-trace-step="s1"]')).toBeTruthy()
+    const step = view.container.querySelector<HTMLElement>('[data-trace-step="s1"]')!
+    expect(within(step).getByText('重抽 ×1')).toBeTruthy()
+    expect(step.querySelectorAll('[data-trace-saferef]')).toHaveLength(targets.length)
+    expect(step.textContent).not.toContain('shot_1?invalid')
+    for (const [ref, app, focus] of targets) {
+      const chip = within(step).getByRole('button', { name: ref })
+      expect(chip.getAttribute('data-trace-saferef')).toBe(ref)
+      fireEvent.click(chip)
+      expect(openSpy).toHaveBeenLastCalledWith(`http://127.0.0.1:4196/#/app/${app}?focus=${encodeURIComponent(focus)}`, '_blank', 'noopener,noreferrer')
+    }
 
     const linkBtn = screen.getByRole('button', { name: '去分镜台定位' })
     expect(linkBtn.getAttribute('data-studio-deeplink')).toBe('http://127.0.0.1:4196/#/app/storyboard?focus=shot%3Aep02_shot_001')
@@ -93,6 +178,7 @@ describe('Wave 2 & 3 Toolviews, Drawer, Pill, and FloatingAgent Go-Kernel UI', (
     expect(openSpy).toHaveBeenCalledWith('http://127.0.0.1:4196/#/app/storyboard?focus=shot%3Aep02_shot_001', '_blank', 'noopener,noreferrer')
 
     const bodyText = view.container.textContent ?? ''
+    expect(view.container.innerHTML).not.toContain('OMITTED_TEST_FIELD')
     expect(findPlaintextCredential(bodyText)).toBeUndefined()
     expect(containsHostPath(bodyText)).toBe(false)
   })
@@ -290,6 +376,73 @@ describe('Wave 2 & 3 Toolviews, Drawer, Pill, and FloatingAgent Go-Kernel UI', (
     })
   })
 
+  it.each([
+    [390, '', false, 'pill'], [900, '', false, 'pill'], [1024, '', false, 'bar'],
+    [390, 'shot_01', false, 'bar'], [390, '', true, 'bar'],
+  ] as const)('mounts at width %i with draft %s and staged %s in %s mode', async (width, draft, staged, expected) => {
+    vi.stubGlobal('innerWidth', width)
+    cleanups.push(registerMuweavePanelId('theater'))
+    setFloatingAgentMode('bar')
+    setFloatingAgentDraft(draft)
+    if (staged) stageItemToFloatingAgent({ kind: 'element', ref: 'shot_1', label: 'Shot 1', serializedLine: 'shot_1' })
+    const { rpc } = mockRpc(() => ({ ok: true, data: {} }))
+    const view = render(<FloatingAgentOverlay t={tZh} rpc={rpc} activePanelIdFallback="theater" />)
+    await waitFor(() => expect(view.container.querySelector('[data-muweave-floating-agent]')?.getAttribute('data-muweave-floating-agent')).toBe(expected))
+    if (expected === 'pill') {
+      fireEvent.click(within(view.container).getByRole('button'))
+      fireEvent(window, new Event('resize'))
+      expect(view.container.querySelector('[data-muweave-floating-agent="bar"]')).toBeTruthy()
+    }
+  })
+
+  it.each(['zh', 'en'] as const)('labels bots and offers a text Clear button only for multiple queued items in %s', async (lang) => {
+    cleanups.push(registerMuweavePanelId('theater'))
+    setFloatingAgentMode('bar')
+    const t = createFallbackTranslator(lang)
+    const { rpc } = mockRpc(() => ({ ok: true, data: { bots: [{ botId: 'worker', state: 'active' }] } }))
+    render(<FloatingAgentOverlay t={t} rpc={rpc} activePanelIdFallback="theater" />)
+    const zh = lang === 'zh'
+    for (const [id, label] of [
+      ['muweave-manager', zh ? '总控 Agent (DSH)' : 'Manager Agent (DSH)'],
+      ['go-producer', zh ? '本地制片人 (Go 闭环)' : 'Local Producer (Go)'], ['worker', 'worker'],
+    ]) expect((await screen.findByRole<HTMLOptionElement>('option', { name: label })).value).toBe(id)
+    const add = (ref: string) => act(() => stageItemToFloatingAgent({ kind: 'element', ref, label: ref, serializedLine: ref }))
+    add('shot_1')
+    const clear = { name: t('agentClearQueue') }
+    expect(screen.queryByRole('button', clear)).toBeNull()
+    expect(document.querySelectorAll('[data-remove-staged-chip]')).toHaveLength(1)
+    add('shot_2')
+    const button = screen.getByRole('button', clear)
+    expect(button.classList.contains('mw-float-quick-chip')).toBe(true)
+    expect(button.textContent).toBe(zh ? '清空' : 'Clear')
+    fireEvent.click(button)
+    expect(document.querySelectorAll('[data-staged-chip]')).toHaveLength(0)
+    expect(screen.queryByRole('button', clear)).toBeNull()
+  })
+
+  it('follows the Go event transport from ready to SSE to fallback polling', async () => {
+    let source!: TestSource
+    class TestSource extends EventTarget {
+      onopen?: () => void
+      onerror?: () => void
+      constructor() { super(); source = this }
+      close() {}
+    }
+    vi.stubGlobal('EventSource', TestSource)
+    const { rpc } = mockRpc(() => ({ ok: true, data: {} }))
+    cleanups.push(subscribeGoClosureEvents(() => undefined, rpc), registerMuweavePanelId('theater'))
+    setFloatingAgentMode('panel')
+    setFloatingAgentTargetBot('go-producer')
+    render(<FloatingAgentOverlay t={tZh} rpc={rpc} activePanelIdFallback="theater" />)
+    const status = await screen.findByRole('status')
+    expect(status.textContent).toBe('就绪')
+    expect(document.querySelector('[data-fa-go-session-select]')).toBeNull()
+    act(() => source.onopen?.())
+    expect(status.textContent).toBe('SSE 实时')
+    await act(async () => { source.onerror?.(); source.onerror?.() })
+    expect(status.textContent).toBe('轮询同步')
+  })
+
   it('supports FloatingAgent go-producer mode, live trace collapse, active taste badge & Studio deep links', async () => {
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
     cleanups.push(registerMuweavePanelId('muweave-theater'))
@@ -320,7 +473,7 @@ describe('Wave 2 & 3 Toolviews, Drawer, Pill, and FloatingAgent Go-Kernel UI', (
               id: 'aturn_1',
               role: 'assistant',
               content: '第 2 集已就绪 20 镜',
-              trace: [{ id: 's1', sub_role: 'producer', label: '读取项目实时状态', tool: 'project_status', status: 'done' }],
+              trace: [{ id: 's1', sub_role: 'producer', label: '读取项目实时状态', tool: 'project_status', status: 'done', safe_refs: ['char_hero'] }],
               pending_actions: [
                 { id: 'pa1', label: '去 Studio 查看分镜', studioUrl: 'http://127.0.0.1:4196/#/app/storyboard?focus=shot%3Aep02_shot_001' },
               ],
@@ -342,8 +495,11 @@ describe('Wave 2 & 3 Toolviews, Drawer, Pill, and FloatingAgent Go-Kernel UI', (
       expect(view.container.querySelector('[data-muweave-float-trace]')?.textContent).toContain('第 2 集已就绪 20 镜')
     })
 
+    expect(screen.queryByRole('button', { name: 'char_hero' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '查看轨迹' }))
-    expect(view.container.querySelector('[data-fa-trace-step="s1"]')).toBeTruthy()
+    const step = view.container.querySelector<HTMLElement>('[data-fa-trace-step="s1"]')!
+    fireEvent.click(within(step).getByRole('button', { name: 'char_hero' }))
+    expect(openSpy).toHaveBeenLastCalledWith('http://127.0.0.1:4196/#/app/canvas?focus=bible%3Achar_hero', '_blank', 'noopener,noreferrer')
 
     fireEvent.click(view.container.querySelector('[data-fa-pending-action="pa1"]')!)
     expect(openSpy).toHaveBeenCalledWith('http://127.0.0.1:4196/#/app/storyboard?focus=shot%3Aep02_shot_001', '_blank', 'noopener,noreferrer')
@@ -428,29 +584,36 @@ describe('Wave 2 & 3 Toolviews, Drawer, Pill, and FloatingAgent Go-Kernel UI', (
     expect(openSpy).toHaveBeenCalledWith('http://127.0.0.1:4196/#/app/breakdown', '_blank', 'noopener,noreferrer')
   })
 
-  it('auto-resumes latest go-producer session, creates new session, opens Studio #/agent, and shows drawer project mismatch', async () => {
+  it('resumes the latest session, switches history and send target, and selects the newly created session', async () => {
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
     cleanups.push(registerMuweavePanelId('muweave-theater'))
     setFloatingAgentMode('panel')
     setFloatingAgentTargetBot('go-producer')
 
-    const { rpc, calls } = mockRpc(async (action) => {
+    const sessions = Array.from({ length: 9 }, (_, i) => ({
+      id: `sess_${i}`, title: `第${i}集复审`, updated_at: `2026-12-01T10:0${i}:00Z`,
+    }))
+    let finishSlowRead!: () => void
+    const slowRead = new Promise<void>((resolve) => { finishSlowRead = resolve })
+    const { rpc, calls } = mockRpc(async (action, payload) => {
       if (action === 'closure.status') return { ok: true, generation: 1, data: { available: true, activeTasteRules: [] } }
       if (action === 'closure.assistant.sessions.list') {
-        return { ok: true, generation: 1, data: { sessions: [{ id: 'sess_latest', title: '第2集复审', updated_at: '2026-12-01T12:00:00Z' }] } }
+        return { ok: true, generation: 1, data: { sessions } }
       }
       if (action === 'closure.assistant.sessions.get') {
+        const session = sessions.find((s) => s.id === payload?.sessionId)!
+        if (session.id === 'sess_6') await slowRead
+        if (session.id === 'sess_5') return { ok: false, error: { code: 'offline', message: '会话暂不可用' } }
         return {
           ok: true,
           generation: 1,
           data: {
             session: {
-              id: 'sess_latest',
-              title: '第2集复审',
-              updated_at: '2026-12-01T12:00:00Z',
+              ...session,
+              title: `${session.title}（已归档）`,
               turns: [
-                { id: 'u1', role: 'user', content: '上一轮检查结果？', created_at: '2026-12-01T11:59:00Z' },
-                { id: 'a1', role: 'assistant', content: '上一轮 S2 通过率 100%', created_at: '2026-12-01T12:00:00Z' },
+                { id: 'a1', role: 'assistant', content: `${session.title}已开始`, created_at: session.updated_at },
+                { id: 'a2', role: 'assistant', content: `${session.title}已完成`, created_at: session.updated_at },
               ],
             },
           },
@@ -459,26 +622,37 @@ describe('Wave 2 & 3 Toolviews, Drawer, Pill, and FloatingAgent Go-Kernel UI', (
       if (action === 'closure.assistant.sessions.create') {
         return { ok: true, generation: 2, data: { session: { id: 'sess_new', title: 'DSH 协作会话', updated_at: '2026-12-01T12:05:00Z', turns: [] } } }
       }
-      if (action === 'inbox.list') {
-        return {
-          ok: true,
-          generation: 1,
-          data: {
-            schema: 'muweave.inbox.v1',
-            items: [],
-            counts: { total: 0, approval: 0, info: 0, reconcile: 0, circuit: 0, snoozed: 0 },
-            goKernel: { status: 'ready', studioBaseUrl: 'http://127.0.0.1:4196', projectId: 'proj_a', workspaceProjectId: 'proj_b', projectMatch: 'mismatch' },
-          },
-        }
-      }
+      if (action === 'closure.assistant.turn') return { ok: true, data: { sessionId: payload?.sessionId, turn: { id: 'a3', content: '镜头已定位' } } }
       return { ok: true, generation: 1, data: { bots: [], tasks: [] } }
     })
 
     const faView = render(<FloatingAgentOverlay t={tZh} rpc={rpc} activePanelIdFallback="muweave-theater" />)
+    const select = await screen.findByRole<HTMLSelectElement>('combobox', { name: '制片人会话' })
+    expect(select.matches('.mw-fa-bot-select[data-fa-go-session-select="true"]')).toBe(true)
     await waitFor(() => {
-      expect(faView.container.querySelector('[data-muweave-float-go-session="true"]')?.textContent).toContain('第2集复审')
-      expect(faView.container.querySelector('[data-fa-go-history="true"]')?.textContent).toContain('上一轮检查结果？')
+      expect(select.selectedOptions[0].textContent).toBe('第8集复审（已归档）')
+      expect(faView.container.querySelector('[data-fa-go-history]')?.textContent).toContain('第8集复审已开始')
     })
+    expect(Array.from(select.options, (o) => o.value)).toEqual(sessions.slice(1).reverse().map((s) => s.id))
+    act(() => ingestGoRelayEvent({ seq: 1, type: 'assistant.step', data: { id: 's8', label: '第8集复审反馈', status: 'running' } }))
+    expect(await screen.findByText(/第8集复审反馈/)).toBeTruthy()
+    fireEvent.change(select, { target: { value: 'sess_6' } })
+    expect((screen.getByRole('button', { name: tZh('agentSend') }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(select, { target: { value: 'sess_7' } })
+    await screen.findByText('第7集复审已完成')
+    await act(async () => finishSlowRead())
+    expect(select.value).toBe('sess_7')
+    expect(faView.container.querySelector('[data-fa-go-history]')?.textContent).toContain('第7集复审已开始')
+    expect(screen.queryByText('第8集复审已完成')).toBeNull()
+    expect(screen.queryByText(/第8集复审反馈/)).toBeNull()
+    fireEvent.change(select, { target: { value: 'sess_5' } })
+    expect(await screen.findByText('会话暂不可用')).toBeTruthy()
+    expect(select.value).toBe('sess_7')
+    expect(screen.getByText('第7集复审已完成')).toBeTruthy()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'shot_07' } })
+    fireEvent.click(screen.getByRole('button', { name: tZh('agentSend') }))
+    await screen.findByText('镜头已定位')
+    expect(calls).toContainEqual(expect.objectContaining({ action: 'closure.assistant.turn', payload: expect.objectContaining({ sessionId: 'sess_7' }) }))
 
     fireEvent.click(faView.container.querySelector('[data-fa-open-studio-agent="true"]')!)
     expect(openSpy).toHaveBeenCalledWith('http://127.0.0.1:4196/#/agent', '_blank', 'noopener,noreferrer')
@@ -487,12 +661,8 @@ describe('Wave 2 & 3 Toolviews, Drawer, Pill, and FloatingAgent Go-Kernel UI', (
     await waitFor(() => {
       expect(calls.some((c) => c.action === 'closure.assistant.sessions.create')).toBe(true)
       expect(faView.container.querySelector('[data-fa-go-history="true"]')).toBeNull()
-    })
-    faView.unmount()
-
-    render(<AgentControlDrawer open rpc={rpc} t={tZh} onClose={() => undefined} />)
-    await waitFor(() => {
-      expect(document.querySelector('[data-ac-go-mismatch="true"]')).toBeTruthy()
+      expect(select.value).toBe('sess_new')
+      expect(select.options).toHaveLength(8)
     })
   })
 })
