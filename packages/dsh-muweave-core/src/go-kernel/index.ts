@@ -1,5 +1,6 @@
 export * from './bin'
 export * from './types'
+export * from './stage-labels'
 export * from './client'
 export * from './events'
 export * from './mcp-bridge'

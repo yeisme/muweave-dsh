@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { isSafeGoIdentifier } from '../../go-kernel/types'
 import { buildStudioDeepLink } from '../../studio-link'
 import { rpcFail, rpcOk, type RpcEnvelope } from '../../protocol'
 import type { HostHandlerContext } from '../context'
@@ -27,6 +28,18 @@ export async function handleClosureAction(
       const workspaceId = asTrimmedString(payload.workspaceId)
       const snapshot = await ctx.getClosureSnapshotForWorkspace(workspaceId)
       return rpcOk(ctx.generation, snapshot)
+    }
+
+    case 'closure.projects.list': {
+      if (payload.workspaceId !== undefined && !isSafeGoIdentifier(payload.workspaceId)) {
+        return rpcFail(ctx.generation, 'muweave/invalid_workspace', 'Invalid workspace identifier', { retryable: false })
+      }
+      const result = await ctx.goKernel.listProjects()
+      const workspaceProjectId = ctx.readWorkspaceProjectId(asTrimmedString(payload.workspaceId))
+      const projectMatch = result.active_project_id
+        ? (!workspaceProjectId ? 'unbound' : workspaceProjectId === result.active_project_id ? 'matched' : 'mismatch')
+        : undefined
+      return rpcOk(ctx.generation, { ...result, ...(workspaceProjectId && { workspaceProjectId }), ...(projectMatch && { projectMatch }) })
     }
 
     case 'closure.events.poll': {

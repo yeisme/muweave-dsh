@@ -77,6 +77,7 @@ export const BATCH_QUERY_ALLOWLIST = [
   'memory.list',
   'learnings.list',
   'closure.status',
+  'closure.projects.list',
   'closure.assistant.capabilities',
   'go.mcp.list',
 ] as const

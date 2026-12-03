@@ -7,6 +7,7 @@ export type GoWorkspaceProjectMatch = 'matched' | 'mismatch' | 'unbound'
 
 export const GO_CLOSURE_EVENT_TYPES = [
   'project.updated',
+  'project.switched',
   'bible.locked',
   'shot.reviewed',
   'qa.progress',
@@ -26,6 +27,32 @@ export interface GoProjectState {
   revision: number
   episode_number?: number
   updated_at?: string
+}
+
+export interface GoProjectSummary {
+  project_id: string
+  title: string
+  active: boolean
+  stage?: string
+  episode_number?: number
+  revision?: number
+  updated_at?: string
+  shot_count?: number
+  bible_count?: number
+  confirmed_minor?: number
+  budget_limit_minor?: number
+  currency?: string
+}
+
+export interface GoProjectsListResult {
+  status: GoKernelAvailability
+  available: boolean
+  studioBaseUrl: string
+  active_project_id: string | null
+  projects: GoProjectSummary[]
+  workspaceProjectId?: string
+  projectMatch?: GoWorkspaceProjectMatch
+  reason?: string
 }
 
 export interface GoBibleEntry {
@@ -208,6 +235,47 @@ function asStrArr(v: unknown): string[] | undefined {
 
 export function isGoClosureEventType(name: string): name is GoClosureEventType {
   return (GO_CLOSURE_EVENT_TYPES as readonly string[]).includes(name)
+}
+
+export function isSafeGoIdentifier(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const id = value.trim()
+  return Boolean(id) && !/^(?:[/\\]|[a-z]:[/\\])/i.test(id) && !containsHostPath(id) && sanitizeGoString(id) === id
+}
+
+export function parseGoProjectSummary(raw: unknown, activeProjectId?: string | null): GoProjectSummary | null {
+  if (!isRecord(raw) || !isSafeGoIdentifier(raw.project_id)) return null
+  const id = raw.project_id.trim()
+  // Copy only public summary fields. Directory, media root and provider metadata stay on the host.
+  const summary: GoProjectSummary = {
+    project_id: id,
+    title: asStr(raw.title).trim() || id,
+    active: activeProjectId ? id === activeProjectId : raw.active === true,
+  }
+  for (const key of ['stage', 'updated_at', 'currency'] as const) {
+    const value = asStr(raw[key])
+    if (value) summary[key] = value
+  }
+  for (const key of ['revision', 'episode_number', 'shot_count', 'bible_count', 'confirmed_minor', 'budget_limit_minor'] as const) {
+    const value = asNum(raw[key])
+    if (value !== undefined) summary[key] = value
+  }
+  return summary
+}
+
+export function parseGoProjectsResponse(raw: unknown): Pick<GoProjectsListResult, 'active_project_id' | 'projects'> | null {
+  const record = isRecord(raw) ? raw : undefined
+  const rows = record && 'projects' in record ? record.projects ?? [] : record?.items ?? raw
+  if (!Array.isArray(rows)) return null
+  let activeId = isSafeGoIdentifier(record?.active_project_id) ? record.active_project_id.trim() : null
+  const projects = rows.map((row) => parseGoProjectSummary(row, activeId)).filter((row) => row !== null)
+  if (rows.length && !projects.length) return null
+  if (!activeId) {
+    const flagged = projects.filter((row) => row.active)
+    if (flagged.length === 1 && record?.active_project_id == null) activeId = flagged[0].project_id
+    else for (const row of flagged) row.active = false
+  }
+  return { active_project_id: activeId, projects }
 }
 
 export function parseGoCapabilities(raw: unknown): GoAssistantCapabilities | null {
