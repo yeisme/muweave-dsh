@@ -16,7 +16,7 @@
 
 ## 2 引擎一览
 
-引擎之间不互相调用，靠**工作区标记目录**协作：每个引擎在自己目录里写产物，`.muweave/` 只记录引用与审核状态，`muweave-bundle doctor` 通过标记判断工作区完整度。
+各 owner 在自己的工作区写领域产物，`muweave-bundle doctor` 通过标记判断工作区完整度。bundle 编译器把 owner 引用物化到 `.muweave/`，本地 Go 内核在该目录中另行维护项目闭环、费用和偏好状态。
 
 | 引擎 | 做什么 | 工作区标记 | 提供的能力 | 集成状态 | 开源状态 |
 | --- | --- | --- | --- | --- | --- |
@@ -30,6 +30,22 @@
 | **promptrepo** | 提示词模板库：以 `promptrepo://` URI 引用成体系的出图/写作模板 | — | 模板引用（非生成能力） | 模板引用已就绪 | 计划开源 |
 
 > 公开后各引擎仓库地址会补在这张表里；在此之前表里写「计划开源」就是字面意思，不要去找。
+
+### Local Go Single Binary · 本地闭环内核
+
+Go 可执行文件默认位于 `~/.yeisme/bin/muweave`，可由 `MUWEAVE_BIN` 指定。它管理本项目的圣经锁定、分镜 lint、开销票据、跨集 `taste_rules` 和导出。仓内的 `pnpm muweave` 启动 TypeScript Creator CLI。接入时分别核对 HTTP 服务与 stdio 工具的可用性。
+
+```bash
+# 在目标 Go 项目根目录启动 HTTP 内核和 Frame Studio
+~/.yeisme/bin/muweave serve --addr 127.0.0.1:4196 --project-dir "$PWD"
+
+# stdio 客户端 / 宿主使用的独立 MCP 入口
+~/.yeisme/bin/muweave mcp --stage all
+```
+
+- **HTTP** 默认连 `127.0.0.1:4196`。使用 `MUWEAVE_KERNEL_URL` 指定其他 loopback origin，Studio 的公开 origin 使用 `MUWEAVE_STUDIO_URL`。DSH 用 `closure.status` 探测当前项目与 `projectMatch`，用 `/api/muweave-dsh/events` 接收事件，3 秒未建连则转游标轮询。不可达时显示 offline。
+- **MCP** 桥接 11 个 Go 工具，DSH 联邦目录共 38 个。Kit 中的 `muweave_producer_ask` 另走 HTTP assistant，会返回脱敏步骤和可打开的 Studio 动作。
+- **人工交接** 遇到 Go HTTP 409 的 `waiting_bible_lock` 或 `waiting_spend_approval`，使用返回的 Studio v12 `#/app/<id>` 链接处理，Producer 入口为 `#/agent`。DSH 费用批准需要同源人工动作，校验失败返回 HTTP 403。[桥接架构与时序图](./architecture/go-kernel-and-studio-bridge-v13.md)
 
 ## 3 为什么一半能力是灰的
 

@@ -5,6 +5,9 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import YAML from 'yaml'
 import { apply as applyKitHost, MUWEAVE_RUNTIME_SKILLS } from '@yeisme/dsh-muweave-kit'
+import { MCP_TOOLS } from '@yeisme/dsh-muweave-core'
+import { TOOL_DEFINITION_MAP } from '@yeisme/dsh-muweave-core/tools'
+import { containsHostPath, findPlaintextCredential } from '@yeisme/muweave-bundle/consumer'
 
 /**
  * Locates the host's own `ptc.patch.yml` so the parity check follows the dsh actually installed,
@@ -50,6 +53,20 @@ function findHostPtcPreset(): string | undefined {
 }
 
 describe('@yeisme/dsh-muweave-kit PTC preset parity, scoped runtime skills, and tools', () => {
+  it('shares MCP parameter objects and sanitizes presentation metadata', () => {
+    const sharedNames = ['muweave_bundle_sync', 'muweave_capability_estimate', 'muweave_drama_qc_report', 'muweave_ref_resolve', 'muweave_drama_shots_list', 'muweave_drama_review_set', 'muweave_drama_export', 'muweave_project_diagnose']
+    for (const name of sharedNames) {
+      const mcp = MCP_TOOLS.find((tool) => tool.name === name)
+      expect(mcp?.inputSchema).toBe(TOOL_DEFINITION_MAP.get(name)?.parameters)
+      const meta = TOOL_DEFINITION_MAP.get(name)!.output.presentationMeta(
+        { token: 'sk-test', authorization: 'Bearer secret', cwd: '/Users/alice/project', promptExcerpt: 'private prompt' },
+        { token: 'sk-result', path: '/Users/alice/result', promptExcerpt: 'private result' },
+      )
+      expect(findPlaintextCredential(meta)).toBeUndefined()
+      expect(containsHostPath(meta)).toBe(false)
+    }
+  })
+
   it('keeps preset-muweave-creator child rows aligned with the installed dsh ptc.patch.yml', async () => {
     const kitPatchPath = path.resolve(import.meta.dirname, '../packages/dsh-muweave-kit/cordis.patch.yml')
     const kitRaw = await readFile(kitPatchPath, 'utf8')
@@ -121,7 +138,13 @@ describe('@yeisme/dsh-muweave-kit PTC preset parity, scoped runtime skills, and 
     )
 
     expect(registeredSkills).toEqual(MUWEAVE_RUNTIME_SKILLS.map((s) => s.name))
+    expect(registeredSkills).toHaveLength(7)
+    expect(registeredSkills).toContain('muweave-go-closure-studio')
     expect(registeredSkills).toContain('muweave-cli-mcp-assist')
+    for (const skillName of ['muweave-drama-router', 'muweave-eikona-visual', 'muweave-storyboard-breakdown']) {
+      const skill = MUWEAVE_RUNTIME_SKILLS.find((s) => s.name === skillName)
+      expect(skill?.content).toContain('muweave_ref_resolve')
+    }
     for (const s of registeredSkills) {
       expect(s).toMatch(/^[a-z0-9-]+$/)
     }
@@ -130,11 +153,28 @@ describe('@yeisme/dsh-muweave-kit PTC preset parity, scoped runtime skills, and 
       'muweave_task_delegate',
       'muweave_task_status',
       'muweave_task_trace',
-      'muweave_sync_bundle',
+      'muweave_workspace_snapshot',
+      'muweave_batch_query',
+      'muweave_task_handoff',
+      'muweave_memory_read',
+      'muweave_doctor',
+      'muweave_operators_list',
+      'muweave_intake_m2',
+      'muweave_intake_m4',
+      'muweave_audit_check',
+      'muweave_enhance_loudnorm',
+      'muweave_project_status',
+      'muweave_lint_shots',
+      'muweave_request_spend_approval',
+      'muweave_list_taste_rules',
+      'muweave_export_jianying',
+      'muweave_producer_ask',
+      'muweave_bundle_sync',
       'muweave_validate_eikona_spec',
       'muweave_capability_catalog',
       'muweave_capability_estimate',
       'muweave_job_request',
+      'muweave_drama_qc_report',
       'muweave_job_status',
       'muweave_schedule_list',
       'muweave_schedule_plan',
@@ -143,6 +183,7 @@ describe('@yeisme/dsh-muweave-kit PTC preset parity, scoped runtime skills, and 
       'muweave_drama_review_set',
       'muweave_drama_export',
       'muweave_project_diagnose',
+      'muweave_ref_resolve',
     ])
     expect(registeredTools.some((n) => /approve/i.test(n))).toBe(false)
   })
@@ -207,6 +248,20 @@ describe('@yeisme/dsh-muweave-kit PTC preset parity, scoped runtime skills, and 
       expect(st.jobs[0].status).toBe('waiting_approval')
       expect(calls.some((c) => c.includes('--approve-cost') || c.includes('--background'))).toBe(false)
       expect(tools.has('muweave_job_approve')).toBe(false)
+
+      // muweave_ref_resolve PTC tool resolves sanitized .muweave/ references
+      const { seedDemoWorkspace } = await import('@yeisme/dsh-muweave-core')
+      await seedDemoWorkspace(ws, { pluginDataDir: path.join(root, 'data'), force: true })
+      const resolved = await tools.get('muweave_ref_resolve')!.execute({
+        text: '[MuWeaveRef uri=muweave://element/eikona-candidates-run_rain_watch_01?artifact=art_lin_shen_01&run=run_rain_watch_01 owner=eikona ref=eikona://runs/run_rain_watch_01] 林深定妆',
+      })
+      expect(resolved.ok).toBe(true)
+      expect(resolved.total).toBe(1)
+      expect(resolved.resolved[0]).toMatchObject({
+        elementId: 'eikona-candidates-run_rain_watch_01',
+        subItem: { kind: 'eikona_candidate', artifactId: 'art_lin_shen_01' },
+      })
+      expect(JSON.stringify(resolved)).not.toContain('promptExcerpt')
     } finally {
       ;(g.__YEISME_MUWEAVE_DSH_HOST_BUS__ as { service?: { dispose(): void } } | undefined)?.service?.dispose()
       g.__YEISME_MUWEAVE_DSH_HOST_BUS__ = saved

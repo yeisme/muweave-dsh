@@ -1,18 +1,19 @@
 #!/usr/bin/env node
-import { readFile, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { access, constants as fsConstants, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { readBundleManifestFromDisk, renderAgentOutput, stripHostPaths } from '@yeisme/muweave-bundle'
 import { runCapabilityDoctor } from './capabilities/doctor'
 import type { CapabilityCatalogV1 } from './capability-protocol'
 import { DemoSeedError, seedDemoWorkspace } from './demo-seed'
 import { exportCanvasMermaid } from './canvas-board-store'
-import { compileStage3dPrompt } from './stage3d-store'
 import { exportDramaPortableBundle } from './drama-export'
 import { createLocalMcpBridge, createMuweaveMcpServer, createRemoteMcpBridge, runStdioMcpServer } from './mcp/server'
 import { startMuweaveMcpHttpServer } from './mcp/http'
 import type {
-  AudioMixConfigV1,
   CanvasBoardV1,
   ContinuityBibleV1,
   CustomAdapterViewV1,
@@ -23,17 +24,272 @@ import type {
   ShotReviewBatchResultV1,
   ShotReviewImportResultV1,
   ShotReviewRecordV1,
-  Stage3dScenesV1,
   WorkspaceSummaryView,
-  WorkspaceTabsConfigV1,
+  WorkspaceTabsResultV1,
 } from './protocol'
+import { LEGACY_PRESET_DEPRECATION, TAB_PRESET_IDS, isLegacyVisualPreset, normalizeWorkspaceTabPresetId } from './tabs-presets'
 
 interface ParsedArgs {
   positional: string[]
   flags: Record<string, string | boolean>
 }
 
-const BOOLEAN_FLAGS = new Set(['json', 'agent', 'force', 'help', 'h', 'capabilities', 'allow-private', 'restore', 'strict', 'allow-locked'])
+const BOOLEAN_FLAGS = new Set([
+  'json',
+  'agent',
+  'force',
+  'help',
+  'h',
+  'capabilities',
+  'allow-private',
+  'restore',
+  'strict',
+  'allow-locked',
+  'extract-audio',
+  'ts-fallback',
+])
+
+const execFileAsync = promisify(execFile)
+const GO_INTAKE_SUBCOMMANDS = new Set(['m2', 'm4', 'audit-check'])
+
+import { resolveGoMuweaveBin } from './go-kernel/bin'
+export { resolveGoMuweaveBin }
+
+async function runGoIntake(
+  goBin: string,
+  argv: readonly string[],
+  stdout: (chunk: string) => void,
+  stderr: (chunk: string) => void,
+): Promise<number | null> {
+  const forwardedArgs = argv.filter((arg) => arg !== '--ts-fallback' && !arg.startsWith('--ts-fallback='))
+  try {
+    const res = await execFileAsync(goBin, forwardedArgs, {
+      encoding: 'utf8',
+      maxBuffer: 32 * 1024 * 1024,
+    })
+    if (res.stdout) stdout(res.stdout)
+    if (res.stderr) stderr(res.stderr)
+    return 0
+  } catch (err) {
+    const errObj = err as NodeJS.ErrnoException & {
+      code?: number | string
+      stdout?: string
+      stderr?: string
+    }
+    if (
+      typeof errObj.code === 'string' &&
+      (errObj.code === 'ENOENT' || errObj.code === 'EACCES' || errObj.code === 'ENOEXEC')
+    ) {
+      return null
+    }
+    if (errObj.stdout) stdout(errObj.stdout)
+    if (errObj.stderr) stderr(errObj.stderr)
+    return typeof errObj.code === 'number' ? errObj.code : 1
+  }
+}
+const M2_CHARS_PER_SECOND = 4.5
+const M2_MAX_DURATION_SEC = 95
+const M2_METADATA_PREFIXES = new Set([
+  '时间', '地点', '人物', '场景', '场次', '背景', '道具', '备注', '集数', '标题', '梗概', '大纲', '主题', '情绪', '画面', '镜头', '音效', '音乐', '字幕', '动作',
+  'time', 'location', 'place', 'characters', 'cast', 'scene', 'setting', 'props', 'note', 'notes', 'episode', 'title', 'synopsis', 'summary', 'visual', 'camera', 'sfx', 'bgm', 'music', 'action',
+])
+const M2_SCENE_RE = /^(?:#{1,6}\s+\S.*|(?:【\s*)?(?:第[\d一二三四五六七八九十百零]+场|场次?\s*[:：]?\s*\d+|\d+-\d+(?:\s|$)|(?:INT\.|EXT\.|INT\.\/EXT\.|SCENE\s+\d+)).*)/i
+const M2_SPEAKER_LINE_RE = /^\s*(?:[-*•]\s*)?(?:\*\*|__)?([^：:\n]{1,32}?)(?:\*\*|__)?\s*[:：]\s*(.+)$/
+const AUDIT_SCORE_FIELDS = ['character_face_score', 'costume_score', 'prop_continuity_score', 'overall_score'] as const
+const AUDIT_DEFECT_CATEGORIES = new Set(['face', 'hair', 'costume', 'prop', 'injury', 'lighting', 'background'])
+const AUDIT_DEFECT_SEVERITIES = new Set(['low', 'medium', 'high', 'blocker'])
+const AUDIT_PASS_THRESHOLD = 80
+
+export interface ConsistencyAuditCheckResultV1 {
+  schema: 'muweave.consistency-audit-check.v1'
+  sourceFilename: string
+  valid: boolean
+  shotId: string | null
+  overallScore: number | null
+  pass: boolean | null
+  defectCount: number
+  blockerCount: number
+  retryHintCount: number
+  errors: string[]
+}
+
+function validateConsistencyAudit(raw: unknown, sourceFilename: string): ConsistencyAuditCheckResultV1 {
+  const errors: string[] = []
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return {
+      schema: 'muweave.consistency-audit-check.v1',
+      sourceFilename,
+      valid: false,
+      shotId: null,
+      overallScore: null,
+      pass: null,
+      defectCount: 0,
+      blockerCount: 0,
+      retryHintCount: 0,
+      errors: ['Root value must be a JSON object.'],
+    }
+  }
+
+  const obj = raw as Record<string, unknown>
+  if (obj.schema_version !== 1) {
+    errors.push(`schema_version must be 1 (got ${JSON.stringify(obj.schema_version)})`)
+  }
+
+  const shotId = typeof obj.shot_id === 'string' && obj.shot_id.trim() ? obj.shot_id.trim() : null
+  if (!shotId) {
+    errors.push('shot_id must be a non-empty string')
+  }
+
+  for (const field of AUDIT_SCORE_FIELDS) {
+    const val = obj[field]
+    if (typeof val !== 'number' || !Number.isFinite(val) || val < 0 || val > 100) {
+      errors.push(`${field} must be a number in 0..100 (got ${JSON.stringify(val)})`)
+    }
+  }
+  const overallScore =
+    typeof obj.overall_score === 'number' && Number.isFinite(obj.overall_score) ? obj.overall_score : null
+
+  const pass = typeof obj.pass === 'boolean' ? obj.pass : null
+  if (pass === null) {
+    errors.push(`pass must be a boolean (got ${JSON.stringify(obj.pass)})`)
+  }
+
+  let defectCount = 0
+  let blockerCount = 0
+  if (!Array.isArray(obj.defects)) {
+    errors.push('defects must be an array')
+  } else {
+    defectCount = obj.defects.length
+    obj.defects.forEach((item, idx) => {
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+        errors.push(`defects[${idx}] must be an object`)
+        return
+      }
+      const d = item as Record<string, unknown>
+      if (typeof d.category !== 'string' || !AUDIT_DEFECT_CATEGORIES.has(d.category)) {
+        errors.push(`defects[${idx}].category must be one of ${[...AUDIT_DEFECT_CATEGORIES].join('|')}`)
+      }
+      if (typeof d.severity !== 'string' || !AUDIT_DEFECT_SEVERITIES.has(d.severity)) {
+        errors.push(`defects[${idx}].severity must be one of ${[...AUDIT_DEFECT_SEVERITIES].join('|')}`)
+      } else if (d.severity === 'blocker') {
+        blockerCount += 1
+      }
+      if (typeof d.description !== 'string' || !d.description.trim()) {
+        errors.push(`defects[${idx}].description must be a non-empty string`)
+      }
+    })
+  }
+
+  let retryHintCount = 0
+  if (!Array.isArray(obj.retry_prompt_hints)) {
+    errors.push('retry_prompt_hints must be an array')
+  } else {
+    retryHintCount = obj.retry_prompt_hints.length
+    obj.retry_prompt_hints.forEach((hint, idx) => {
+      if (typeof hint !== 'string') {
+        errors.push(`retry_prompt_hints[${idx}] must be a string`)
+      }
+    })
+  }
+
+  if (pass === true && ((overallScore !== null && overallScore < AUDIT_PASS_THRESHOLD) || blockerCount > 0)) {
+    errors.push(
+      `pass must be false when overall_score < ${AUDIT_PASS_THRESHOLD} or any blocker defect exists (overall_score=${overallScore}, blockers=${blockerCount})`,
+    )
+  }
+
+  return {
+    schema: 'muweave.consistency-audit-check.v1',
+    sourceFilename,
+    valid: errors.length === 0,
+    shotId,
+    overallScore,
+    pass,
+    defectCount,
+    blockerCount,
+    retryHintCount,
+    errors,
+  }
+}
+
+export interface M2IntakeReportV1 {
+  schema: 'muweave.m2-intake-report.v1'
+  sourceFilename: string
+  sceneCount: number
+  scenes: string[]
+  speakerCount: number
+  speakers: string[]
+  dialogueLineCount: number
+  dialogueCharCount: number
+  charsPerSecond: number
+  estimatedDurationSec: number
+  durationThresholdSec: number
+  exceeds95sWarning: boolean
+  warnings: string[]
+}
+
+function analyzeM2Script(rawText: string, sourceFilename: string): M2IntakeReportV1 {
+  const scenes: string[] = []
+  const speakers: string[] = []
+  const speakerSet = new Set<string>()
+  let dialogueLineCount = 0
+  let dialogueCharCount = 0
+
+  for (const rawLine of rawText.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line) continue
+
+    if (M2_SCENE_RE.test(line)) {
+      const cleanedScene = line.replace(/^#{1,6}\s+/, '').trim()
+      if (cleanedScene) scenes.push(cleanedScene)
+      continue
+    }
+
+    const m = M2_SPEAKER_LINE_RE.exec(line)
+    if (!m) continue
+    const rawSpeaker = m[1]!
+      .replace(/^\s*[*_]+|[*_]+\s*$/g, '')
+      .replace(/（[^）]*）|\([^)]*\)/g, '')
+      .trim()
+    const rawDialogue = m[2]!.trim()
+    if (!rawSpeaker || !rawDialogue || rawDialogue.startsWith('//')) continue
+    if (/^\d+$/.test(rawSpeaker)) continue
+    if (M2_METADATA_PREFIXES.has(rawSpeaker.toLowerCase())) continue
+
+    if (!speakerSet.has(rawSpeaker)) {
+      speakerSet.add(rawSpeaker)
+      speakers.push(rawSpeaker)
+    }
+    const spoken = rawDialogue.replace(/（[^）]*）|\([^)]*\)|【[^】]*】|\[[^\]]*\]/g, '').replace(/\s+/g, '')
+    dialogueLineCount += 1
+    dialogueCharCount += spoken.length
+  }
+
+  const estimatedDurationSec = Number((dialogueCharCount / M2_CHARS_PER_SECOND).toFixed(1))
+  const exceeds95sWarning = estimatedDurationSec > M2_MAX_DURATION_SEC
+  const warnings: string[] = []
+  if (exceeds95sWarning) {
+    warnings.push(
+      `Estimated dialogue duration ${estimatedDurationSec}s exceeds ${M2_MAX_DURATION_SEC}s short-drama pacing threshold (${dialogueCharCount} chars at ${M2_CHARS_PER_SECOND} chars/s).`,
+    )
+  }
+
+  return {
+    schema: 'muweave.m2-intake-report.v1',
+    sourceFilename,
+    sceneCount: scenes.length,
+    scenes,
+    speakerCount: speakers.length,
+    speakers,
+    dialogueLineCount,
+    dialogueCharCount,
+    charsPerSecond: M2_CHARS_PER_SECOND,
+    estimatedDurationSec,
+    durationThresholdSec: M2_MAX_DURATION_SEC,
+    exceeds95sWarning,
+    warnings,
+  }
+}
 
 function parseArgv(argv: readonly string[]): ParsedArgs {
   const positional: string[] = []
@@ -89,10 +345,8 @@ Usage:
   muweave bible show
   muweave bible set [--title <text>] [--aspect <ratio>] [--lens <text>] [--lighting <text>] [--style <text>] [--disclosure <text>] [--guardrails a,b] [--expected-revision <rev>]
   muweave qc [--episode <ref>] [--strict]
-  muweave tabs show | preset <default|director|writer|visual_3d|full_studio> | reset
+  muweave tabs show | preset <${TAB_PRESET_IDS.join('|')}> | reset
   muweave canvas show | export-mermaid
-  muweave stage3d show | export-prompts
-  muweave audio show [--episode <ref>]
   muweave cut show [--episode <ref>]
   muweave cut reorder <episodeRef> <shot1,shot2,...>
   muweave cut trim <episodeRef> <shotRef> <seconds>
@@ -115,6 +369,9 @@ Usage:
   muweave tasks trace <taskId>
   muweave tasks cancel <taskId>
   muweave demo [seed] [--force] [--episodes 1|2]
+  muweave intake m2 <script.txt|md> [--out <dir>] [--json] [--ts-fallback]
+  muweave intake m4 <video.mp4> [--out <dir>] [--threshold 0.30] [--extract-audio] [--json] [--ts-fallback]
+  muweave intake audit-check <consistency-audit.json> [--json] [--ts-fallback]
   muweave mcp [--transport stdio|http] [--host 127.0.0.1] [--port 3741] [--auth-token <tok>] [--host-url <url>]
 
 Global flags:
@@ -199,7 +456,201 @@ export async function runMuweaveCli(
     }
   }
 
-  // 2. MCP Server transport
+  // 2. Intake preflight (M2 bought-script / M4 video breakdown / S2 consistency audit check)
+  if (cmd === 'intake') {
+    if (!sub) {
+      return emitError('intake', 'muweave/missing_subcommand', 'Specify an intake mode: m2 <script.txt|md>, m4 <video.mp4>, or audit-check <consistency-audit.json>')
+    }
+
+    if (GO_INTAKE_SUBCOMMANDS.has(sub) && flags['ts-fallback'] !== true) {
+      const goBin = await resolveGoMuweaveBin()
+      if (goBin) {
+        const goCode = await runGoIntake(goBin, argv, stdout, stderr)
+        if (goCode !== null) return goCode
+      }
+    }
+
+    if (sub === 'm2') {
+      const scriptArg = positional[2]
+      if (!scriptArg) {
+        return emitError('intake.m2', 'muweave/missing_input', 'Provide a script file path: muweave intake m2 <script.txt|md> [--out <dir>] [--json]')
+      }
+      const scriptPath = path.resolve(scriptArg)
+      let rawText: string
+      try {
+        rawText = await readFile(scriptPath, 'utf8')
+      } catch (err) {
+        return emitError(
+          'intake.m2',
+          'muweave/input_not_found',
+          err instanceof Error ? `Failed to read script: ${err.message}` : 'Failed to read script file',
+        )
+      }
+
+      const report = analyzeM2Script(rawText, path.basename(scriptPath))
+      const outDir = path.resolve(strFlag(flags, 'out') ?? path.dirname(scriptPath))
+      await mkdir(outDir, { recursive: true })
+      const reportFile = 'm2-intake-report.json'
+      const reportPath = path.join(outDir, reportFile)
+      await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8')
+
+      const humanLines = [
+        `M2 Intake Preflight (${report.sourceFilename}): ${report.sceneCount} scene(s), ${report.speakerCount} speaker(s), ${report.dialogueCharCount} dialogue char(s) (~${report.estimatedDurationSec}s @ ${report.charsPerSecond} chars/s)`,
+        `Speakers: ${report.speakers.length ? report.speakers.join(', ') : '(none)'}`,
+        ...(report.warnings.length ? report.warnings.map((w) => `[WARNING] ${w}`) : []),
+        `Report written: ${path.basename(outDir)}/${reportFile}`,
+      ]
+      return emit(
+        'intake.m2',
+        { ...report, reportFile, written: true },
+        humanLines.join('\n'),
+      )
+    }
+
+    if (sub === 'm4') {
+      const videoArg = positional[2]
+      if (!videoArg) {
+        return emitError('intake.m4', 'muweave/missing_input', 'Provide a video file path: muweave intake m4 <video.mp4> [--out <dir>] [--threshold 0.30] [--extract-audio] [--json]')
+      }
+      const videoPath = path.resolve(videoArg)
+      try {
+        await access(videoPath)
+      } catch {
+        return emitError('intake.m4', 'muweave/input_not_found', `Video file not found: ${path.basename(videoPath)}`)
+      }
+
+      const prepScript = process.env.MUWEAVE_VIDEO_PREP_SCRIPT
+        ? path.resolve(process.env.MUWEAVE_VIDEO_PREP_SCRIPT)
+        : path.join(homedir(), '.agents', 'skills', 'video-breakdown', 'scripts', 'video-prep.mjs')
+      try {
+        await access(prepScript)
+      } catch {
+        return emitError(
+          'intake.m4',
+          'muweave/video_prep_missing',
+          'video-prep.mjs not found at ~/.agents/skills/video-breakdown/scripts/video-prep.mjs',
+        )
+      }
+
+      const rawThreshold = strFlag(flags, 'threshold')
+      const threshold = rawThreshold !== undefined ? Number(rawThreshold) : 0.3
+      if (!Number.isFinite(threshold) || threshold <= 0 || threshold >= 1) {
+        return emitError('intake.m4', 'muweave/invalid_threshold', `Invalid --threshold value: ${rawThreshold} (expected number between 0 and 1, e.g. 0.30)`)
+      }
+
+      const outDir = path.resolve(strFlag(flags, 'out') ?? path.join(path.dirname(videoPath), 'm4-intake-out'))
+      const extractAudio = flags['extract-audio'] === true
+      const prepArgs = [prepScript, videoPath, '--out', outDir, '--threshold', String(threshold), '--json']
+      if (extractAudio) prepArgs.push('--extract-audio')
+
+      try {
+        const { stdout: prepStdout } = await execFileAsync(process.execPath, prepArgs, {
+          encoding: 'utf8',
+          maxBuffer: 32 * 1024 * 1024,
+        })
+        const prepSummary = JSON.parse(prepStdout) as {
+          ok?: boolean
+          manifest_path?: string
+          shot_count?: number
+          duration_ms?: number
+        }
+        const manifestPath = prepSummary.manifest_path ? path.resolve(prepSummary.manifest_path) : path.join(outDir, 'prep-manifest.json')
+        let manifest: {
+          source?: { filename?: string; aspect_ratio?: string; duration_ms?: number; has_audio?: boolean }
+          shot_count?: number
+          avg_shot_ms?: number
+          audio_path?: string | null
+        } = {}
+        try {
+          manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as typeof manifest
+        } catch {
+          // Keep summary fields if manifest read fails unexpectedly
+        }
+
+        const shotCount = manifest.shot_count ?? prepSummary.shot_count ?? 0
+        const durationMs = manifest.source?.duration_ms ?? prepSummary.duration_ms ?? 0
+        const avgShotMs = manifest.avg_shot_ms ?? (shotCount > 0 ? Math.round(durationMs / shotCount) : durationMs)
+        const aspectRatio = manifest.source?.aspect_ratio ?? 'unknown'
+        const audioPath = manifest.audio_path ?? null
+        const sourceFilename = manifest.source?.filename ?? path.basename(videoPath)
+        const nextStep =
+          'Next step: Read the original video and prep-manifest.json with AGY/Gemini native video input, then write beat-blueprint.json conforming to ~/.agents/skills/video-breakdown/references/beat-blueprint.schema.json.'
+
+        const humanLines = [
+          `M4 Intake Prepared (${sourceFilename}): ${shotCount} shot(s), ${(durationMs / 1000).toFixed(1)}s, ${aspectRatio}, avg ${avgShotMs}ms/shot -> ${path.basename(outDir)}/prep-manifest.json`,
+          ...(audioPath ? [`Audio extracted: ${audioPath}`] : []),
+          nextStep,
+        ]
+        return emit(
+          'intake.m4',
+          {
+            sourceFilename,
+            shotCount,
+            durationMs,
+            avgShotMs,
+            aspectRatio,
+            audioPath,
+            manifestFile: 'prep-manifest.json',
+            threshold,
+            extractAudio,
+            nextStep,
+          },
+          humanLines.join('\n'),
+        )
+      } catch (err) {
+        const errObj = err as { stderr?: string; stdout?: string; message?: string }
+        const detail = (errObj.stderr || errObj.stdout || errObj.message || 'video-prep.mjs failed').trim()
+        return emitError('intake.m4', 'muweave/video_prep_failed', detail)
+      }
+    }
+
+    if (sub === 'audit-check') {
+      const auditArg = positional[2]
+      if (!auditArg) {
+        return emitError('intake.audit-check', 'muweave/missing_input', 'Provide a consistency audit JSON path: muweave intake audit-check <consistency-audit.json> [--json]')
+      }
+      const auditPath = path.resolve(auditArg)
+      let rawText: string
+      try {
+        rawText = await readFile(auditPath, 'utf8')
+      } catch (err) {
+        return emitError(
+          'intake.audit-check',
+          'muweave/input_not_found',
+          err instanceof Error ? `Failed to read audit file: ${err.message}` : 'Failed to read audit file',
+        )
+      }
+
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(rawText)
+      } catch (err) {
+        return emitError(
+          'intake.audit-check',
+          'muweave/invalid_json',
+          err instanceof Error ? `Invalid JSON in ${path.basename(auditPath)}: ${err.message}` : 'Invalid JSON',
+        )
+      }
+
+      const result = validateConsistencyAudit(parsed, path.basename(auditPath))
+      const ok = result.valid && result.pass === true
+      const statusLabel = !result.valid ? 'INVALID' : result.pass ? 'PASS' : 'FAIL'
+      const humanLines = [
+        `S2 Consistency Audit Check (${result.sourceFilename}): [${statusLabel}] shot=${result.shotId ?? 'unknown'} overall=${result.overallScore ?? 'n/a'}/100 defects=${result.defectCount} (blockers=${result.blockerCount}) retryHints=${result.retryHintCount}`,
+        ...result.errors.map((e) => `  [ERROR] ${e}`),
+      ]
+      return emit(
+        'intake.audit-check',
+        result as unknown as Record<string, unknown>,
+        humanLines.join('\n'),
+        ok,
+      )
+    }
+
+    return emitError('intake', 'muweave/unknown_subcommand', `Unknown intake subcommand: ${sub} (use m2, m4, or audit-check)`)
+  }
+
+  // 3. MCP Server transport
   if (cmd === 'mcp') {
     const transport = (strFlag(flags, 'transport') ?? 'stdio').toLowerCase()
     const mcpServer = createMuweaveMcpServer({
@@ -413,15 +864,21 @@ export async function runMuweaveCli(
       if (!sub || sub === 'show') {
         const res = await bridge.call('workspace.tabs.get', {})
         if (!res.ok) return emitError('tabs.show', res.error.code, res.error.message)
-        const cfg = (res.data as { config: WorkspaceTabsConfigV1 }).config
+        const { config: cfg } = res.data as WorkspaceTabsResultV1
         return emit('tabs.show', { config: cfg }, `Tabs preset=${cfg.presetId} rev=${cfg.revision} pinned=${cfg.pinnedRoomIds.join(',')}`)
       }
       if (sub === 'preset') {
-        const presetId = positional[2] ?? 'default'
+        const input = positional[2] ?? 'default'
+        const presetId = normalizeWorkspaceTabPresetId(input) ?? input
         const res = await bridge.call('workspace.tabs.save', { presetId })
         if (!res.ok) return emitError('tabs.preset', res.error.code, res.error.message)
-        const cfg = (res.data as { config: WorkspaceTabsConfigV1 }).config
-        return emit('tabs.preset', { config: cfg }, `Applied tabs preset ${cfg.presetId} (rev ${cfg.revision})`)
+        const { config } = res.data as WorkspaceTabsResultV1
+        const deprecation = isLegacyVisualPreset(input) ? LEGACY_PRESET_DEPRECATION : undefined
+        return emit(
+          'tabs.preset',
+          { config, ...(deprecation ? { deprecation } : {}) },
+          `Applied tabs preset ${config.presetId} (rev ${config.revision})${deprecation ? ` — ${deprecation}` : ''}`,
+        )
       }
       if (sub === 'reset') {
         const res = await bridge.call('workspace.tabs.reset', {})
@@ -443,39 +900,6 @@ export async function runMuweaveCli(
         return emit('canvas.export-mermaid', { mermaid, nodeCount: board.nodes.length, edgeCount: board.edges.length }, mermaid)
       }
       return emitError('canvas', 'muweave/unknown_subcommand', `Unknown canvas subcommand: ${sub}`)
-    }
-
-    if (cmd === 'stage3d') {
-      const res = await bridge.call('stage3d.scene.get', {})
-      if (!res.ok) return emitError('stage3d', res.error.code, res.error.message)
-      const scenes = (res.data as { scenes: Stage3dScenesV1 }).scenes
-      const list = Object.values(scenes.scenes)
-      if (!sub || sub === 'show') {
-        return emit('stage3d.show', { scenes }, `Stage3D rev=${scenes.revision}: ${list.length} shot scene(s)`)
-      }
-      if (sub === 'export-prompts') {
-        const prompts = list.map((s) => ({ shotRef: s.shotRef, ...compileStage3dPrompt(s) }))
-        const human = prompts.length
-          ? prompts.map((p) => `${p.shotRef} [${p.shotScale}]: ${p.zh}`).join('\n')
-          : 'No 3D scenes saved.'
-        return emit('stage3d.export-prompts', { prompts }, human)
-      }
-      return emitError('stage3d', 'muweave/unknown_subcommand', `Unknown stage3d subcommand: ${sub}`)
-    }
-
-    if (cmd === 'audio') {
-      if (!sub || sub === 'show') {
-        const episodeRef = strFlag(flags, 'episode')
-        const res = await bridge.call('audio.mix.get', episodeRef ? { episodeRef } : {})
-        if (!res.ok) return emitError('audio.show', res.error.code, res.error.message)
-        const mix = (res.data as { mix: AudioMixConfigV1 }).mix
-        return emit(
-          'audio.show',
-          { mix },
-          `Audio Mix rev=${mix.revision} master=${mix.masterGainPct}% voice=${mix.tracks.voice.gainPct}% music=${mix.tracks.music.gainPct}% sfx=${mix.tracks.sfx.gainPct}% cues=${mix.cues.length}`,
-        )
-      }
-      return emitError('audio', 'muweave/unknown_subcommand', `Unknown audio subcommand: ${sub}`)
     }
 
     if (cmd === 'export') {

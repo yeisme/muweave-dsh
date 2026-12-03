@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import {
-  DramaSessionView,
   SESSION_LOG_PREFIX,
   THEATER_ROOM_STORAGE_KEY,
   TheaterPage,
@@ -14,10 +13,11 @@ import {
   theaterSeatOwner,
   type DshClientContextLike,
   getTheaterRooms,
+  resetModuleLayout,
 } from '@yeisme/dsh-muweave-core/client'
+import { registerTheaterRoom } from '../packages/dsh-muweave-core/src/client/theater/registry'
 import { apply as applyWorkbench } from '@yeisme/dsh-muweave-workbench/client'
-import { apply as applyEikona } from '@yeisme/dsh-muweave-eikona/client'
-import { apply as applyScript } from '@yeisme/dsh-muweave-script/client'
+import { apply as applyEikona } from '@yeisme/dsh-muweave-assets/client'
 import { apply as applyDrama } from '@yeisme/dsh-muweave-drama/client'
 import { apply as applyKit } from '@yeisme/dsh-muweave-kit/client'
 
@@ -110,11 +110,7 @@ function registerRoom(
       title: () => `${roomTitle} 全名`,
       roomTitle: () => roomTitle,
       domains: [id === 'room-drama' ? 'drama' : id],
-      companionId: `${id}/companion`,
-      companionTitle: () => `${roomTitle} 伴侣`,
       icon: () => null,
-      stageTabs: [],
-      renderRightbarCompanion: () => null,
     },
     MainComponent: () => (
       <WorkspaceShell title={`${roomTitle} 全名`} rpc={emptyRpc} t={t} stageTabs={[]} />
@@ -127,6 +123,7 @@ function registerRoom(
 
 afterEach(() => {
   cleanup()
+  resetModuleLayout()
   globalThis.localStorage?.clear()
 })
 
@@ -137,7 +134,7 @@ describe('做剧剧场: one sidebar entry with owner handoff', () => {
     const b = host.plugin()
     const c = host.plugin()
     registerRoom(a.ctx, 'room-overview', 41, '总览')
-    registerRoom(b.ctx, 'room-drama', 44, '分镜生产', { sessionView: { id: 'muweave-drama', order: 20 } })
+    registerRoom(b.ctx, 'room-drama', 44, '分镜生产', { sessionView: { id: 'muweave-drama', order: 23, label: () => '剧本与分镜', mode: 'main' } })
     registerRoom(c.ctx, 'room-kit', 45, '工具箱')
 
     const shared = [
@@ -174,26 +171,29 @@ describe('做剧剧场: one sidebar entry with owner handoff', () => {
   })
 })
 
-describe('做剧剧场: the five real plugins', () => {
-  it('collapse into one sidebar entry with six short-named rooms (workbench owns two), and only drama adds the session tab', () => {
+describe('做剧剧场: plugin registration', () => {
+  it('registers Drama as the room for both script and drama elements', () => {
     const host = createHost()
-    const plugins = [applyWorkbench, applyEikona, applyScript, applyDrama, applyKit].map((apply) => {
+    const plugins = [applyWorkbench, applyEikona, applyDrama, applyKit].map((apply) => {
       const p = host.plugin()
       apply(p.ctx)
       return p
     })
     expect(host.slots.filter((s) => s.startsWith('sidebar.panellist:'))).toEqual(['sidebar.panellist:muweave-theater'])
     expect(host.slots.filter((s) => s.startsWith('main:'))).toEqual(['main:muweave-theater'])
-    expect(host.slots.filter((s) => s.startsWith('conversation.view:'))).toEqual(['conversation.view:muweave-drama'])
+    expect(host.slots.filter((s) => s.startsWith('conversation.view:'))).toEqual([
+      'conversation.view:muweave-workbench',
+      'conversation.view:muweave-assets',
+      'conversation.view:muweave-drama',
+    ])
     expect(host.rightTabs).toEqual(['muweave-theater/companion'])
     expect(getTheaterRooms().map((r) => [r.id, r.title()])).toEqual([
-      ['muweave-workbench', '总览'],
-      ['muweave-eikona', '视觉'],
-      ['muweave-script', '剧本'],
-      ['muweave-drama', '分镜生产'],
-      ['muweave-draft', '成稿'],
+      ['muweave-workbench', '做剧总览'],
+      ['muweave-drama', '剧本与分镜'],
+      ['muweave-assets', '资产库'],
       ['muweave-kit', '工具箱'],
     ])
+    expect(getTheaterRooms().find((room) => room.id === 'muweave-drama')?.domains).toEqual(['drama', 'script'])
     for (const p of plugins) p.dispose()
     expect(host.slots).toEqual([])
     expect(getTheaterRooms()).toEqual([])
@@ -201,6 +201,38 @@ describe('做剧剧场: the five real plugins', () => {
 })
 
 describe('做剧剧场: workspace switcher', () => {
+  it('lists registered rooms in the command palette and removes a room when it unloads', () => {
+    const unregister = registerTheaterRoom({
+      id: 'muweave-canvas',
+      order: 42,
+      title: () => '画布',
+      description: () => '创作画布',
+      domains: [],
+      icon: () => null,
+      Main: () => null,
+      Companion: () => null,
+    })
+    globalThis.localStorage.setItem('muweave.cmdk.recent.v1', JSON.stringify(['room-muweave-draft', 'room-muweave-stage3d']))
+    try {
+      render(<WorkspaceShell title="总览" rpc={emptyRpc} t={t} stageTabs={[]} />)
+      fireEvent.click(document.querySelector('[data-muweave-open-palette]')!)
+      const canvas = screen.getByRole('option', { name: /^画布/ })
+      expect(canvas.closest('ul')?.previousElementSibling?.textContent).toBe(t('commandGroupRecent'))
+      expect(document.getElementById('mw-cmdk-room-muweave-draft')).toBeNull()
+      expect(document.getElementById('mw-cmdk-room-muweave-stage3d')).toBeNull()
+      expect(document.getElementById('mw-cmdk-room-muweave-script')).toBeNull()
+      for (const app of ['analysis', 'script', 'breakdown', 'canvas', 'storyboard'] as const) {
+        expect(document.getElementById(`mw-cmdk-studio-${app}`)).toBeTruthy()
+      }
+
+      act(unregister)
+      expect(screen.queryByRole('option', { name: /^画布/ })).toBeNull()
+      expect(screen.getByRole('option', { name: /模块台/ })).toBeTruthy()
+    } finally {
+      unregister()
+    }
+  })
+
   it('opens a menu of rooms, switches by keyboard and Alt+N, closes on Escape and remembers the room', async () => {
     const host = createHost()
     const a = host.plugin()
@@ -259,33 +291,5 @@ describe('做剧剧场: workspace switcher', () => {
     expect(getActiveTheaterRoomId()).toBe('room-overview')
     a.dispose()
     b.dispose()
-  })
-})
-
-describe('会话「做剧」view', () => {
-  it('shows an empty state with a way into the theater, then the session log once it has entries', async () => {
-    let opened: unknown[] = []
-    const { rerender } = render(
-      <DramaSessionView rpc={emptyRpc} t={t} sessionId="s-empty" onOpenTheater={(target) => opened.push(target)} />,
-    )
-    expect(screen.getByText('这个会话还没碰过做剧内容。')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '进入做剧剧场' }))
-    expect(opened).toEqual([undefined])
-
-    opened = []
-    act(() => {
-      appendSessionLog('s-1', { kind: 'mentioned', ref: 'el_shot_01|scaena|bd/1|sha256:abc', label: '第一场 / 镜 1' })
-      appendSessionLog('s-1', { kind: 'handoff', ref: 'el_scene_02|auctra|sc/2|sha256:def', label: '第二场' })
-    })
-    expect(JSON.parse(globalThis.localStorage.getItem(`${SESSION_LOG_PREFIX}s-1`) ?? '[]')).toHaveLength(2)
-    rerender(<DramaSessionView rpc={emptyRpc} t={t} sessionId="s-1" onOpenTheater={(target) => opened.push(target)} />)
-    const rows = screen.getAllByRole('listitem')
-    expect(rows[0]?.textContent).toContain('第二场')
-    expect(rows[0]?.textContent).toContain('交接到对话')
-    expect(rows[1]?.textContent).toContain('@ 引用')
-    fireEvent.click(screen.getAllByRole('button', { name: '在剧场定位' })[1] as HTMLElement)
-    expect(opened).toEqual([{ ref: 'el_shot_01|scaena|bd/1|sha256:abc' }])
-    expect(screen.getByRole('group', { name: '会话做剧分区' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: '本会话 2' }).getAttribute('aria-pressed')).toBe('true')
   })
 })

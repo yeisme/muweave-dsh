@@ -19,6 +19,10 @@ import {
   type MuweaveTranslator,
   type TemplateCatalogEntryV1,
 } from '@yeisme/dsh-muweave-core/client'
+import { AGENT_CONTROL_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/agent-control.css'
+import { KIT_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/kit.css'
+import { TOOLVIEW_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/toolview.css'
+import { TOOL_CARD_COMPONENTS, TOOL_CARD_KEYS, type ToolCallOwnerProps } from './toolviews/index'
 
 export const name = '@yeisme/dsh-muweave-kit'
 export const inject: readonly string[] = ['slots', 'locale', 'sidebarRightTabs']
@@ -31,10 +35,47 @@ const zh = {
   panelTitle: '创作工具箱',
   roomTitle: '工具箱',
   subtitle: 'CLI / Skills / 预设提示词',
+  heroLede: '汇总预设提示词配方、Playbook 编排、创作者记忆与只读诊断命令卡。',
   companionTitle: '提示词与 CLI 快捷卡',
   tabTemplates: '预设提示词',
   tabSkills: '创作技能',
+  tabMemoryLearnings: '记忆与经验',
   tabCli: 'CLI 操作卡',
+  playbookV2Title: 'Playbook Apps v2 · 委派给 Worker Bot',
+  playbookWorkerLabel: '目标 Worker Bot',
+  playbookWorkerEmpty: '暂无可用 Worker Bot',
+  playbookBudgetUnit: '预算单位',
+  playbookBudgetAmount: '预算上限',
+  playbookDelegateBtn: '一键委派执行',
+  playbookDelegatedReceipt: '已委派任务',
+  memoryTitle: '三层创作记忆 (memory.v1)',
+  memoryTierAll: '全部层级',
+  memoryTierStudio: '工作室偏好',
+  memoryTierProject: '项目记忆',
+  memoryTierEpisode: '分集笔记',
+  memoryKeyLabel: '记忆键名',
+  memoryContentLabel: '记忆内容 (<= 1024 B)',
+  memoryTagsLabel: '标签（逗号分隔）',
+  memorySaveBtn: '保存记忆',
+  memoryUpdateBtn: '更新记忆',
+  memoryCancelEditBtn: '取消编辑',
+  memoryDeleteBtn: '删除',
+  memoryStageBtn: '引用 @mem:',
+  memoryEmpty: '当前层级暂无记忆条目。',
+  learningsTitle: '确认沉淀的经验 (learnings.v1)',
+  learningTitleLabel: '经验标题',
+  learningDomainLabel: '所属域',
+  learningTriggerLabel: '触发条件',
+  learningPlaybookLabel: '推荐 Playbook ID（可选）',
+  learningStepsLabel: '检查清单步骤（每行一步）',
+  learningConfirmLabel: '我已确认该经验已脱敏且可供后续复用',
+  learningSaveBtn: '记录经验',
+  learningEmpty: '暂无已确认的经验条目。',
+  learningUsePlaybookBtn: '套用 Playbook',
+  skillGuideTitle: '实时 Skill Guide (agent.skill.guide)',
+  skillGuideRefreshBtn: '刷新指南',
+  skillGuideCopyBtn: '复制指南',
+  skillGuideCopied: '已复制指南',
   stageTemplateBtn: '组装并推入助手',
   copyPromptBtn: '复制提示词',
   copiedPromptReceipt: '已复制提示词',
@@ -98,10 +139,47 @@ const en: Record<keyof typeof zh, string> = {
   panelTitle: 'Creator Toolkit',
   roomTitle: 'Toolkit',
   subtitle: 'CLI / Skills / Prompts',
+  heroLede: 'Browse prompt recipes, playbooks, creator memories, and read-only diagnostic commands.',
   companionTitle: 'Prompts & Safe CLI',
   tabTemplates: 'Prompt Presets',
   tabSkills: 'Creator Skills',
+  tabMemoryLearnings: 'Memory & Learnings',
   tabCli: 'CLI Cards',
+  playbookV2Title: 'Playbook Apps v2 · Delegate to Worker Bot',
+  playbookWorkerLabel: 'Target Worker Bot',
+  playbookWorkerEmpty: 'No active worker bot available',
+  playbookBudgetUnit: 'Budget Unit',
+  playbookBudgetAmount: 'Budget Ceiling',
+  playbookDelegateBtn: 'Delegate Playbook',
+  playbookDelegatedReceipt: 'Delegated Task',
+  memoryTitle: '3-Tier Creator Memory (memory.v1)',
+  memoryTierAll: 'All Tiers',
+  memoryTierStudio: 'Studio Prefs',
+  memoryTierProject: 'Project Memory',
+  memoryTierEpisode: 'Episode Notes',
+  memoryKeyLabel: 'Memory Key',
+  memoryContentLabel: 'Content (<= 1024 B)',
+  memoryTagsLabel: 'Tags (comma separated)',
+  memorySaveBtn: 'Save Memory',
+  memoryUpdateBtn: 'Update Memory',
+  memoryCancelEditBtn: 'Cancel Edit',
+  memoryDeleteBtn: 'Delete',
+  memoryStageBtn: 'Stage @mem:',
+  memoryEmpty: 'No memory entries in this tier.',
+  learningsTitle: 'Verified Learnings (learnings.v1)',
+  learningTitleLabel: 'Learning Title',
+  learningDomainLabel: 'Domain',
+  learningTriggerLabel: 'Trigger Condition',
+  learningPlaybookLabel: 'Recommended Playbook ID (optional)',
+  learningStepsLabel: 'Checklist Steps (one per line)',
+  learningConfirmLabel: 'Confirmed sanitized and ready for reuse',
+  learningSaveBtn: 'Record Learning',
+  learningEmpty: 'No verified learnings recorded yet.',
+  learningUsePlaybookBtn: 'Load Playbook',
+  skillGuideTitle: 'Live Skill Guide (agent.skill.guide)',
+  skillGuideRefreshBtn: 'Refresh Guide',
+  skillGuideCopyBtn: 'Copy Guide',
+  skillGuideCopied: 'Guide copied',
   stageTemplateBtn: 'Compose & Stage to Assistant',
   copyPromptBtn: 'Copy Prompt',
   copiedPromptReceipt: 'Prompt copied',
@@ -372,6 +450,51 @@ function capabilityIdForTemplate(tpl: TemplateCatalogEntryV1): string {
   return 'eikona.image.generate'
 }
 
+type MemoryTier = 'studio_prefs' | 'project_memory' | 'episode_notes'
+
+interface KitWorkerBotRow {
+  botId: string
+  role: string
+  state: string
+  capabilityGrants?: readonly string[]
+}
+
+interface KitMemoryEntry {
+  memoryId: string
+  tier: MemoryTier
+  scopeId?: string
+  key: string
+  content: string
+  tags?: string[]
+  revision: number
+}
+
+interface KitLearningEntry {
+  learningId: string
+  title: string
+  domain: string
+  triggerCondition: string
+  recommendedPlaybookId?: string
+  checklistSteps: string[]
+  verifiedCount: number
+  lastVerifiedAt: string
+  revision: number
+}
+
+interface KitSkillGuideData {
+  header?: string
+  pkgVersion?: string
+  protocolRevision?: number
+  markdown: string
+}
+
+function makeKitIdempotencyKey(prefix: string): string {
+  const c = globalThis.crypto as Crypto | undefined
+  return c?.randomUUID
+    ? `${prefix}-${c.randomUUID()}`
+    : `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+}
+
 export function KitMainPage({
   rpc,
   t,
@@ -387,6 +510,36 @@ export function KitMainPage({
   const [slotValues, setSlotValues] = useState<Record<string, string>>({})
   const [previewOutput, setPreviewOutput] = useState<string>('')
   const [copiedReceipt, setCopiedReceipt] = useState<boolean>(false)
+  const [workspaceId, setWorkspaceId] = useState<string>('default')
+  const [workerBots, setWorkerBots] = useState<KitWorkerBotRow[]>([])
+  const [targetWorkerId, setTargetWorkerId] = useState<string>('')
+  const [budgetUnit, setBudgetUnit] = useState<'usd' | 'credits'>('usd')
+  const [budgetAmount, setBudgetAmount] = useState<string>('1.5')
+  const [delegateBusy, setDelegateBusy] = useState<boolean>(false)
+  const [delegateReceipt, setDelegateReceipt] = useState<string>('')
+  const [delegateError, setDelegateError] = useState<string>('')
+
+  const [memoryTierFilter, setMemoryTierFilter] = useState<'all' | MemoryTier>('all')
+  const [memories, setMemories] = useState<KitMemoryEntry[]>([])
+  const [memFormTier, setMemFormTier] = useState<MemoryTier>('project_memory')
+  const [memFormKey, setMemFormKey] = useState<string>('')
+  const [memFormContent, setMemFormContent] = useState<string>('')
+  const [memFormTags, setMemFormTags] = useState<string>('')
+  const [editingMemory, setEditingMemory] = useState<KitMemoryEntry | null>(null)
+  const [memNotice, setMemNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
+
+  const [learnings, setLearnings] = useState<KitLearningEntry[]>([])
+  const [learnTitle, setLearnTitle] = useState<string>('')
+  const [learnDomain, setLearnDomain] = useState<string>('eikona')
+  const [learnTrigger, setLearnTrigger] = useState<string>('')
+  const [learnPlaybook, setLearnPlaybook] = useState<string>('')
+  const [learnSteps, setLearnSteps] = useState<string>('')
+  const [learnConfirmed, setLearnConfirmed] = useState<boolean>(true)
+  const [learnNotice, setLearnNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
+
+  const [skillGuide, setSkillGuide] = useState<KitSkillGuideData | null>(null)
+  const [skillGuideCopied, setSkillGuideCopied] = useState<boolean>(false)
+
   const [mcpMode, setMcpMode] = useState<McpConfigMode>('stdio')
   const [copiedMcpReceipt, setCopiedMcpReceipt] = useState<boolean>(false)
   const [copiedCliId, setCopiedCliId] = useState<string | null>(null)
@@ -409,6 +562,33 @@ export function KitMainPage({
     }
   }, [rpc])
 
+  const loadAgentControlData = useCallback(async () => {
+    const [rosterRes, memRes, learnRes, guideRes, bundleRes] = await Promise.allSettled([
+      rpc.call<{ bots?: KitWorkerBotRow[] }>('bot.roster' as never, {}),
+      rpc.call<{ entries?: KitMemoryEntry[] }>('memory.list' as never, {}),
+      rpc.call<{ learnings?: KitLearningEntry[] }>('learnings.list' as never, {}),
+      rpc.call<KitSkillGuideData>('agent.skill.guide' as never, {}),
+      rpc.call<{ projectId?: string }>('bundle.elements.list', {}),
+    ])
+    if (bundleRes.status === 'fulfilled' && bundleRes.value?.ok && typeof bundleRes.value.data?.projectId === 'string' && bundleRes.value.data.projectId.trim()) {
+      setWorkspaceId(bundleRes.value.data.projectId)
+    }
+    if (rosterRes.status === 'fulfilled' && rosterRes.value?.ok && Array.isArray(rosterRes.value.data?.bots)) {
+      const workers = rosterRes.value.data.bots.filter((b) => b.role === 'worker' && b.state !== 'retired')
+      setWorkerBots(workers)
+      setTargetWorkerId((prev) => (prev && workers.some((w) => w.botId === prev) ? prev : workers[0]?.botId ?? ''))
+    }
+    if (memRes.status === 'fulfilled' && memRes.value?.ok && Array.isArray(memRes.value.data?.entries)) {
+      setMemories(memRes.value.data.entries)
+    }
+    if (learnRes.status === 'fulfilled' && learnRes.value?.ok && Array.isArray(learnRes.value.data?.learnings)) {
+      setLearnings(learnRes.value.data.learnings)
+    }
+    if (guideRes.status === 'fulfilled' && guideRes.value?.ok && typeof guideRes.value.data?.markdown === 'string') {
+      setSkillGuide(guideRes.value.data)
+    }
+  }, [rpc])
+
   const loadCatalogs = useCallback(async () => {
     const [tplRes, cliRes] = await Promise.all([
       rpc.call<{ templates: TemplateCatalogEntryV1[] }>('templates.list', {}),
@@ -416,8 +596,8 @@ export function KitMainPage({
     ])
     if (tplRes.ok && Array.isArray(tplRes.data?.templates) && tplRes.data.templates.length > 0) setTemplates(tplRes.data.templates)
     if (cliRes.ok && Array.isArray(cliRes.data?.operations) && cliRes.data.operations.length > 0) setCliCards(cliRes.data.operations)
-    await loadAdapters()
-  }, [rpc, loadAdapters])
+    await Promise.all([loadAdapters(), loadAgentControlData()])
+  }, [rpc, loadAdapters, loadAgentControlData])
 
   useEffect(() => {
     void loadCatalogs()
@@ -433,7 +613,7 @@ export function KitMainPage({
 
   const renderCurrentPreview = async (): Promise<string | undefined> => {
     if (!activeTemplate) return undefined
-    const res = await rpc.call<{ structuredInstruction: string; templateRef: string }>('templates.render_preview', {
+    const res = await rpc.call<{ structuredInstruction?: string; templateRef: string }>('templates.render_preview', {
       templateRef: activeTemplate.templateRef,
       values: slotValues,
     })
@@ -441,9 +621,141 @@ export function KitMainPage({
       setPreviewOutput(`✕ ${res.error.message}`)
       return undefined
     }
-    setPreviewOutput(res.data.structuredInstruction)
-    return res.data.structuredInstruction
+    const text = res.data?.structuredInstruction || activeTemplate.summary
+    setPreviewOutput(text)
+    return text
   }
+
+  const handleDelegatePlaybook = async () => {
+    if (!activeTemplate || !targetWorkerId) return
+    setDelegateBusy(true)
+    setDelegateError('')
+    setDelegateReceipt('')
+    try {
+      const rendered = await renderCurrentPreview()
+      const goalText = (rendered ? `${activeTemplate.title}: ${rendered}` : activeTemplate.title).slice(0, 400)
+      const parsedAmount = Number(budgetAmount)
+      const budgetCeiling =
+        budgetAmount.trim() !== '' && Number.isFinite(parsedAmount) && parsedAmount >= 0
+          ? { unit: budgetUnit, amount: parsedAmount }
+          : undefined
+      const res = await rpc.call<{ task?: { taskId?: string; traceId?: string; status?: string } }>('task.delegate' as never, {
+        workspaceId,
+        assignedBy: 'muweave-manager',
+        assignedToBotId: targetWorkerId,
+        goal: goalText,
+        idempotencyKey: makeKitIdempotencyKey(`playbook-${activeTemplate.releaseId}`),
+        ...(budgetCeiling ? { budgetCeiling } : {}),
+      })
+      if (!res.ok) {
+        setDelegateError(`[${res.error.code}] ${res.error.message}`)
+        return
+      }
+      const taskId = res.data?.task?.taskId ?? 'task'
+      const traceId = res.data?.task?.traceId ? ` · ${res.data.task.traceId}` : ''
+      setDelegateReceipt(`${t('playbookDelegatedReceipt')}: ${taskId}${traceId}`)
+    } finally {
+      setDelegateBusy(false)
+    }
+  }
+
+  const handleSaveMemory = async () => {
+    const key = memFormKey.trim()
+    const content = memFormContent.trim()
+    if (!key || !content) return
+    setMemNotice(null)
+    const tags = memFormTags
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+    const res = await rpc.call<{ entry?: KitMemoryEntry }>('memory.upsert' as never, {
+      ...(editingMemory ? { memoryId: editingMemory.memoryId } : {}),
+      tier: memFormTier,
+      workspaceId,
+      key,
+      content,
+      tags,
+      expectedRevision: editingMemory ? editingMemory.revision : 0,
+    })
+    if (!res.ok) {
+      setMemNotice({ tone: 'bad', text: `[${res.error.code}] ${res.error.message}` })
+      return
+    }
+    setMemNotice({ tone: 'ok', text: `${key} (${res.data?.entry?.revision ?? 1})` })
+    setMemFormKey('')
+    setMemFormContent('')
+    setMemFormTags('')
+    setEditingMemory(null)
+    await loadAgentControlData()
+  }
+
+  const handleDeleteMemory = async (entry: KitMemoryEntry) => {
+    setMemNotice(null)
+    const res = await rpc.call('memory.delete' as never, {
+      memoryId: entry.memoryId,
+      expectedRevision: entry.revision,
+    })
+    if (!res.ok) {
+      setMemNotice({ tone: 'bad', text: `[${res.error.code}] ${res.error.message}` })
+      return
+    }
+    await loadAgentControlData()
+  }
+
+  const handleSaveLearning = async () => {
+    const title = learnTitle.trim()
+    const triggerCondition = learnTrigger.trim()
+    if (!title || !triggerCondition) return
+    setLearnNotice(null)
+    const checklistSteps = learnSteps
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean)
+    const res = await rpc.call<{ learning?: KitLearningEntry }>('learnings.record' as never, {
+      title,
+      domain: learnDomain.trim() || 'general',
+      triggerCondition,
+      ...(learnPlaybook.trim() ? { recommendedPlaybookId: learnPlaybook.trim() } : {}),
+      checklistSteps,
+      userConfirmed: learnConfirmed,
+    })
+    if (!res.ok) {
+      setLearnNotice({ tone: 'bad', text: `[${res.error.code}] ${res.error.message}` })
+      return
+    }
+    setLearnNotice({ tone: 'ok', text: title })
+    setLearnTitle('')
+    setLearnTrigger('')
+    setLearnPlaybook('')
+    setLearnSteps('')
+    await loadAgentControlData()
+  }
+
+  const handleDeleteLearning = async (entry: KitLearningEntry) => {
+    setLearnNotice(null)
+    const res = await rpc.call('learnings.delete' as never, {
+      learningId: entry.learningId,
+      expectedRevision: entry.revision,
+    })
+    if (!res.ok) {
+      setLearnNotice({ tone: 'bad', text: `[${res.error.code}] ${res.error.message}` })
+      return
+    }
+    await loadAgentControlData()
+  }
+
+  const handleRefreshSkillGuide = async () => {
+    setSkillGuideCopied(false)
+    const res = await rpc.call<KitSkillGuideData>('agent.skill.guide' as never, { workspaceId })
+    if (res.ok && typeof res.data?.markdown === 'string') {
+      setSkillGuide(res.data)
+    }
+  }
+
+  const visibleMemories = useMemo(
+    () => (memoryTierFilter === 'all' ? memories : memories.filter((m) => m.tier === memoryTierFilter)),
+    [memories, memoryTierFilter],
+  )
 
   const handleComposeTemplate = async () => {
     if (!activeTemplate) return
@@ -612,7 +924,7 @@ export function KitMainPage({
         <RoomHero
           eyebrow={t('subtitle')}
           title={t('panelTitle')}
-          lede={templates[0]?.summary}
+          lede={t('heroLede')}
           stats={[
             { icon: 'spark', value: templates.length, label: t('tabTemplates') },
             { icon: 'at', value: CREATOR_CHINESE_SKILLS.length, label: t('tabSkills') },
@@ -764,10 +1076,466 @@ export function KitMainPage({
                         </pre>
                       </div>
                     ) : null}
+                    <div className="mw-dsh-card mw-stack" data-flat="true" data-gap="sm" data-kit-playbook-v2="true">
+                      <span className="mw-eyebrow">{t('playbookV2Title')}</span>
+                      <div className="mw-form-grid">
+                        <label className="mw-field">
+                          <span>{t('playbookWorkerLabel')}</span>
+                          <select
+                            className="mw-input"
+                            data-kit-playbook-worker="true"
+                            aria-label={t('playbookWorkerLabel')}
+                            value={targetWorkerId}
+                            onChange={(e) => setTargetWorkerId(e.target.value)}
+                          >
+                            {workerBots.length === 0 ? (
+                              <option value="">{t('playbookWorkerEmpty')}</option>
+                            ) : (
+                              workerBots.map((bot) => (
+                                <option key={bot.botId} value={bot.botId}>
+                                  {`${bot.botId} (${bot.state})`}
+                                </option>
+                              ))
+                            )}
+                          </select>
+                        </label>
+                        <label className="mw-field">
+                          <span>{t('playbookBudgetUnit')}</span>
+                          <select
+                            className="mw-input"
+                            data-kit-playbook-budget-unit="true"
+                            aria-label={t('playbookBudgetUnit')}
+                            value={budgetUnit}
+                            onChange={(e) => setBudgetUnit(e.target.value as 'usd' | 'credits')}
+                          >
+                            <option value="usd">USD</option>
+                            <option value="credits">Credits</option>
+                          </select>
+                        </label>
+                        <label className="mw-field">
+                          <span>{t('playbookBudgetAmount')}</span>
+                          <input
+                            className="mw-input"
+                            type="number"
+                            min="0"
+                            step="any"
+                            data-kit-playbook-budget-amount="true"
+                            aria-label={t('playbookBudgetAmount')}
+                            value={budgetAmount}
+                            onChange={(e) => setBudgetAmount(e.target.value)}
+                          />
+                        </label>
+                      </div>
+                      <div className="mw-row" data-gap="sm">
+                        <button
+                          type="button"
+                          className="mw-dsh-btn"
+                          data-variant="quiet"
+                          data-size="sm"
+                          data-kit-playbook-delegate="true"
+                          disabled={!targetWorkerId || delegateBusy}
+                          onClick={() => void handleDelegatePlaybook()}
+                        >
+                          <Icon name="handoff" />
+                          {t('playbookDelegateBtn')}
+                        </button>
+                        {delegateReceipt ? (
+                          <span className="mw-status" role="status" data-tone="ok" data-kit-playbook-delegate-receipt="true">
+                            <span className="mw-dot" />
+                            {delegateReceipt}
+                          </span>
+                        ) : null}
+                        {delegateError ? (
+                          <span className="mw-status" role="alert" data-tone="bad" data-kit-playbook-delegate-error="true">
+                            <span className="mw-dot" />
+                            {delegateError}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
                   </form>
                 ) : null}
               </div>
             ),
+        },
+        {
+          id: 'memory-learnings',
+          label: () => t('tabMemoryLearnings'),
+          render: () => (
+            <div className="mw-stack" data-gap="lg" data-kit-memory-studio="true">
+              <div className="mw-split-2">
+                <section className="mw-dsh-card mw-stack" data-flat="true" data-gap="sm" data-kit-memory-section="true">
+                  <SectionHead title={t('memoryTitle')} meta={String(visibleMemories.length)} />
+                  <div className="mw-row" data-gap="xs" role="group" aria-label={t('memoryTitle')}>
+                    {(
+                      [
+                        { id: 'all', labelKey: 'memoryTierAll' },
+                        { id: 'studio_prefs', labelKey: 'memoryTierStudio' },
+                        { id: 'project_memory', labelKey: 'memoryTierProject' },
+                        { id: 'episode_notes', labelKey: 'memoryTierEpisode' },
+                      ] as const
+                    ).map((tierOpt) => {
+                      const active = memoryTierFilter === tierOpt.id
+                      return (
+                        <button
+                          key={tierOpt.id}
+                          type="button"
+                          className="mw-ac-filter-btn"
+                          data-kit-memory-tier-filter={tierOpt.id}
+                          aria-pressed={active}
+                          onClick={() => setMemoryTierFilter(tierOpt.id)}
+                        >
+                          {t(tierOpt.labelKey)}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  {visibleMemories.length === 0 ? (
+                    <p className="mw-dsh-muted" data-kit-memory-empty="true">
+                      {t('memoryEmpty')}
+                    </p>
+                  ) : (
+                    <ul className="mw-stack" data-gap="xs" data-kit-memory-list="true">
+                      {visibleMemories.map((entry) => (
+                        <li key={entry.memoryId} className="mw-dsh-card" data-kit-memory-item={entry.memoryId}>
+                          <div className="mw-spread">
+                            <span className="mw-title">{entry.key}</span>
+                            <span className="mw-chip" data-mono="true">
+                              {`${entry.tier} · v${entry.revision}`}
+                            </span>
+                          </div>
+                          <p className="mw-dsh-muted">{entry.content}</p>
+                          <div className="mw-row" data-gap="xs">
+                            <button
+                              type="button"
+                              className="mw-dsh-btn"
+                              data-variant="quiet"
+                              data-size="sm"
+                              data-kit-memory-stage={entry.memoryId}
+                              onClick={() =>
+                                stageItemToFloatingAgent({
+                                  kind: 'memory',
+                                  ref: `mem:memory:${entry.tier}:${entry.memoryId}`,
+                                  label: entry.key,
+                                  serializedLine: `[MuWeaveMemory tier=${entry.tier} id=${entry.memoryId} key=${entry.key} content=${entry.content.slice(0, 512)}]`,
+                                })
+                              }
+                            >
+                              {t('memoryStageBtn')}
+                            </button>
+                            <button
+                              type="button"
+                              className="mw-dsh-btn"
+                              data-variant="ghost"
+                              data-size="sm"
+                              data-kit-memory-edit={entry.memoryId}
+                              onClick={() => {
+                                setEditingMemory(entry)
+                                setMemFormTier(entry.tier)
+                                setMemFormKey(entry.key)
+                                setMemFormContent(entry.content)
+                                setMemFormTags((entry.tags ?? []).join(', '))
+                              }}
+                            >
+                              <Icon name="edit" />
+                            </button>
+                            <button
+                              type="button"
+                              className="mw-dsh-btn"
+                              data-variant="danger"
+                              data-size="sm"
+                              data-kit-memory-delete={entry.memoryId}
+                              onClick={() => void handleDeleteMemory(entry)}
+                            >
+                              {t('memoryDeleteBtn')}
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <form
+                    className="mw-stack"
+                    data-gap="xs"
+                    data-kit-memory-form="true"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      void handleSaveMemory()
+                    }}
+                  >
+                    <label className="mw-field">
+                      <span>{t('memoryTierAll')}</span>
+                      <select
+                        className="mw-input"
+                        data-kit-memory-tier="true"
+                        value={memFormTier}
+                        onChange={(e) => setMemFormTier(e.target.value as MemoryTier)}
+                      >
+                        <option value="studio_prefs">{t('memoryTierStudio')}</option>
+                        <option value="project_memory">{t('memoryTierProject')}</option>
+                        <option value="episode_notes">{t('memoryTierEpisode')}</option>
+                      </select>
+                    </label>
+                    <label className="mw-field">
+                      <span>{t('memoryKeyLabel')}</span>
+                      <input
+                        className="mw-input"
+                        type="text"
+                        data-kit-memory-key="true"
+                        value={memFormKey}
+                        onChange={(e) => setMemFormKey(e.target.value)}
+                      />
+                    </label>
+                    <label className="mw-field">
+                      <span>{t('memoryContentLabel')}</span>
+                      <textarea
+                        className="mw-input"
+                        rows={3}
+                        data-kit-memory-content="true"
+                        value={memFormContent}
+                        onChange={(e) => setMemFormContent(e.target.value)}
+                      />
+                    </label>
+                    <label className="mw-field">
+                      <span>{t('memoryTagsLabel')}</span>
+                      <input
+                        className="mw-input"
+                        type="text"
+                        data-kit-memory-tags="true"
+                        value={memFormTags}
+                        onChange={(e) => setMemFormTags(e.target.value)}
+                      />
+                    </label>
+                    <div className="mw-row" data-gap="xs">
+                      <button type="submit" className="mw-dsh-btn" data-variant="primary" data-size="sm" data-kit-memory-save="true">
+                        {editingMemory ? t('memoryUpdateBtn') : t('memorySaveBtn')}
+                      </button>
+                      {editingMemory ? (
+                        <button
+                          type="button"
+                          className="mw-dsh-btn"
+                          data-variant="ghost"
+                          data-size="sm"
+                          onClick={() => {
+                            setEditingMemory(null)
+                            setMemFormKey('')
+                            setMemFormContent('')
+                            setMemFormTags('')
+                          }}
+                        >
+                          {t('memoryCancelEditBtn')}
+                        </button>
+                      ) : null}
+                      {memNotice ? (
+                        <span className="mw-status" role="status" data-tone={memNotice.tone} data-kit-memory-notice="true">
+                          <span className="mw-dot" />
+                          {memNotice.text}
+                        </span>
+                      ) : null}
+                    </div>
+                  </form>
+                </section>
+
+                <section className="mw-dsh-card mw-stack" data-flat="true" data-gap="sm" data-kit-learnings-section="true">
+                  <SectionHead title={t('learningsTitle')} meta={String(learnings.length)} />
+                  {learnings.length === 0 ? (
+                    <p className="mw-dsh-muted" data-kit-learnings-empty="true">
+                      {t('learningEmpty')}
+                    </p>
+                  ) : (
+                    <ul className="mw-stack" data-gap="xs" data-kit-learnings-list="true">
+                      {learnings.map((entry) => (
+                        <li key={entry.learningId} className="mw-dsh-card" data-kit-learning-item={entry.learningId}>
+                          <div className="mw-spread">
+                            <span className="mw-title">{entry.title}</span>
+                            <span className="mw-chip" data-mono="true">
+                              {`${entry.domain} · ×${entry.verifiedCount}`}
+                            </span>
+                          </div>
+                          <p className="mw-dsh-muted">{entry.triggerCondition}</p>
+                          {entry.checklistSteps.length > 0 ? (
+                            <ul className="kit-cli-list">
+                              {entry.checklistSteps.map((step, i) => (
+                                <li key={`${entry.learningId}-${i}`} className="mw-dsh-muted">
+                                  {`• ${step}`}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+                          <div className="mw-row" data-gap="xs">
+                            <button
+                              type="button"
+                              className="mw-dsh-btn"
+                              data-variant="quiet"
+                              data-size="sm"
+                              data-kit-learning-stage={entry.learningId}
+                              onClick={() =>
+                                stageItemToFloatingAgent({
+                                  kind: 'learning',
+                                  ref: `mem:learning:${entry.domain}:${entry.learningId}`,
+                                  label: entry.title,
+                                  serializedLine: `[MuWeaveLearning id=${entry.learningId} domain=${entry.domain} title=${entry.title} when=${entry.triggerCondition}]`,
+                                })
+                              }
+                            >
+                              {t('memoryStageBtn')}
+                            </button>
+                            {entry.recommendedPlaybookId ? (
+                              <button
+                                type="button"
+                                className="mw-dsh-btn"
+                                data-variant="ghost"
+                                data-size="sm"
+                                data-kit-learning-playbook={entry.recommendedPlaybookId}
+                                onClick={() => setSelectedTplRef(entry.recommendedPlaybookId!)}
+                              >
+                                {t('learningUsePlaybookBtn')}
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              className="mw-dsh-btn"
+                              data-variant="danger"
+                              data-size="sm"
+                              data-kit-learning-delete={entry.learningId}
+                              onClick={() => void handleDeleteLearning(entry)}
+                            >
+                              {t('memoryDeleteBtn')}
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <form
+                    className="mw-stack"
+                    data-gap="xs"
+                    data-kit-learnings-form="true"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      void handleSaveLearning()
+                    }}
+                  >
+                    <label className="mw-field">
+                      <span>{t('learningTitleLabel')}</span>
+                      <input
+                        className="mw-input"
+                        type="text"
+                        data-kit-learning-title="true"
+                        value={learnTitle}
+                        onChange={(e) => setLearnTitle(e.target.value)}
+                      />
+                    </label>
+                    <label className="mw-field">
+                      <span>{t('learningDomainLabel')}</span>
+                      <input
+                        className="mw-input"
+                        type="text"
+                        data-kit-learning-domain="true"
+                        value={learnDomain}
+                        onChange={(e) => setLearnDomain(e.target.value)}
+                      />
+                    </label>
+                    <label className="mw-field">
+                      <span>{t('learningTriggerLabel')}</span>
+                      <input
+                        className="mw-input"
+                        type="text"
+                        data-kit-learning-trigger="true"
+                        value={learnTrigger}
+                        onChange={(e) => setLearnTrigger(e.target.value)}
+                      />
+                    </label>
+                    <label className="mw-field">
+                      <span>{t('learningPlaybookLabel')}</span>
+                      <input
+                        className="mw-input"
+                        type="text"
+                        data-kit-learning-playbook-input="true"
+                        value={learnPlaybook}
+                        onChange={(e) => setLearnPlaybook(e.target.value)}
+                      />
+                    </label>
+                    <label className="mw-field">
+                      <span>{t('learningStepsLabel')}</span>
+                      <textarea
+                        className="mw-input"
+                        rows={3}
+                        data-kit-learning-steps="true"
+                        value={learnSteps}
+                        onChange={(e) => setLearnSteps(e.target.value)}
+                      />
+                    </label>
+                    <label className="mw-row" data-gap="xs">
+                      <input
+                        type="checkbox"
+                        checked={learnConfirmed}
+                        data-kit-learning-confirm="true"
+                        onChange={(e) => setLearnConfirmed(e.target.checked)}
+                      />
+                      <span className="mw-dsh-muted">{t('learningConfirmLabel')}</span>
+                    </label>
+                    <div className="mw-row" data-gap="xs">
+                      <button type="submit" className="mw-dsh-btn" data-variant="primary" data-size="sm" data-kit-learning-save="true">
+                        {t('learningSaveBtn')}
+                      </button>
+                      {learnNotice ? (
+                        <span className="mw-status" role="status" data-tone={learnNotice.tone} data-kit-learning-notice="true">
+                          <span className="mw-dot" />
+                          {learnNotice.text}
+                        </span>
+                      ) : null}
+                    </div>
+                  </form>
+                </section>
+              </div>
+
+              <section className="mw-dsh-card mw-stack" data-flat="true" data-gap="sm" data-kit-skill-guide-card="true">
+                <SectionHead
+                  title={t('skillGuideTitle')}
+                  meta={skillGuide?.header}
+                  actions={
+                    <div className="mw-row" data-gap="xs">
+                      <button
+                        type="button"
+                        className="mw-dsh-btn"
+                        data-variant="quiet"
+                        data-size="sm"
+                        data-kit-skill-guide-refresh="true"
+                        onClick={() => void handleRefreshSkillGuide()}
+                      >
+                        <Icon name="sync" />
+                        {t('skillGuideRefreshBtn')}
+                      </button>
+                      {skillGuide?.markdown ? (
+                        <button
+                          type="button"
+                          className="mw-dsh-btn"
+                          data-variant="quiet"
+                          data-size="sm"
+                          data-kit-skill-guide-copy="true"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(skillGuide.markdown).catch(() => undefined)
+                            setSkillGuideCopied(true)
+                          }}
+                        >
+                          <Icon name="copy" />
+                          {skillGuideCopied ? t('skillGuideCopied') : t('skillGuideCopyBtn')}
+                        </button>
+                      ) : null}
+                    </div>
+                  }
+                />
+                {skillGuide?.markdown ? (
+                  <pre className="mw-pre" data-kit-skill-guide="true">
+                    {skillGuide.markdown}
+                  </pre>
+                ) : (
+                  <p className="mw-dsh-muted">{t('loading') || 'Loading…'}</p>
+                )}
+              </section>
+            </div>
+          ),
         },
         {
           id: 'skills',
@@ -1234,14 +2002,20 @@ export function apply(ctx: DshClientContextLike): void {
       order: 45,
       title: () => tFn()('panelTitle'),
       roomTitle: () => tFn()('roomTitle'),
-      domains: ['harness'],
-      companionId: KIT_COMPANION_ID,
-      companionTitle: () => tFn()('companionTitle'),
+      domains: [],
       icon: KitIcon,
-      stageTabs: [],
-      renderRightbarCompanion: () => null,
     },
     MainComponent: KitMainPage,
     CompanionComponent: KitCompanionPane,
+    styleChunks: [KIT_CSS_CHUNK, TOOLVIEW_CSS_CHUNK, AGENT_CONTROL_CSS_CHUNK],
   })
+  ctx.effect(() => {
+    const disposers: Array<(() => void | Promise<void>) | void> = []
+    for (const key of TOOL_CARD_KEYS) {
+      const Card = TOOL_CARD_COMPONENTS[key]
+      if (!Card) continue
+      disposers.push(ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key, locale: KIT_LOCALE_NS }, Card as (props: ToolCallOwnerProps) => JSX.Element)))
+    }
+    return () => { for (const disposer of disposers.reverse()) void disposer?.() }
+  }, 'muweave-kit: tool.call.toolview')
 }

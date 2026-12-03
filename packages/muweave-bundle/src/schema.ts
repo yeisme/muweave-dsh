@@ -131,12 +131,27 @@ export interface MuweaveBundleManifestV1 {
   bindings: MuweaveBindingsV1
 }
 
+export interface MuweaveOklchToneV1 {
+  /** Perceived lightness [0..1] */
+  l: number
+  /** Chroma [0..0.4] */
+  c: number
+  /** Hue degrees [0..360) */
+  h: number
+}
+
 export interface MuweaveMediaBlobRefV1 {
   blobDigest: string
   mimeType: string
   role: string
   width?: number
   height?: number
+  /** Optional deterministic aspect ratio (width / height), derived during CLI sync/CAS write. */
+  aspectRatio?: number
+  /** Optional deterministic OKLCH average tone for <55% Overview LOD placeholder tiles. */
+  dominantTone?: MuweaveOklchToneV1
+  /** Provenance of dominantTone. Digest-derived tones are placeholders only. */
+  toneSource?: 'owner' | 'digest_placeholder'
   label?: string
 }
 

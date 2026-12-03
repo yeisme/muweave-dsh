@@ -1,29 +1,35 @@
-# .muweave/ 物化信息元件包与 DSH 五插件架构
+# v13.2 工作区、插件与 DSH 表面
 
-## 1. 核心原则
+DSH、Go core 与 Frame Studio v12 指向同一项目工作区。选择一个镜头时，DSH 可以用元件引用读取 owner 投影，用 Go 状态查看当前关卡，再把镜头的安全引用交给 Studio 编辑。三个步骤分别有自己的写入者。
 
-1. **真源不迁移（Split-Owner）**：生图与视觉资产真源归 `cli/eikona`，剧本结构与候选审阅归 `cli/auctra`，分镜与生产图归 `agent/scaena`，预设提示词目录归 `backend-server/template-registry`。
-2. **物化可重建（Rebuildable Bundle）**：`.muweave/` 由 `muweave-bundle` CLI / 服务通过官方 `--json` 与 `handoff` 契约原子生成（临时文件 + `rename`），支持随时删除重建，绝不手写或直读 `.eikona/**`、`.auctra/**`、`.scaena/**` 私有数据库。
-3. **双端同构消费**：`@yeisme/muweave-bundle/consumer` 为零 Node 依赖的纯函数读取与校验层，同时供本仓 5 个 DSH 插件与 `client/muweave-frame-studio` 消费。
+## 工作区数据归属
 
-## 2. .muweave/ 标准目录布局
+| 数据 | 写入者 | 消费契约 |
+| --- | --- | --- |
+| Eikona 视觉资产、Auctra 剧本、Scaena 分镜、Sonora 声音、模板目录 | 对应 owner CLI 或服务 | 先查初始化标记，再读官方 `--json`、`handoff` 或目录 API |
+| `.muweave/bundle.v1.json`、`index.v1.json`、`elements/` | `muweave-bundle` CLI / 宿主共享编译器，从绑定和 owner 回执物化，临时文件加 rename 原子写入 | DSH 和 Studio 可复用纯浏览器 SDK `@yeisme/muweave-bundle/consumer` 读取与校验结构化元件 |
+| `.muweave/cas/sha256/`、`events/sync.jsonl` | 受控媒体缓存和 bundle 同步器 | 用 SHA-256 核验预览媒体，通过追加的同步回执追溯版本 |
+| `.muweave/` 内的 Go 项目状态、关卡、费用和 `taste_rules` | 本机 Go 单二进制 | DSH 经 loopback 代理和限定的 stdio MCP 调用，Studio 通过 Go 接口编辑同一项目 |
+| 排期板与宿主运行数据 | DSH 宿主 | `schedule.*` 管理本地引用与日期，状态经 RPC 返回 |
 
-```text
-.muweave/
-├── bundle.v1.json              # 项目级绑定清单（eikona runs/collections、auctra project、scaena episodes/breakdowns）
-├── index.v1.json               # 全项目信息元件轻量索引与统计摘要
-├── elements/
-│   ├── eikona/                 # 候选组、角色/场景母版绑定、评分卡、handoff 元数据
-│   ├── script/                 # 双时间轴场次、Scene Card、Context Graph、Candidate Diff
-│   ├── drama/                  # 分镜表摘要行、资产四轴状态、剪辑时间线摘要
-│   └── harness/                # .pi/goals、.pi/subagent-runs、Plan Markdown、DSH 工具工件
-├── cas/sha256/<2-char>/<hash>  # 经 SHA-256 核验的受控预览媒体缓存（.gitignore）
-└── events/sync.jsonl           # append-only 同步与操作回执流水
-```
+`elements/eikona/` 保存候选与母版摘要，`elements/script/` 保存场次与候选差异，`elements/drama/` 保存分镜与资产就绪度。`elements/harness/` 可承载工具工件投影。要刷新元件，执行 `muweave_bundle_sync`。整个 `.muweave/` 同时包含 Go 权威数据，删除目录会丢失项目状态。[Bundle 编译器](../../packages/muweave-bundle/src/compiler.ts)
 
-## 3. DSH 表面与安全围栏
+## 六个插件、七个房间、四个 Header Tab
 
-- **对话页右栏**：通过 `ctx.sidebarRightTabs.register` + `sidebar.right.pane.tab` 挂载进宿主官方 `dockkit`。
-- **全局页工作台**：通过 `sidebar.panellist` + `main` 提供可调宽三栏（左树、中舞台多标签与二分屏对比、右检查器）及底部进度条。
-- **三态悬浮 Agent**：通过 `shell.overlay` 声明会话作用域子槽，复用宿主原生 `SessionProvider` 与 `conversation.content`，支持胶囊（Pill）、单行输入条（Bar）与展开对话面板（Panel），原生集成 `@` 信息元件引用与 `/` 创作技能/提示词触发。
-- **通信与脱敏**：统一经 `POST /api/muweave-dsh/rpc` 与短效令牌 `GET /api/muweave-dsh/media` 通信，深度拦截明文凭据、跨站请求与目录越界。
+| 剧场 room | 所属包 | 会话 Header Tab | 创作者在这里做什么 |
+| --- | --- | --- | --- |
+| `muweave-workbench` | `dsh-muweave-workbench` | ① 做剧总览 / Production | 看推进步骤、绑定与同步状态、决策图表 |
+| `muweave-canvas` | `dsh-muweave-canvas` | ② 创作画布 / Canvas | 在参考墙或流程画布选中元件并带入对话 |
+| `muweave-assets` | `dsh-muweave-assets` | ③ 资产库 / Assets | 审候选、查母版、筛待处理资产与镜头引用 |
+| `muweave-drama` | `dsh-muweave-drama` | ④ 剧本与分镜 / Script & Shots | 核对场次、镜头、资产四轴、时间线与交接 |
+| `muweave-kit` | `dsh-muweave-kit` | — | 调用模板、技能、CLI/MCP 工具与原生工具卡 |
+| `muweave-schedule` | `dsh-muweave-schedule` | — | 按元件引用排期，移动或清除档期 |
+| `muweave-modules` | `dsh-muweave-core` 内置 | — | 管理模块预设、顺序与可见性 |
+
+`muweave-bundle` 与 `dsh-muweave-core` 是共享包。旧 Eikona room 重定向到 Assets，旧 Script room 重定向到 Drama。会话 Header Tab、剧场 room、房间内的 stage tab 分别注册。打包数以插件清单为准。[打包清单](../../scripts/workspace-manifest.mjs) · [兼容重定向](../../packages/dsh-muweave-core/src/tabs-presets.ts) · [宿主验收清单](../../scripts/smoke-3082.mjs)
+
+## 从 DSH 到 Studio
+
+- 在剧场进入房间，或从 `conversation.view` 打开四个常用页面。会话右栏通过宿主 dockkit 注册，悬浮 Agent 通过 `shell.overlay` 接入当前会话；`@` 引用选中的元件，`/` 选择创作技能或模板。
+- 浏览器以 `POST /api/muweave-dsh/rpc` 请求结构化状态，通过 `GET /api/muweave-dsh/media` 读取受控媒体。`GET /api/muweave-dsh/events` 推送 Go 事件，超时后按游标轮询。同一宿主服务处理工作区、脱敏与审批边界。
+- DSH 展示需要人处理的关卡、成本与 Producer 摘要。深度编辑使用 Studio v12 的 `#/app/<id>`；`#/agent` 打开 Producer。先核对 `projectMatch`，再交接安全引用。[Go 与 Studio 桥接](go-kernel-and-studio-bridge-v13.md)

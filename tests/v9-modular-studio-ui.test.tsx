@@ -1,3 +1,4 @@
+import type { ComponentType } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -11,13 +12,10 @@ import {
 import { getTheaterRooms, registerTheaterRoom } from '../packages/dsh-muweave-core/src/client/theater/registry'
 import { getFloatingAgentSnapshot } from '../packages/dsh-muweave-core/src/client/floating-agent'
 import { CanvasMainPage } from '../packages/dsh-muweave-canvas/src/client'
-import { Stage3dMainPage } from '../packages/dsh-muweave-stage3d/src/client'
-import {
-  createDefaultStage3dScene,
-  detectStageAxisCrossing,
-} from '../packages/dsh-muweave-stage3d/src/projection3d'
-import { AudioMainPage } from '../packages/dsh-muweave-audio/src/client'
-import { AssetsMainPage } from '../packages/dsh-muweave-assets/src/client'
+import { AssetsMainPage, apply as applyAssets } from '../packages/dsh-muweave-assets/src/client'
+import { apply as applyCanvas } from '../packages/dsh-muweave-canvas/src/client'
+import { apply as applyWorkbench } from '../packages/dsh-muweave-workbench/src/client'
+import { apply as applyDrama } from '../packages/dsh-muweave-drama/src/client'
 
 afterEach(() => {
   cleanup()
@@ -29,13 +27,12 @@ interface RpcLog {
   payload: Record<string, unknown>
 }
 
-describe('MuWeave DSH v9 Modular Studio UI (Module Manager, Canvas, Stage3D, Audio, Assets)', () => {
+describe('MuWeave DSH v9 Modular Studio UI (Module Manager, Canvas, Assets)', () => {
   it('supports ModuleManagerPage presets, pin/unpin, reorder, and reset', async () => {
     const unsubs = [
       registerTheaterRoom({ id: 'muweave-workbench', order: 41, group: 'core', title: () => '总览', description: () => '总览', domains: [], icon: () => null, Main: () => null, Companion: () => null }),
       registerTheaterRoom({ id: 'muweave-drama', order: 44, group: 'core', title: () => '分镜', description: () => '分镜', domains: ['drama'], icon: () => null, Main: () => null, Companion: () => null }),
-      registerTheaterRoom({ id: 'muweave-canvas', order: 44.6, group: 'studio', title: () => '画布', description: () => '画布', domains: [], icon: () => null, Main: () => null, Companion: () => null }),
-      registerTheaterRoom({ id: 'muweave-stage3d', order: 44.7, group: 'studio', title: () => '3D导演台', description: () => '3D', domains: [], icon: () => null, Main: () => null, Companion: () => null }),
+      registerTheaterRoom({ id: 'muweave-canvas', order: 42, group: 'core', title: () => '画布', description: () => '画布', domains: [], icon: () => null, Main: () => null, Companion: () => null }),
       registerTheaterRoom({ id: 'muweave-kit', order: 45, group: 'ops', title: () => '工具箱', description: () => '工具箱', domains: [], icon: () => null, Main: () => null, Companion: () => null }),
     ]
     try {
@@ -54,11 +51,9 @@ describe('MuWeave DSH v9 Modular Studio UI (Module Manager, Canvas, Stage3D, Aud
       fireEvent.click(pinBtn!)
       expect(getModuleLayoutState().pinnedRoomIds).not.toContain('muweave-canvas')
 
-      // Reorder muweave-stage3d up
-      const upBtn = document.querySelector('[data-module-up="muweave-stage3d"]') as HTMLButtonElement | null
-      if (upBtn && !upBtn.disabled) {
-        fireEvent.click(upBtn)
-      }
+      fireEvent.click(document.querySelector('[data-module-up="muweave-kit"]')!)
+      const { orderIds } = getModuleLayoutState()
+      expect(orderIds.indexOf('muweave-kit')).toBe(orderIds.indexOf('muweave-drama') - 1)
 
       // Reset to default
       fireEvent.click(document.querySelector('[data-module-reset="true"]')!)
@@ -115,12 +110,18 @@ describe('MuWeave DSH v9 Modular Studio UI (Module Manager, Canvas, Stage3D, Aud
 
     render(<CanvasMainPage rpc={rpc} t={(k) => k} coreT={createFallbackTranslator('zh')} />)
 
+    fireEvent.click(screen.getByRole('tab', { name: 'flowRoomTitle' }))
     await waitFor(() => {
       expect(document.querySelector('[data-canvas-board="true"]')).not.toBeNull()
     })
 
-    fireEvent.click(document.querySelector('[data-canvas-autolayout="true"]')!)
     fireEvent.click(document.querySelector('[data-canvas-add-note="true"]')!)
+    const noteArea = document.querySelector('[data-canvas-note-editor="true"] textarea') as HTMLTextAreaElement
+    expect(noteArea).not.toBeNull()
+    fireEvent.change(noteArea, { target: { value: '分镜备注测试' } })
+    await act(async () => {
+      fireEvent.submit(document.querySelector('[data-canvas-note-editor="true"]')!)
+    })
     await act(async () => {
       fireEvent.click(document.querySelector('[data-canvas-save="true"]')!)
     })
@@ -128,8 +129,7 @@ describe('MuWeave DSH v9 Modular Studio UI (Module Manager, Canvas, Stage3D, Aud
       expect(calls.some((c) => c.action === 'canvas.board.save')).toBe(true)
     })
 
-    // Switch to outline tab and export Mermaid
-    fireEvent.click(screen.getByRole('tab', { name: 'tabOutline' }))
+    fireEvent.click(document.querySelector('[data-canvas-outline-toggle="true"]')!)
     const mermaidBtn = await waitFor(() => {
       const btn = document.querySelector('[data-canvas-mermaid="true"]') as HTMLButtonElement | null
       expect(btn).not.toBeNull()
@@ -138,195 +138,6 @@ describe('MuWeave DSH v9 Modular Studio UI (Module Manager, Canvas, Stage3D, Aud
     fireEvent.click(mermaidBtn)
     await waitFor(() => {
       expect(document.querySelector('[data-canvas-mermaid-output="true"]')?.textContent).toContain('flowchart')
-    })
-  })
-
-  it('supports Stage3D presets, 180-degree axis-crossing detection, prompt compilation, save, and greybox snapshot bind', async () => {
-    // Pure 180° axis-crossing math check (actors sit near z=-0.65; z=+4 vs z=-5 crosses the 180° line)
-    const baseScene = createDefaultStage3dScene('shot:ep01:s01:01')
-    const prevScene = {
-      ...baseScene,
-      camera: { ...baseScene.camera, x: 0, y: 1.6, z: 4 },
-    }
-    const crossedScene = {
-      ...baseScene,
-      shotRef: 'shot:ep01:s01:02',
-      camera: { ...baseScene.camera, x: 0, y: 1.6, z: -5 },
-    }
-    expect(detectStageAxisCrossing(prevScene, crossedScene).crossed).toBe(true)
-
-    const calls: RpcLog[] = []
-    const rpc: MuweaveRpcClient = createMuweaveRpcClient(async (_url, init) => {
-      const body = JSON.parse(String(init?.body ?? '{}')) as { action: string; payload?: Record<string, unknown> }
-      calls.push({ action: body.action, payload: body.payload ?? {} })
-
-      if (body.action === 'bundle.elements.list') {
-        return Response.json({
-          ok: true,
-          generation: 1,
-          data: {
-            elements: [
-              {
-                elementId: 'el_sb_01',
-                domain: 'drama',
-                kind: 'drama.storyboard_table',
-                sourceOwner: 'scaena',
-                sourceRef: 'breakdown:ep01',
-                title: '第 1 集分镜',
-                status: 'ready',
-                stale: false,
-                digest: 'sha256:sb01',
-                updatedAt: '2026-11-28T00:00:00Z',
-              },
-            ],
-          },
-        })
-      }
-      if (body.action === 'bundle.element.get') {
-        return Response.json({
-          ok: true,
-          generation: 1,
-          data: {
-            element: {
-              elementId: 'el_sb_01',
-              payload: {
-                episodeRef: 'episode:01',
-                rows: [{ shotRef: 'shot:ep01:s01:01', sceneRef: 'scene:ep01:s01', order: 1, plannedDurationMicros: 3_000_000, cells: {}, restrictedFields: [], linkedMedia: [] }],
-              },
-            },
-          },
-        })
-      }
-      if (body.action === 'stage3d.scene.save') {
-        return Response.json({ ok: true, generation: 2, data: { scenes: { revision: '2', scenes: {} } } })
-      }
-      if (body.action === 'stage3d.snapshot.save') {
-        return Response.json({
-          ok: true,
-          generation: 3,
-          data: { sha256: 'a'.repeat(64), mime: 'image/png', bytes: 120, boundShotRef: 'shot:ep01:s01:01' },
-        })
-      }
-      return Response.json({ ok: true, generation: 1, data: {} })
-    })
-
-    render(<Stage3dMainPage rpc={rpc} t={(k) => k} coreT={createFallbackTranslator('zh')} />)
-
-    await waitFor(() => {
-      expect(document.querySelector('[data-stage3d-monitor="true"]')).not.toBeNull()
-      expect(document.querySelector('[data-stage3d-floorplan="true"]')).not.toBeNull()
-    })
-
-    fireEvent.click(document.querySelector('[data-stage3d-preset="hero_low"]')!)
-    expect(document.querySelector('[data-stage3d-prompt="true"]')?.textContent?.trim().length).toBeGreaterThan(0)
-
-    await act(async () => {
-      fireEvent.click(document.querySelector('[data-stage3d-save="true"]')!)
-    })
-    await waitFor(() => {
-      expect(calls.some((c) => c.action === 'stage3d.scene.save')).toBe(true)
-    })
-
-    await act(async () => {
-      fireEvent.click(document.querySelector('[data-stage3d-snapshot-bind="true"]')!)
-    })
-    await waitFor(() => {
-      expect(calls.some((c) => c.action === 'stage3d.snapshot.save')).toBe(true)
-      expect(document.querySelector('[data-stage3d-snapshot-receipt="true"]')).not.toBeNull()
-    })
-  })
-
-  it('supports Audio Mixer mute/solo/save and Dialogue Cues lip-sync warning + SRT export', async () => {
-    const calls: RpcLog[] = []
-    const rpc: MuweaveRpcClient = createMuweaveRpcClient(async (_url, init) => {
-      const body = JSON.parse(String(init?.body ?? '{}')) as { action: string; payload?: Record<string, unknown> }
-      calls.push({ action: body.action, payload: body.payload ?? {} })
-
-      if (body.action === 'bundle.elements.list') {
-        return Response.json({
-          ok: true,
-          generation: 1,
-          data: {
-            elements: [
-              {
-                elementId: 'el_sb_audio',
-                domain: 'drama',
-                kind: 'drama.storyboard_table',
-                sourceOwner: 'scaena',
-                sourceRef: 'breakdown:ep01',
-                title: '第 1 集分镜',
-                status: 'ready',
-                stale: false,
-                digest: 'sha256:sba',
-                updatedAt: '2026-11-28T00:00:00Z',
-              },
-            ],
-          },
-        })
-      }
-      if (body.action === 'bundle.element.get') {
-        return Response.json({
-          ok: true,
-          generation: 1,
-          data: {
-            element: {
-              elementId: 'el_sb_audio',
-              payload: {
-                episodeRef: 'episode:01',
-                rows: [
-                  {
-                    shotRef: 'shot:ep01:s01:01',
-                    sceneRef: 'scene:ep01:s01',
-                    order: 1,
-                    plannedDurationMicros: 9_500_000,
-                    cells: { dialogue: '这枚怀表停在三年前的雨夜。' },
-                    restrictedFields: [],
-                    linkedMedia: [{ role: 'voice', sha256: 'c'.repeat(64) }],
-                  },
-                ],
-              },
-            },
-          },
-        })
-      }
-      if (body.action === 'audio.mix.save') {
-        return Response.json({ ok: true, generation: 2, data: { mix: { revision: '2' } } })
-      }
-      if (body.action === 'drama.export.manifest') {
-        return Response.json({ ok: true, generation: 2, data: { filename: 'episode-01.srt' } })
-      }
-      return Response.json({ ok: true, generation: 1, data: {} })
-    })
-
-    render(<AudioMainPage rpc={rpc} t={(k) => k} coreT={createFallbackTranslator('zh')} />)
-
-    await waitFor(() => {
-      expect(document.querySelector('[data-audio-mixer="true"]')).not.toBeNull()
-    })
-
-    fireEvent.click(document.querySelector('[data-audio-mute="voice"]')!)
-    fireEvent.click(document.querySelector('[data-audio-solo="music"]')!)
-    await act(async () => {
-      fireEvent.click(document.querySelector('[data-audio-save="true"]')!)
-    })
-    await waitFor(() => {
-      const saveCall = calls.find((c) => c.action === 'audio.mix.save')
-      expect(saveCall).toBeDefined()
-      expect((saveCall?.payload.tracks as Record<string, { muted: boolean }>).voice.muted).toBe(true)
-      expect(document.querySelector('[data-audio-receipt="true"]')).not.toBeNull()
-    })
-
-    // Switch to cues tab -> >8s lip-sync drift badge & SRT quick export
-    fireEvent.click(screen.getByRole('tab', { name: 'tabCues' }))
-    await waitFor(() => {
-      expect(document.querySelector('[data-audio-cues="true"]')).not.toBeNull()
-      expect(document.querySelector('[data-audio-lipsync-warn="true"]')).not.toBeNull()
-    })
-    await act(async () => {
-      fireEvent.click(document.querySelector('[data-audio-export-srt="true"]')!)
-    })
-    await waitFor(() => {
-      expect(calls.some((c) => c.action === 'drama.export.manifest' && c.payload.format === 'srt_subtitles')).toBe(true)
     })
   })
 
@@ -407,12 +218,7 @@ describe('MuWeave DSH v9 Modular Studio UI (Module Manager, Canvas, Stage3D, Aud
     fireEvent.click(document.querySelector('[data-assets-cat="character"]')!)
     expect(document.querySelector('[data-asset-card="el_char_linwu"]')).not.toBeNull()
 
-    await act(async () => {
-      fireEvent.click(document.querySelector('[data-asset-bind-btn="el_char_linwu"]')!)
-    })
-    await waitFor(() => {
-      expect(calls.some((c) => c.action === 'eikona.asset.bind')).toBe(true)
-    })
+    expect(document.querySelector('[data-asset-bind-btn="el_char_linwu"]')).toBeNull()
 
     fireEvent.click(document.querySelector('[data-asset-stage-btn="el_char_linwu"]')!)
     expect(getFloatingAgentSnapshot().staged.some((s) => s.ref === 'el_char_linwu')).toBe(true)
@@ -424,5 +230,50 @@ describe('MuWeave DSH v9 Modular Studio UI (Module Manager, Canvas, Stage3D, Aud
       expect(document.querySelector('[data-asset-unused="true"]')).not.toBeNull()
       expect(document.querySelector('[data-shot-missing="true"]')).not.toBeNull()
     })
+  })
+
+  it('registers Canvas and Assets directly as native conversation.view header tabs', () => {
+    const viewRegs: Array<{ id: string; label: string; Component: ComponentType<any> }> = []
+    const dicts = new Map<string, Record<string, string>>()
+    const ctx = {
+      effect(fn: () => void | (() => void)) {
+        fn()
+      },
+      locale: {
+        register(ns: string, d: { zh: Record<string, string> }) {
+          dicts.set(ns, d.zh)
+          return () => dicts.delete(ns)
+        },
+        bind: (ns: string) => (k: string) => dicts.get(ns)?.[k] ?? k,
+      },
+      slots: {
+        inject(_key: string, cb: () => void) {
+          return cb()
+        },
+        register(opts: Record<string, any>, comp: ComponentType<any>) {
+          if (opts.name === 'conversation.view') {
+            viewRegs.push({ id: opts.id, label: opts.label(), Component: comp })
+          }
+          return () => undefined
+        },
+      },
+    }
+
+    applyWorkbench(ctx as any)
+    applyCanvas(ctx as any)
+    applyAssets(ctx as any)
+    applyDrama(ctx as any)
+
+    expect(viewRegs.map((v) => [v.id, v.label])).toEqual([
+      ['muweave-workbench', '做剧总览'],
+      ['muweave-canvas', '创作画布'],
+      ['muweave-assets', '资产库'],
+      ['muweave-drama', '剧本与分镜'],
+    ])
+
+    // Render first conversation.view studio component directly
+    const CanvasView = viewRegs.find((v) => v.id === 'muweave-canvas')!.Component
+    render(<CanvasView muweaveSessionId="sess_test" />)
+    expect(document.querySelector('[data-muweave-session-studio="muweave-canvas"]')).not.toBeNull()
   })
 })

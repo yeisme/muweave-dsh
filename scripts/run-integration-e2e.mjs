@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { PLUGINS } from './workspace-manifest.mjs'
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const runId = `${new Date().toISOString().replace(/[-:.TZ]/g, '')}-muweave-dsh-${randomUUID().slice(0, 8)}`
@@ -109,18 +110,7 @@ await writeFile(
       isolation_mode: isolationMode,
       provider_calls: 0,
       web_profile_untouched: webProfileUntouched,
-      plugins_verified: [
-        '@yeisme/dsh-muweave-workbench',
-        '@yeisme/dsh-muweave-eikona',
-        '@yeisme/dsh-muweave-script',
-        '@yeisme/dsh-muweave-drama',
-        '@yeisme/dsh-muweave-canvas',
-        '@yeisme/dsh-muweave-stage3d',
-        '@yeisme/dsh-muweave-audio',
-        '@yeisme/dsh-muweave-assets',
-        '@yeisme/dsh-muweave-kit',
-        '@yeisme/dsh-muweave-schedule',
-      ],
+      plugins_verified: PLUGINS.map(({ id }) => id),
       viewports_verified: ['1440x900', '1024x768', '768x900', '390x844'],
       evidence_dir: `temp/integration-test-runs/${runId}`,
     },

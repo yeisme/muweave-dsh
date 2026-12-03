@@ -21,13 +21,13 @@ export function apply(ctx: DshHostContextLike, config: CreatorHostServiceOptions
     const disposeTool = toolsSvc.register({
       name: 'muweave_bundle_overview',
       description:
-        'Read the current .muweave/ materialized drama workspace bundle summary (Eikona visual elements, Auctra script elements, Scaena storyboard elements, and Pi/DSH artifacts). Read-only.',
+        'Read the current .muweave/ materialized drama workspace bundle summary (Eikona visual elements, Auctra script elements, and Scaena storyboard elements). Read-only.',
       parameters: {
         type: 'object',
         properties: {
           domain: {
             type: 'string',
-            enum: ['eikona', 'script', 'drama', 'harness'],
+            enum: ['eikona', 'script', 'drama'],
             description: 'Optional domain filter',
           },
         },
@@ -67,13 +67,6 @@ export function apply(ctx: DshHostContextLike, config: CreatorHostServiceOptions
           return { projectId: 'uninitialized', revision: 0, totalElements: 0, titles: [] }
         }
         const data = res.data as { projectId: string; revision: number; elements: Array<{ title: string }> }
-        await service.recordDshToolArtifact(undefined, {
-          artifactId: `overview_${Date.now()}`,
-          toolName: 'muweave_bundle_overview',
-          title: `原件快照读取 (${args.domain ?? 'all'})`,
-          status: 'completed',
-          summary: { revision: data.revision, count: data.elements.length },
-        })
         return {
           projectId: data.projectId,
           revision: data.revision,

@@ -1,6 +1,3 @@
-import { statusLabel, statusTone } from './i18n'
-import { Icon, type MuweaveIconName } from './ui'
-
 export const COMPOSER_DICT_ZH = {
   image: '出图',
   voice: '配音',
@@ -86,66 +83,3 @@ export const COMPOSER_DICT_EN = {
 } satisfies Record<keyof typeof COMPOSER_DICT_ZH, string>
 
 export type ComposerDictionary = typeof COMPOSER_DICT_ZH
-
-interface ChipProps {
-  label: string
-  copy: ComposerDictionary
-  lang: 'zh' | 'en'
-  status?: string
-  statusText?: string
-  selected?: boolean
-  onRemove: () => void
-}
-
-function Chip({
-  kind, label, copy, lang, status, statusText, selected, onRemove, icon, detail,
-}: ChipProps & { kind: string; icon: MuweaveIconName; detail?: string }) {
-  const name = copy.remove.replace('{label}', () => label)
-  const state = statusText ?? (status ? statusLabel(status, lang) : undefined)
-  return (
-    <span className="mw-chip" data-composer-chip={kind} data-staged-chip={kind} data-selected={selected || undefined} title={label}>
-      <Icon name={icon} />
-      <span data-composer-chip-title="true">{label}</span>
-      {detail ? <span data-composer-chip-detail="true">{detail}</span> : null}
-      {state ? (
-        <span className="mw-dot" data-tone={statusTone(status)} role="img" aria-label={state} title={state} />
-      ) : null}
-      <button
-        type="button"
-        className="mw-dsh-btn"
-        data-variant="ghost"
-        data-size="sm"
-        data-icon="true"
-        data-composer-chip-remove="true"
-        aria-label={name}
-        title={name}
-        onClick={onRemove}
-      >
-        <Icon name="close" />
-      </button>
-    </span>
-  )
-}
-
-export function ElementChip(props: ChipProps) {
-  return <Chip {...props} label={'@' + props.label} kind="element" icon="at" />
-}
-
-export function SkillChip({ template, ...props }: ChipProps & { template?: boolean }) {
-  return <Chip {...props} kind={template ? 'template' : 'skill'} icon={template ? 'copy' : 'command'} />
-}
-
-export function FileChip({ size, image, ...props }: ChipProps & { size: number; image?: boolean }) {
-  return (
-    <Chip
-      {...props}
-      kind="file"
-      icon={image ? 'image' : 'link'}
-      detail={props.copy.fileSize.replace('{size}', new Intl.NumberFormat(props.lang).format(size))}
-    />
-  )
-}
-
-export function GenerateChip({ icon = 'spark', ...props }: ChipProps & { icon?: MuweaveIconName }) {
-  return <Chip {...props} kind="generate" icon={icon} />
-}

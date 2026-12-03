@@ -7,6 +7,7 @@ import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import type { MuweaveDictKey, MuweaveTranslator } from './i18n'
 import { Icon } from './ui'
+import { formatKeyHint, groupBindings, MUWEAVE_KEYMAP, type KeymapScope } from './keymap'
 
 export interface ShortcutsHelpModalProps {
   open: boolean
@@ -14,64 +15,13 @@ export interface ShortcutsHelpModalProps {
   t: MuweaveTranslator | ((key: string) => string)
 }
 
-interface ShortcutRow {
-  keys: readonly string[]
-  descZh: string
-  descEn: string
+const SHORTCUT_GROUP_META: Record<KeymapScope, { titleZh: string; titleEn: string }> = {
+  global: { titleZh: '全局与剧场', titleEn: 'Global & Theater' },
+  palette: { titleZh: '命令面板', titleEn: 'Command Palette' },
+  stage: { titleZh: '工作台阶段', titleEn: 'Workbench Stage' },
+  spatial: { titleZh: '空间画布', titleEn: 'Spatial Canvas' },
+  vault: { titleZh: '资产库审阅', titleEn: 'Vault Review' },
 }
-
-interface ShortcutGroup {
-  id: string
-  titleZh: string
-  titleEn: string
-  rows: readonly ShortcutRow[]
-}
-
-const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
-  {
-    id: 'global',
-    titleZh: '全局与剧场',
-    titleEn: 'Global & Theater',
-    rows: [
-      { keys: ['⌘K', 'Ctrl+K'], descZh: '打开命令面板', descEn: 'Open command palette' },
-      { keys: ['Alt+1…7'], descZh: '快速切换剧场房间', descEn: 'Switch theater room' },
-      { keys: ['?'], descZh: '打开 / 关闭快捷键总览', descEn: 'Toggle shortcuts help' },
-      { keys: ['Esc'], descZh: '关闭弹窗或检查器', descEn: 'Close dialog or inspector' },
-    ],
-  },
-  {
-    id: 'workbench',
-    titleZh: '总览工作台',
-    titleEn: 'Workbench',
-    rows: [
-      { keys: ['C'], descZh: '设为对比基线', descEn: 'Pin to compare baseline' },
-      { keys: ['S'], descZh: '同步 .muweave/ 工作区', descEn: 'Sync .muweave/ bundle' },
-      { keys: ['G'], descZh: '打开生成台', descEn: 'Open generation desk' },
-    ],
-  },
-  {
-    id: 'drama',
-    titleZh: '分镜生产与预演',
-    titleEn: 'Drama & Animatic',
-    rows: [
-      { keys: ['←', 'k'], descZh: '上一镜（检查器 / 预演）', descEn: 'Previous shot (inspector / animatic)' },
-      { keys: ['→', 'j'], descZh: '下一镜（检查器 / 预演）', descEn: 'Next shot (inspector / animatic)' },
-      { keys: ['Space'], descZh: 'Animatic 播放 / 暂停', descEn: 'Animatic play / pause' },
-      { keys: ['a'], descZh: '快速标为已通过', descEn: 'Quick mark approved' },
-      { keys: ['r'], descZh: '快速标为需修改', descEn: 'Quick mark needs revision' },
-    ],
-  },
-  {
-    id: 'schedule',
-    titleZh: '排期日历',
-    titleEn: 'Schedule',
-    rows: [
-      { keys: ['['], descZh: '切换到上一月', descEn: 'Previous month' },
-      { keys: [']'], descZh: '切换到下一月', descEn: 'Next month' },
-      { keys: ['t'], descZh: '回到今天', descEn: 'Jump to today' },
-    ],
-  },
-]
 
 function isEnglish(t: ShortcutsHelpModalProps['t']): boolean {
   try {
@@ -110,6 +60,7 @@ export function ShortcutsHelpModal({ open, onClose, t }: ShortcutsHelpModalProps
 
   const title = isEn ? 'Keyboard Shortcuts' : '键盘快捷键总览'
   const closeLabel = isEn ? 'Close shortcuts help' : '关闭快捷键总览'
+  const grouped = groupBindings(MUWEAVE_KEYMAP)
 
   const modal = (
     <div className="mw-dsh-root mw-shortcuts-modal" role="presentation">
@@ -138,23 +89,27 @@ export function ShortcutsHelpModal({ open, onClose, t }: ShortcutsHelpModalProps
           </button>
         </div>
         <div className="mw-shortcuts-grid">
-          {SHORTCUT_GROUPS.map((group) => (
-            <section key={group.id} className="mw-shortcuts-group" data-shortcuts-group={group.id}>
+          {(Object.keys(SHORTCUT_GROUP_META) as KeymapScope[]).map((scope) => {
+            const group = SHORTCUT_GROUP_META[scope]
+            const bindings = grouped[scope]
+            return (
+            <section key={scope} className="mw-shortcuts-group" data-shortcuts-group={scope}>
               <h3 className="mw-eyebrow">{isEn ? group.titleEn : group.titleZh}</h3>
               <dl className="mw-shortcuts-list">
-                {group.rows.map((row) => (
-                  <div key={row.keys.join('+')} className="mw-shortcuts-row">
+                {bindings.map((binding) => (
+                  <div key={binding.id} className="mw-shortcuts-row" data-shortcut-id={binding.id}>
                     <dt className="mw-shortcuts-keys">
-                      {row.keys.map((k) => (
-                        <kbd key={k}>{k}</kbd>
+                      {binding.keys.map((key) => (
+                        <kbd key={key}>{formatKeyHint(key)}</kbd>
                       ))}
                     </dt>
-                    <dd>{isEn ? row.descEn : row.descZh}</dd>
+                    <dd>{isEn ? binding.labelEn : binding.labelZh}</dd>
                   </div>
                 ))}
               </dl>
             </section>
-          ))}
+            )
+          })}
         </div>
       </div>
     </div>

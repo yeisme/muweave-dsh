@@ -11,6 +11,8 @@ import {
   isSha256Digest,
   SHOT_MEDIA_MAX_ENTRIES,
   validateShotMediaEntry,
+  type MuweaveMediaBlobRefV1,
+  type MuweaveOklchToneV1,
   type MuweaveBundleManifestV1,
   type MuweaveDomain,
   type MuweaveElementKind,
@@ -24,6 +26,81 @@ import {
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+export type Measured<T> =
+  | { kind: 'value'; value: T }
+  | { kind: 'unknown'; reason: string }
+export type ConsumerMeasured<T> = Measured<T>
+
+function measuredValue<T>(value: T): ConsumerMeasured<T> {
+  return { kind: 'value', value }
+}
+
+function measuredUnknown<T = never>(reason: string): ConsumerMeasured<T> {
+  return { kind: 'unknown', reason }
+}
+
+function measuredField<T>(value: unknown): ConsumerMeasured<T> {
+  if (isPlainObject(value) && value.kind === 'value') return measuredValue(value.value as T)
+  if (isPlainObject(value) && value.kind === 'unknown') return measuredUnknown(String(value.reason ?? 'field_absent'))
+  if (typeof value === 'number' && Number.isFinite(value)) return measuredValue(value as T)
+  if (typeof value === 'string' && value.length > 0) return measuredValue(value as T)
+  return measuredUnknown('field_absent')
+}
+
+function toneFromDigest(blobDigest: string): MuweaveOklchToneV1 | undefined {
+  const hex = /^sha256:[0-9a-f]{64}$/.test(blobDigest) ? blobDigest.slice(7) : undefined
+  if (!hex) return undefined
+  const b0 = Number.parseInt(hex.slice(0, 4), 16) || 0
+  const b1 = Number.parseInt(hex.slice(4, 8), 16) || 0
+  const b2 = Number.parseInt(hex.slice(8, 12), 16) || 0
+  return {
+    l: Math.round((0.24 + (b0 / 65_535) * 0.2) * 10_000) / 10_000,
+    c: Math.round((0.015 + (b1 / 65_535) * 0.033) * 10_000) / 10_000,
+    h: Math.round((85 + (b2 / 65_535) * 270) * 100) / 100,
+  }
+}
+
+function sameTone(a: MuweaveOklchToneV1, b: MuweaveOklchToneV1): boolean {
+  return Math.abs(a.l - b.l) <= 1e-6 && Math.abs(a.c - b.c) <= 1e-6 && Math.abs(a.h - b.h) <= 1e-6
+}
+
+/** Returns true only for digest-derived placeholder tones. Legacy bundles are rechecked deterministically. */
+export function isDigestPlaceholderTone(blob: Pick<MuweaveMediaBlobRefV1, 'dominantTone' | 'toneSource'> & { blobDigest?: string; sha256?: string }): boolean {
+  if (blob.toneSource === 'digest_placeholder') return true
+  if (blob.toneSource === 'owner') return false
+  if (!blob.dominantTone) return false
+  const digest = isSha256Digest(blob.blobDigest) ? blob.blobDigest : isSha256Digest(blob.sha256) ? blob.sha256 : undefined
+  const expected = digest ? toneFromDigest(digest) : undefined
+  return expected ? sameTone(blob.dominantTone, expected) : false
+}
+
+export type ConsumerShotState = 'ready' | 'missing_media' | 'pending_review' | 'qc_red' | 'unknown'
+
+/** Derives a shot's display state without treating absent values as zero or ready. */
+export function shotState(shot: unknown): ConsumerShotState {
+  if (!isPlainObject(shot)) return 'unknown'
+  const qc = measuredField<string>(shot.qc)
+  if (qc.kind === 'value' && qc.value === 'red') return 'qc_red'
+  const media = shot.media
+  if (Array.isArray(media) && media.length === 0) return 'missing_media'
+  if (media === undefined || !Array.isArray(media)) return 'unknown'
+  const review = measuredField<string>(shot.review)
+  if (review.kind === 'value' && ['draft', 'in_review', 'needs_revision', 'pending_review', 'unreviewed'].includes(review.value)) {
+    return 'pending_review'
+  }
+  if (review.kind === 'unknown') return 'unknown'
+  if (review.value === 'approved' || review.value === 'locked') return 'ready'
+  return 'unknown'
+}
+
+/** Reads a measured planned duration and preserves unknown when the source did not report one. */
+export function plannedDurationOf(shot: unknown): ConsumerMeasured<number> {
+  if (!isPlainObject(shot)) return measuredUnknown('field_absent')
+  const measured = measuredField<number>(shot.plannedDurationMicros ?? shot.planned_duration_micros)
+  if (measured.kind === 'value' && Number.isFinite(measured.value)) return measured
+  return measured
 }
 
 export type ParseResult<T> =
@@ -94,6 +171,45 @@ export function parseBundleManifest(raw: unknown): ParseResult<MuweaveBundleMani
   return { ok: true, value: value as unknown as MuweaveBundleManifestV1 }
 }
 
+function validateMediaBlobs(rawBlobs: unknown): ParseResult<void> {
+  if (rawBlobs === undefined) return { ok: true, value: undefined }
+  if (!Array.isArray(rawBlobs)) {
+    return { ok: false, code: 'contract_mismatch', reason: 'Element summary mediaBlobs must be an array' }
+  }
+  for (const blob of rawBlobs) {
+    if (!isPlainObject(blob)) {
+      return { ok: false, code: 'contract_mismatch', reason: 'Element mediaBlob entry must be an object' }
+    }
+    if (blob.toneSource !== undefined && blob.toneSource !== 'owner' && blob.toneSource !== 'digest_placeholder') {
+      return { ok: false, code: 'contract_mismatch', reason: 'Element mediaBlob toneSource must be owner or digest_placeholder' }
+    }
+    if (blob.aspectRatio !== undefined) {
+      if (
+        typeof blob.aspectRatio !== 'number' ||
+        !Number.isFinite(blob.aspectRatio) ||
+        blob.aspectRatio < 0.1 ||
+        blob.aspectRatio > 10
+      ) {
+        return { ok: false, code: 'contract_mismatch', reason: 'Element mediaBlob aspectRatio must be a finite number in [0.1, 10]' }
+      }
+    }
+    if (blob.dominantTone !== undefined) {
+      if (!isPlainObject(blob.dominantTone)) {
+        return { ok: false, code: 'contract_mismatch', reason: 'Element mediaBlob dominantTone must be an object { l, c, h }' }
+      }
+      const { l, c, h } = blob.dominantTone
+      if (
+        typeof l !== 'number' || !Number.isFinite(l) || l < 0 || l > 1 ||
+        typeof c !== 'number' || !Number.isFinite(c) || c < 0 || c > 0.4 ||
+        typeof h !== 'number' || !Number.isFinite(h) || h < 0 || h >= 360
+      ) {
+        return { ok: false, code: 'contract_mismatch', reason: 'Element mediaBlob dominantTone must have l in [0,1], c in [0,0.4], h in [0,360)' }
+      }
+    }
+  }
+  return { ok: true, value: undefined }
+}
+
 export function parseElementSummary(raw: unknown): ParseResult<MuweaveElementSummaryV1> {
   if (!isPlainObject(raw)) {
     return { ok: false, code: 'contract_mismatch', reason: 'Element summary must be an object' }
@@ -110,6 +226,8 @@ export function parseElementSummary(raw: unknown): ParseResult<MuweaveElementSum
   ) {
     return { ok: false, code: 'contract_mismatch', reason: 'Element summary missing required identity or sha256 digest' }
   }
+  const blobsCheck = validateMediaBlobs(raw.mediaBlobs)
+  if (!blobsCheck.ok) return blobsCheck
   if (findPlaintextCredential(raw) || containsHostPath(raw)) {
     return { ok: false, code: 'unsafe_payload', reason: 'Element summary contains credentials or host paths' }
   }
@@ -295,3 +413,4 @@ export function createMuweaveBundleConsumer(transport: MuweaveBundleReadTranspor
 }
 
 export * from './schema'
+export * from './agent-ref'

@@ -5,16 +5,17 @@
  */
 
 import type { JobRecordV1, JobSlotV1, MuweaveDomain, MuweaveElementSummaryV1 } from '@yeisme/dsh-muweave-core/client'
+import type { GuidedMilestoneId } from '@yeisme/dsh-muweave-core/protocol'
 
-export type StageId = 'inspiration' | 'script' | 'visual' | 'storyboard' | 'sound'
+export type StageId = GuidedMilestoneId | 'inspiration' | 'script' | 'visual' | 'sound'
 
 export const STAGES: readonly { id: StageId; labelZh: string; labelEn: string; domain?: MuweaveDomain }[] = [
-  { id: 'inspiration', labelZh: '灵感', labelEn: 'Inspiration', domain: 'harness' },
-  { id: 'script', labelZh: '剧本', labelEn: 'Script', domain: 'script' },
-  { id: 'visual', labelZh: '视觉', labelEn: 'Visual', domain: 'eikona' },
-  { id: 'storyboard', labelZh: '分镜', labelEn: 'Storyboard', domain: 'drama' },
-  // No owner domain ships sound elements yet: the row stays, always empty and greyed (§8.4).
-  { id: 'sound', labelZh: '声音', labelEn: 'Sound' },
+  { id: 'project_bible', labelZh: '项目建档', labelEn: 'Project setup' },
+  { id: 'script_pacing', labelZh: '剧本定场', labelEn: 'Script & scenes', domain: 'script' },
+  { id: 'masters', labelZh: '视觉定妆与母版冻结', labelEn: 'Visual masters', domain: 'eikona' },
+  { id: 'storyboard', labelZh: '分镜完片与质检', labelEn: 'Storyboard & QC', domain: 'drama' },
+  { id: 'generation_qc', labelZh: '导出移交', labelEn: 'Export & handoff' },
+  { id: 'handoff', labelZh: '发布排期', labelEn: 'Publishing schedule' },
 ]
 
 export const STAGE_IDS: readonly StageId[] = STAGES.map((s) => s.id)
@@ -30,7 +31,7 @@ export function stageLabel(stage: StageId, lang: string): string {
 
 /** Buckets elements by stage in their incoming order; unknown domains are dropped, never guessed. */
 export function groupByStage(elements: readonly MuweaveElementSummaryV1[]): Record<StageId, MuweaveElementSummaryV1[]> {
-  const out: Record<StageId, MuweaveElementSummaryV1[]> = { inspiration: [], script: [], visual: [], storyboard: [], sound: [] }
+  const out = { project_bible: [], script_pacing: [], masters: [], storyboard: [], generation_qc: [], handoff: [], inspiration: [], script: [], visual: [], sound: [] } as Record<StageId, MuweaveElementSummaryV1[]>
   for (const el of elements ?? []) {
     const stage = stageOfDomain(el?.domain ?? '')
     if (stage) out[stage].push(el)

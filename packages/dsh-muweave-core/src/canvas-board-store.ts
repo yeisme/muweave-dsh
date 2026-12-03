@@ -234,30 +234,4 @@ export class CanvasBoardStore {
   }
 }
 
-function mermaidSafeId(raw: string): string {
-  return `n_${raw.replace(/[^a-zA-Z0-9_]/g, '_')}`
-}
-
-function mermaidSafeLabel(raw: string): string {
-  return raw.replace(/[\r\n]+/g, ' ').replace(/"/g, "'").trim()
-}
-
-/** Pure sanitized Mermaid flowchart LR exporter for a CanvasBoardV1. */
-export function exportCanvasMermaid(board: CanvasBoardV1): string {
-  const lines: string[] = ['flowchart LR']
-  for (const node of board.nodes) {
-    const nid = mermaidSafeId(node.id)
-    const label = mermaidSafeLabel(`[${node.kind}] ${node.title}`)
-    lines.push(`  ${nid}["${label}"]`)
-  }
-  for (const edge of board.edges) {
-    const fromId = mermaidSafeId(edge.from)
-    const toId = mermaidSafeId(edge.to)
-    if (edge.label) {
-      lines.push(`  ${fromId} -->|"${mermaidSafeLabel(edge.label)}"| ${toId}`)
-    } else {
-      lines.push(`  ${fromId} --> ${toId}`)
-    }
-  }
-  return `${lines.join('\n')}\n`
-}
+export { exportCanvasMermaid } from './canvas-mermaid'

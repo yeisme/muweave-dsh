@@ -113,8 +113,8 @@ export function StageAxis({
           )
         })}
       </ul>
-      {(groups.sound?.length ?? 0) === 0 ? (
-        <p className="mw-stage-axis-note">{en ? 'No sound owner ships elements yet.' : '声音暂无真实产物，接入数据后启用。'}</p>
+      {(groups.project_bible?.length ?? 0) === 0 ? (
+        <p className="mw-stage-axis-note">{en ? 'Project setup data appears after a workspace is bound.' : '绑定工作区后会显示项目建档数据。'}</p>
       ) : null}
       <dl className="mw-stage-axis-keys">
         <dt>
@@ -126,7 +126,7 @@ export function StageAxis({
         </dt>
         <dd>{en ? 'Previous stage' : '上一阶段'}</dd>
         <dt>
-          <kbd>G 1–{STAGES.length}</kbd>
+          <kbd>G 1–6</kbd>
         </dt>
         <dd>{en ? 'Jump to stage N' : '跳到第 N 阶段'}</dd>
       </dl>

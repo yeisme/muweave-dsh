@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
+import { AgentControlDrawer, NeedsYouPill } from '../agent-control'
 import type { MuweaveTranslator } from '../i18n'
+import { isEditableTarget, keyBinding, matchKey } from '../keymap'
 import { getSharedMuweaveRpcClient } from '../rpc-client'
+import { StaleHostBanner } from '../stale-host-banner'
 import { EmptyState, Icon } from '../ui'
 import { ShortcutsHelpModal } from '../shortcuts-modal'
 import {
@@ -274,23 +277,24 @@ export function TheaterPage({ t, onBackToChat }: { t: MuweaveTranslator; onBackT
   const activeId = useActiveTheaterRoomId()
   const Chrome = theaterChromeContext()
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [controlOpen, setControlOpen] = useState(false)
+  const rpc = getSharedMuweaveRpcClient()
 
   useEffect(() => {
-    void syncModuleLayoutFromRpc(getSharedMuweaveRpcClient())
-  }, [])
+    void syncModuleLayoutFromRpc(rpc)
+  }, [rpc])
 
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.isComposing) return
+      const drawerBinding = keyBinding('agent-control-drawer')
+      if (drawerBinding && !isEditableTarget(e.target) && matchKey(e, drawerBinding)) {
+        e.preventDefault()
+        setControlOpen((v) => !v)
+        return
+      }
       if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        const target = e.target
-        if (
-          target instanceof HTMLElement &&
-          (target.tagName === 'INPUT' ||
-            target.tagName === 'TEXTAREA' ||
-            target.tagName === 'SELECT' ||
-            target.isContentEditable)
-        ) {
+        if (isEditableTarget(e.target)) {
           return
         }
         e.preventDefault()
@@ -335,6 +339,7 @@ export function TheaterPage({ t, onBackToChat }: { t: MuweaveTranslator; onBackT
   )
   const trailing = (
     <span className="mw-row" data-gap="xs">
+      <NeedsYouPill rpc={rpc} t={t} open={controlOpen} onToggle={() => setControlOpen((v) => !v)} />
       <button
         type="button"
         className="mw-dsh-btn"
@@ -360,9 +365,10 @@ export function TheaterPage({ t, onBackToChat }: { t: MuweaveTranslator; onBackT
     </span>
   )
 
-  if (isModulesView) {
-    return (
-      <Chrome.Provider value={{ switcher, trailing }}>
+  const Main = active?.Main
+  return (
+    <Chrome.Provider value={{ switcher, trailing }}>
+      {isModulesView ? (
         <div className="mw-theater" data-muweave-theater={THEATER_MODULES_VIEW_ID}>
           <div className="mw-dsh-root" data-muweave-workspace-root="true">
             <header className="mw-dsh-topbar">
@@ -371,21 +377,17 @@ export function TheaterPage({ t, onBackToChat }: { t: MuweaveTranslator; onBackT
               </div>
               <div className="mw-dsh-toolbar">{trailing}</div>
             </header>
-            <ModuleManagerPage t={t} rooms={rooms} rpc={getSharedMuweaveRpcClient()} />
+            <ModuleManagerPage t={t} rooms={rooms} rpc={rpc} />
           </div>
         </div>
-        <ShortcutsHelpModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} t={t} />
-      </Chrome.Provider>
-    )
-  }
-
-  const Main = active!.Main
-  return (
-    <Chrome.Provider value={{ switcher, trailing }}>
-      <div className="mw-theater" data-muweave-theater={active!.id}>
-        <Main key={active!.id} />
-      </div>
+      ) : (
+        <div className="mw-theater" data-muweave-theater={active!.id}>
+          <StaleHostBanner rpc={rpc} />
+          {Main ? <Main key={active!.id} /> : null}
+        </div>
+      )}
       <ShortcutsHelpModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} t={t} />
+      <AgentControlDrawer open={controlOpen} onClose={() => setControlOpen(false)} rpc={rpc} t={t} />
     </Chrome.Provider>
   )
 }

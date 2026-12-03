@@ -2,17 +2,80 @@
 
 All notable milestones of the MuWeave DSH Creator Plugin Suite & `.muweave/` workspace bundle are documented here.
 
-## v9 — Modular Header Architecture & 4 Standalone Studio Plugins (2026-11-28)
+## v13.3 — Localized Go stages and read-only project directory (2026-12-03)
 
-- **Modular Header & Built-in Module Manager (`muweave-modules`)**:
-  - Grouped header navigation into `pipeline | studio | ops` with `.mw-room-nav-sep`, 5 role presets (`all`, `director`, `art_canvas`, `audio_edit`, `producer`), pin/reorder customization persisted via `WorkspaceTabsStore` (`workspace.tabs.get|save|reset`), and `Alt+1..9` bound to the first 9 visible header rooms.
-- **4 New Standalone DSH Studio Plugins (10 Plugins / 12 Rooms Total)**:
-  - **`@yeisme/dsh-muweave-canvas` (`画布`)**: Pan/zoom spatial node canvas, auto-layout from active episode, `CanvasBoardStore` (`canvas.board.*`), and sanitized Mermaid export.
-  - **`@yeisme/dsh-muweave-stage3d` (`3D导演台`)**: Zero-dependency Canvas2D 3D perspective stage (`24–135mm`), 5 camera presets, top-down floorplan, 180° axis-crossing detection, structured camera prompts, `Stage3dStore` (`stage3d.scene.*`), and PNG-validated CAS `stage3d.snapshot.save` binding directly to shot `reference`.
-  - **`@yeisme/dsh-muweave-audio` (`音画台`)**: Master + 3-track (`voice`/`music`/`sfx`) mute/solo/gain (`0–150%`)/fade (`0–10000ms`) via `AudioMixStore` (`audio.mix.*`), missing-voice TTS launch, `>8s` lip-sync cues, and SRT/VTT export.
-  - **`@yeisme/dsh-muweave-assets` (`资产库`)**: Cross-domain central asset catalog, 4-axis readiness dots, bind-to-shot, `@` staging, and bidirectional asset↔shot usage matrix.
-- **CLI, MCP (22 Tools / 12 Resources) & Full 10-Plugin Gate**:
-  - Added CLI `muweave tabs|canvas|stage3d|audio`, MCP tools `muweave_workspace_tabs`, `muweave_canvas_board`, `muweave_stage3d_scene`, `muweave_audio_mix` (22 tools / 12 resources, zero `job.approve`), expanded `tests/styles-static.test.ts` and `scripts/inner-e2e-runner.mjs` across all 10 plugins, and updated `docs/design/tab-room-mapping.md`.
+- Workbench, DualGateCard, AgentControlDrawer and FloatingAgent share the six-step production labels from Studio v12. The two waiting states have distinct Chinese labels, and completed projects show 6/6.
+- `closure.projects.list` proxies loopback `GET /api/v1/projects` and returns sanitized summaries, availability and workspace alignment. Creators can resolve a mismatch through Studio `#/projects`. The `project.switched` event refreshes subscribed DSH views.
+- The floating Go Producer shows the current stage from its existing status request. `/status`, `/plan`, `/audit`, `/budget` and `/export` fill an editable draft for the creator to send.
+- Static gates and isolated fixtures cover stage rendering, shared exports, RPC registration and project activation routes. The 3082 smoke checks the project directory response and visible stage text in Workbench and the drawer. The coordinator locks the bundle budget from the merged build measurements. [Verification workflow](docs/architecture/dev-workflow-and-gates.md)
+
+## v13.2 — UI Craft Polish, 88 KB Bundle Slimming, Architecture/Skills Docs & Automated Quality Gates (2026-12-02)
+
+- **Shell, Control Drawer & Floating Agent Polish (`dsh-muweave-core` / `dsh-muweave-kit`)**:
+  - Anchored `AgentControlDrawer` cleanly to the right edge (`flex-direction: row`, `z-index: var(--mw-z-portal)` on `.mw-dsh-root.mw-ac-drawer-portal`), prioritized `circuit_open` triage, localized inbox labels/summaries, and enriched `projectMatch` mismatch notices with workspace ID & project title.
+  - Stabilized `.mw-dsh-topbar` (`flex-shrink: 0`), horizontal tablist scrolling, and bottom stage padding (`7.5rem`) so desktop `FloatingAgentOverlay` never obscures room controls; narrow viewports (`<= 900px`) auto-collapse `FloatingAgent` to `pill` on mount.
+  - Removed duplicate close button (`× ×`) on staged chips in `FloatingAgentOverlay`, added readable bot labels, `data-fa-go-session-select="true"` Go session selector, SSE/poll live status indicator, and clickable Studio `#/app/<id>` / `#/agent` `safe_refs` across `FloatingAgentOverlay` and `InternalTraceCard`.
+- **Room Localization & Bundle Slimming (`assets` / `canvas` / `workbench` / `schedule` / `drama` / `kit`)**:
+  - Removed duplicated `SpatialCanvas` + `SPATIAL_CSS_CHUNK` from `dsh-muweave-workbench` (replaced with 1-click navigation to `muweave-canvas`), shrinking `workbench` from `644,156 B` to `555,386 B` (`v13_2_polish` budget gate) and adding a live `本地 Go 核能力` status card plus accurate all-ready empty hint.
+  - Localized `Asset Vault` (single top segment bar hiding duplicate `.mw-dsh-tablist`, 8 triage slices, View popover with `data-mw-view-trigger="true"`, bounded dark-mode cards/selects), `Canvas` (`聚类方式`, compact `renderWallSummary` non-image cards), `Schedule` (single month bar + localized backlog statuses), `Drama` (`qcExpanded` collapsed by default + `localizeQcFinding`), and dedicated `Kit` hero lede.
+- **Architecture Docs, 7th Runtime Skill & Automated Quality Gates**:
+  - Added 7th scoped runtime skill `muweave-go-closure-studio` in `dsh-muweave-kit`.
+  - Upgraded `AGENTS.md`, `docs/INTEGRATIONS.md`, `docs/README.md`, `docs/design/README.md`, and created `docs/architecture/go-kernel-and-studio-bridge-v13.md`, `docs/architecture/skills-and-agent-workflows.md`, and `docs/architecture/dev-workflow-and-gates.md`.
+  - Added `scripts/check-ui-gates.mjs` (`pnpm check:gates`), `pnpm verify:all` (`typecheck` -> `check:gates` -> `test` -> `build` -> `pack:plugins`), `scripts/dev-chain.mjs` Herdr helper, and `tests/ui-gates.test.ts` AST/CSS/RPC/MCP/doc gate assertions.
+
+## v13 / v13.1 — Local Go Kernel Bridge, 11 MCP Tools, Dual Hard Gates & Studio v12 Deep Links (2026-12-01)
+
+- **Local Go Kernel Bridge (`@yeisme/dsh-muweave-core/go-kernel`)**:
+  - Bridged `~/.yeisme/bin/muweave` (`serve` HTTP `127.0.0.1:4196` + `mcp --stage all`) as the single source of truth via loopback-only `GoKernelHttpClient`, bounded `GoKernelEventRelay` (200-event ring buffer, `/api/muweave-dsh/events` SSE with immediate `: connected` startup flush + `closure.events.poll` 3s client fallback), `/api/muweave-dsh/media?source=go-kernel` ETag `304` passthrough, and 11-tool `GoMcpStdioBridge` expanding MCP to **38 tools** (27 DSH + 11 Go).
+  - Enforced Dual Hard Gates (`waiting_bible_lock` / `waiting_spend_approval`) across HTTP (`Sec-Fetch-Site: same-origin` + `X-Muweave-Human-Action: 1` `403` guard), Bot grants (`BOT_CAPABILITY_FORBIDDEN` for `closure.spend.approve`), `batch_query` allowlist (`closure.status`, `closure.assistant.capabilities`, `go.mcp.list` read-only), and multi-workspace vs `:4196` `projectMatch` (`matched` / `mismatch` / `unbound`) comparison without mutating `.muweave/`.
+- **Toolviews, Control Plane & Studio v12 5-App Handoff**:
+  - Added `InternalTraceCard`, `DualGateCard` (supporting live Go MCP `project` / `ledger` / `pending_approvals` schemas + `projectMatch` alert), `TasteRuleCard`, and live `muweave_lint_shots` / `muweave_audit_check` `QcTrafficLightCard` parity.
+  - Added 5 standalone Studio v12 `#/app/{analysis,script,breakdown,canvas,storyboard}` deep links in `AgentControlDrawer` and `⌘K` Command Palette (`studio-*`), plus `FloatingAgentOverlay` `go-producer` session auto-resume (`closure.assistant.sessions.list|get`), lightweight history, **"新建会话"**, and **`#/agent`** handoff; ratcheted `scripts/bundle-budget.json` (`go_kernel_v13`).
+
+## v12 — Agent Control Plane, Semantic Context & Memory Loop (2026-12-01)
+
+- **P3 Reliable Orchestration & Optional `dsh-fleet` Bridge (Wave A1)**:
+  - Added `bot.upsert` (1 manager + max 6 workers, `BOT_CAPABILITY_FORBIDDEN` blocking `job.approve`), `bot.circuit` (`circuit_open` after 3 consecutive failures requiring `expectedRevision` reset), `task.reconcile` (polls owner state without auto-retry; `RECONCILE_JOBS_UNRESOLVED` until settled; idempotent `confirmFollowUp`), `task.handoff` (permission-intersection `HandoffBriefV1`), and `inbox.list` (`needs_approval` / `needs_info` / `needs_reconcile` / `circuit_open` + atomic `0600` snoozes).
+  - Enforced unit-separated subtree `budgetCeiling` (`DELEGATION_BUDGET_EXCEEDED`), cascade `task.cancel` cancelling `waiting_approval`/`queued` child jobs while marking `running` jobs `reconcile_required`, and optional loopback-only fail-soft `FleetBridge` (`DSH_FLEET_BRIDGE=1`).
+- **Semantic Snapshot, Bounded Batch Query, Memory & Learnings (Wave A2)**:
+  - Added `agent.snapshot` (`muweave.agent-snapshot.v1` with deterministic `@1..@N` refs across 5 views, read-only), `agent.batch_query` (allowlisted read-only batch capped at 8 calls -> `muweave/batch_limit_exceeded`, zero eval), and `agent.skill.guide` (`[muweave:skill] v...`).
+  - Added 3-tier `MemoryStore` (`memory.*`, `studio_prefs` / `project_memory` / `episode_notes`) and user-confirmed `LearningsStore` (`learnings.*`) rejecting plaintext credentials (`sk-*`), host paths (`/Users/...`), and raw prompts (`MEMORY_SENSITIVE_CONTENT_REJECTED` / `LEARNING_SENSITIVE_CONTENT_REJECTED`); expanded MCP to **27 safe tools / 16 resources** and Kit to **8 `bot-tools`**.
+- **Needs-You Drawer, FloatingAgent `@mem:`, Kit Playbook v2 & Verification (Wave A3–A4)**:
+  - Mounted `NeedsYouPill` + `⌘⇧A` (`Mod+Shift+A`) `AgentControlDrawer` (Inbox filters, reconcile-only guard for `orphaned`/`stale`, circuit reset, collapsible idle bots, zero `job.approve` bypass) in `TheaterPage`.
+  - Added target-bot switching (`BOT_SESSION_UNAVAILABLE` bind CTA) and `@mem:` staging sharing the 32 KiB composer byte budget in `FloatingAgentOverlay`, plus Playbook Apps v2 delegation and the `记忆与经验` studio in `KitMainPage`.
+  - Ratcheted `scripts/bundle-budget.json` (`agent_v12`), added real-host Playwright E2E + `3082` live smoke drawer checks, and validated OpenSpec `muweave-dsh-agent-v12`.
+
+## v11 Phase 4 — Actionable Decision Charts (2026-11-30)
+
+- Added pure projection pipelines for **8 actionable decision charts (`C1`–`C8`)** in `@yeisme/dsh-muweave-core/projections` (`C1` Color Script + OKLCH client pixel tone measurement excluding `digest_placeholder`, `C2` Pacing Curve, `C3` Shot Readiness Matrix with marquee selection, `C4` Asset Health Funnel, `C5` Dual Timeline, `C6` Character Share & Co-occurrence, `C7` Take Quality & Repeated-Job `parentJobId` lineage without fabricating retry counts, `C8` Episode Cost & Elapsed Ledger with multi-unit `CostMetaV1` honesty and `"统计窗口：最近 200 个作业"` header).
+- Added `charts.projection` host RPC (`muweave/batch_limit_exceeded` when `charts.length > 8`) and `muweave://chart/{chartId}` MCP resource template covering all 8 `ChartId`s.
+- Built zero-extra-dependency lightweight SVG charts (`C1`–`C8`) in `@yeisme/dsh-muweave-workbench`'s 「决策图表」 stage tab with `Chart-to-Agent` locate/stage (`surface.stageRefs`, never calling `job.approve`), ratcheted `phase4` bundle budget, and Phase 4 Playwright E2E + `3082` live smoke verification.
+
+## v11 Phase 3 — Unified Product-Grade Spatial Canvas (2026-11-30)
+
+- Refactored `SpatialCanvas` into pluggable `SpatialTopologyV2` layout engines (`radial`, `lanes`, `pinned`), world-coordinate `EdgesLayer` viewport culling, Canvas2D Overview edge rendering & scene bundling (>2,000 edges), and pure `clusterNodes` (`hue` / `score` / `character`) & `deriveCanvasEdges` (`inherits_master`, `first_last_frame`, `impact`, `relation`).
+- Unified `@yeisme/dsh-muweave-canvas` (`order: 42`, `group: 'core'`) into dual-mode **Reference Wall (`wall`)** & **Story Flow (`flow`)** studio backed by `deriveStoryFlow`, pinned `canvas.board.save` (`expectedRevision` + UTF-8 `<= 2 KiB` note validation), toggleable `OutlineDrawer` sharing pure `exportCanvasMermaid` (`@yeisme/dsh-muweave-core/canvas-mermaid`), and zero automatic `bundle.sync` side effects.
+- Wired Lasso-to-Agent (`surface.stageRefs` with `<=8` individual lines / `>8` grouped header + list / `<=32 KiB` redaction & truncation), `batch_estimate` (`openGeneration({ anchors })`), reverse focus across `RefCapsuleCard` / `SessionViewBound` / `pendingFocusRef`, and feature-detected `uiConversation.userText` `[MuWeaveRef ...]` capsules.
+
+## v11 Phase 2 — Guided production and Unified Asset Vault (2026-11-30)
+
+- Consolidated Phase 2 into **6 DSH plugins**, **7 theater rooms** including `muweave-modules`, and **4 conversation Header Tabs**.
+- Retired `@yeisme/dsh-muweave-eikona` as a standalone plugin and moved its candidate wall, master bindings, Continuity Bible, compare, triage, pockets, and four-axis readiness flows into `@yeisme/dsh-muweave-assets`.
+- Added the Workbench `GuidedDock`, `HeroScaffold`, and six-milestone production axis across the `引导`, `诊断`, and `项目绑定` segments.
+- Shipped 19 native Kit tools with sanitized `tool.call.toolview` cards, plus **23 MCP tools** and **11 static resources**.
+- Updated offline Phase 2 Playwright E2E and the 3082 smoke contract to verify guided production, Asset Vault search and batch feedback, native card redaction, and the 6-plugin / 7-room surface map.
+
+## v11 Phase 1 — Creator surface refocus (2026-11-29)
+
+- Completed the Phase 1 surface map: 7 DSH plugins, 8 theater rooms including `muweave-modules`, 20 stage tabs, and exactly 4 MuWeave `conversation.view` Header Tabs: `做剧总览`, `创作画布`, `资产库`, and `剧本与分镜`.
+- Retired the 3D Director Stage and Audio Studio rooms. Their seven RPC actions return `muweave/action_retired` with `retiredIn: 'v11'`. Existing owner data remains available only through its documented compatibility path.
+- Merged the Script room into Drama's `scenes` segment and moved the legacy Draft room into Canvas's `flow` segment. The retired `pi-artifacts`, `dsh-artifacts`, `stage3d`, `audio`, `script`, and `draft` entries are recorded in the Phase 1 redirect table.
+- Added the 3082-only live smoke entry point and strengthened the inner E2E runner with four-tab cardinality checks plus redacted forbidden-label scans across every Header Tab and theater room.
+
+## v9 — Modular Header Architecture (2026-11-28)
+
+- Added the modular theater header, built-in `muweave-modules` manager, role presets, pin/reorder persistence, and the Canvas / Assets rooms that Phase 1 later consolidates behind the v11 surface map.
+- Added the workspace tabs RPC family, spatial canvas persistence, Mermaid export, and the corresponding sanitized CLI/MCP contracts.
 
 ## v8 — Continuity Bible, Automated QC Gate, Offline Client Review Deck & 9:16 Safe-Zone (2026-11-27)
 

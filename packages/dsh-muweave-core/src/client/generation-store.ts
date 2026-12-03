@@ -11,6 +11,7 @@ export interface GenerationOpenRequest {
   /** Prefill for the form; prompts stay in memory only, never in storage. */
   input?: Record<string, string | number | string[]>
   anchor?: ProductionAnchorV1
+  anchors?: readonly ProductionAnchorV1[]
   stage?: CapabilityStage | readonly CapabilityStage[]
   slots?: number
 }

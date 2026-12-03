@@ -1,2 +1,7 @@
 export { BotTaskService, type BotTaskServiceDeps } from './service'
+export { BotRoster, type BotRosterDeps } from './roster'
+export { TaskLedger, type TaskLedgerDeps, type TaskRuntimeDeps, type TaskRecordV1, type TaskStatus, type TaskAttention } from './tasks'
+export { EventLog, type EventLogDeps, type BotEventV1 } from './events'
+export { BotSessions, type BotSessionsDeps, type BotSessionRecordV1 } from './sessions'
+export { InboxService, type InboxServiceDeps } from './inbox'
 export * from './protocol'

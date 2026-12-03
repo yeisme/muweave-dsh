@@ -16,12 +16,14 @@ import {
   StatusTag,
   ToneDot,
   WorkspaceShell,
+  consumePendingFocusRef,
   publishTheaterRoomBadges,
   registerMuweaveCreatorPlugin,
   shotDescription,
   shotReadinessSummary,
   stageItemToFloatingAgent,
   statusTone,
+  usePendingFocusRef,
   useProjectCovers,
   type CutTransitionKind,
   type DshClientContextLike,
@@ -37,7 +39,8 @@ import {
   type ShotReviewStatus,
   type WorkspaceNotice,
 } from '@yeisme/dsh-muweave-core/client'
-import { AssetsView } from './assets-view'
+import { DRAMA_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/drama.css'
+import { VAULT_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/vault.css'
 import {
   REVIEW_STATUSES,
   ShotInspector,
@@ -51,6 +54,11 @@ import {
 } from './shot-inspector'
 import { SideBySideView } from './side-by-side-view'
 import { TimelineView } from './timeline-view'
+import { CandidateDiff } from './script/CandidateDiff'
+import { ContextGraph } from './script/ContextGraph'
+import { DualTimeline } from './script/DualTimeline'
+import { SceneCards } from './script/SceneCards'
+import { useScriptRoom, type ScriptSubview } from './script/use-script-room'
 
 export const name = '@yeisme/dsh-muweave-drama'
 export const inject: readonly string[] = ['slots', 'locale', 'sidebarRightTabs']
@@ -60,11 +68,10 @@ export const DRAMA_COMPANION_ID = 'muweave-drama/companion'
 export const DRAMA_LOCALE_NS = 'muweaveDrama'
 
 const zh = {
-  panelTitle: '做剧分镜与生产台 (Scaena)',
-  roomTitle: '分镜生产',
+  panelTitle: '剧本与分镜 (Auctra · Scaena)',
+  roomTitle: '剧本与分镜',
   companionTitle: '分镜与资产四轴',
   tabStoryboard: '分镜表',
-  tabAssets: '资产就绪',
   tabTimeline: '剪辑时间线',
   tabSideBySide: '剧本 ↔ 分镜',
   colOrder: '序',
@@ -215,14 +222,60 @@ const zh = {
   importFeedbackSkippedLocked: '跳过锁定',
   importFeedbackInvalid: '无效项',
   importFeedbackParseError: '反馈 JSON 格式无效，请提供包含 items 数组的 JSON 文件',
+  viewInfinite: '无限画布',
+  copyAgentLink: '复制 Agent 链接',
+  copyAgentUriOnly: '仅复制 URI',
+  agentLinkCopied: '已复制 Agent 链接',
+  agentLinkFallback: '剪贴板不可用，请手动复制下方引用',
+  agentLinkBlocked: '脱敏守卫已拦截复制',
+  assetBindSuccess: '已将资产主图绑定至镜头',
+  assetStagedNotice: '已将资产与受影响镜头注入悬浮 Agent',
+  selectBlockedAssets: '选中阻塞项',
+  fourAxesTitle: '四轴生产就绪度',
+  assetReadyLabel: '就绪',
+  assetBlockedLabel: '阻塞中',
+  noImpactedShots: '当前未命中受影响分镜',
+  masterPreviewMissing: '尚未关联母版主图',
+  stageToAgentShort: '@ 注入助手',
+  tabScenes: '场次与双时间轴',
+  scriptViewLabel: '剧本视图',
+  scriptReviewPolicy: 'AI 与面板改动均为草稿/候选，须经 Auctra 审阅后才更新正式剧本',
+  tabDualTimeline: '双时间轴',
+  tabSceneCards: '场次卡',
+  tabGraph: '情境图谱',
+  tabDiff: '候选改写',
+  trackNarrative: '叙事顺序',
+  trackStory: '故事时间',
+  goal: '目标',
+  obstacle: '阻碍',
+  turn: '反转',
+  goalPlaceholder: '本场主动目标',
+  obstaclePlaceholder: '核心阻碍',
+  turnPlaceholder: '本场戏剧转折',
+  editCard: '编辑草稿',
+  cancelEdit: '取消',
+  saveDraft: '保存草稿',
+  submitReview: '提交审阅',
+  savedReceipt: '草稿已保存（基线 v{rev}）',
+  submittedReceipt: '已生成不可变候选并送入 Auctra 审阅队列',
+  nodes: '节点',
+  edges: '关系',
+  canonical: '正式稿',
+  candidate: '候选提案',
+  staleBlockedWarning: '基线已过期：正式稿版本已前进，禁止直接覆盖，请先在 Auctra 执行重对齐。',
+  readingTitle: '剧本',
+  viewCardsEdit: '卡片编辑',
+  viewLinearRead: '线性阅读',
+  sceneViewModeLabel: '场次查看模式',
+  estDurationSec: '约 {sec} 秒',
+  estEpisodeTotal: '全集估算时长',
 }
 
 const en: Record<keyof typeof zh, string> = {
-  panelTitle: 'Drama Production Desk (Scaena)',
-  roomTitle: 'Production',
+  panelTitle: 'Script & Shots (Auctra · Scaena)',
+  roomTitle: 'Script & Shots',
   companionTitle: 'Storyboard & 4-Axis Assets',
   tabStoryboard: 'Storyboard',
-  tabAssets: 'Asset Readiness',
   tabTimeline: 'Edit Timeline',
   tabSideBySide: 'Script ↔ Shots',
   colOrder: '#',
@@ -373,10 +426,81 @@ const en: Record<keyof typeof zh, string> = {
   importFeedbackSkippedLocked: 'skipped locked',
   importFeedbackInvalid: 'invalid',
   importFeedbackParseError: 'Invalid feedback JSON: expected an array or { items: [...] }',
+  viewInfinite: 'Infinite',
+  copyAgentLink: 'Copy link for agents',
+  copyAgentUriOnly: 'URI only',
+  agentLinkCopied: 'Copied agent link(s)',
+  agentLinkFallback: 'Clipboard unavailable — copy reference below',
+  agentLinkBlocked: 'Redaction guard blocked copy',
+  assetBindSuccess: 'Bound asset master to shot',
+  assetStagedNotice: 'Staged asset(s) & impacted shots to Floating Agent',
+  selectBlockedAssets: 'Select Blocked',
+  fourAxesTitle: '4-Axis Production Readiness',
+  assetReadyLabel: 'Ready',
+  assetBlockedLabel: 'Blocked',
+  noImpactedShots: 'No impacted shots matched',
+  masterPreviewMissing: 'No master visual linked yet',
+  stageToAgentShort: '@ Stage',
+  tabScenes: 'Scenes & Timelines',
+  scriptViewLabel: 'Script views',
+  scriptReviewPolicy: 'AI and panel edits stay drafts/candidates until Auctra review accepts them',
+  tabDualTimeline: 'Dual Timeline',
+  tabSceneCards: 'Scene Cards',
+  tabGraph: 'Context Graph',
+  tabDiff: 'Candidate Diff',
+  trackNarrative: 'Narrative Order',
+  trackStory: 'Story Time',
+  goal: 'Goal',
+  obstacle: 'Obstacle',
+  turn: 'Turn',
+  goalPlaceholder: 'Active goal of the scene',
+  obstaclePlaceholder: 'Core obstacle',
+  turnPlaceholder: 'Dramatic turn',
+  editCard: 'Edit Draft',
+  cancelEdit: 'Cancel',
+  saveDraft: 'Save Draft',
+  submitReview: 'Submit for Review',
+  savedReceipt: 'Draft saved (baseline v{rev})',
+  submittedReceipt: 'Immutable candidate queued for Auctra review',
+  nodes: 'Nodes',
+  edges: 'Relations',
+  canonical: 'Canonical',
+  candidate: 'Candidate',
+  staleBlockedWarning: 'Stale baseline: canonical manuscript advanced; direct adoption blocked until rebased.',
+  readingTitle: 'Screenplay',
+  viewCardsEdit: 'Card Edit',
+  viewLinearRead: 'Linear Reader',
+  sceneViewModeLabel: 'Scene view mode',
+  estDurationSec: '~{sec}s',
+  estEpisodeTotal: 'Est. Episode Duration',
 }
 
 type ViewMode = 'cards' | 'table'
 type MissingMediaFilter = 'all' | 'missing_visual' | 'missing_audio' | 'missing_video'
+
+function extractRawRefQueryParam(rawRef: string | undefined, key: string): string | undefined {
+  if (!rawRef) return undefined
+  const qIdx = rawRef.indexOf('?')
+  if (qIdx < 0) return undefined
+  const hashIdx = rawRef.indexOf('#', qIdx)
+  const query = hashIdx >= 0 ? rawRef.slice(qIdx + 1, hashIdx) : rawRef.slice(qIdx + 1)
+  try {
+    const val = new URLSearchParams(query).get(key)?.trim()
+    return val || undefined
+  } catch {
+    return undefined
+  }
+}
+
+function clickDramaStageTab(tabId: string): void {
+  if (typeof document === 'undefined') return
+  const tab =
+    document.querySelector<HTMLButtonElement>(`[data-muweave-workspace-root="true"] #mw-tab-${tabId}`) ??
+    document.getElementById(`mw-tab-${tabId}`)
+  if (tab instanceof HTMLButtonElement) {
+    tab.click()
+  }
+}
 
 function RoleReadinessDots({
   linked,
@@ -406,6 +530,33 @@ function RoleReadinessDots({
   )
 }
 
+type QcFinding = EpisodeQcReportV1['findings'][number]
+type QcFindingText = Pick<QcFinding, 'message' | 'suggestion'>
+
+const qcFindingsZh: Readonly<Record<string, QcFindingText>> = {
+  qc_opening_hook_slow: { message: '首镜超过 3.5 秒，开场偏慢。', suggestion: '将首镜剪到 3.5 秒以内。' },
+  qc_opening_hook_ok: { message: '首镜时长符合开场节奏要求。' },
+  qc_pacing_ok: { message: '首镜和整集时长均符合交付要求。' },
+  qc_shot_missing_visual: { message: '镜头缺少关键帧和视频。', suggestion: '在镜头详情中生成或绑定关键帧或视频。' },
+  qc_shot_missing_audio: { message: '镜头尚未关联音轨。', suggestion: '添加配音、音乐或音效，或在混音前确认环境底声。' },
+  qc_shot_lipsync_risk: { message: '含对白的镜头超过 8 秒，口型可能不同步。', suggestion: '拆分对白或缩短镜头后复查口型。' },
+  qc_cas_blob_missing: { message: '找不到镜头引用的媒体文件。', suggestion: '重新同步工作区，或在镜头详情中重新绑定文件。' },
+  qc_media_ok: { message: '所有在用镜头的画面和声音素材均已就绪。' },
+  qc_asset_axis_blocked: { message: '资产未通过四轴就绪检查。', suggestion: '在资产库核对准入、冻结、验收和可用状态。' },
+  qc_assets_ok: { message: '资产四轴检查未发现阻塞项。' },
+  qc_shot_unapproved: { message: '镜头仍是草稿，尚未通过审片。', suggestion: '在镜头详情或批量审片中确认通过或锁定。' },
+  qc_shot_needs_revision: { message: '镜头需要返修。', suggestion: '按导演意见修改，再提交审片。' },
+  qc_reviews_ok: { message: '所有在用镜头均已通过审片检查。' },
+  qc_missing_compliance_disclosure: { message: '尚未填写 AI 生成内容声明。', suggestion: '发布前在「片场连续性圣经」中补充声明。' },
+  qc_compliance_ok: { message: '已填写 AI 生成内容声明。' },
+  qc_empty_episode: { message: '当前剪辑没有在用镜头。', suggestion: '恢复已移出的镜头，或同步分镜表。' },
+  qc_episode_duration_range: { message: '整集时长超出 5 至 300 秒的交付范围。', suggestion: '调整镜头时长，并核对是否漏剪了场次。' },
+}
+
+function localizeQcFinding(finding: QcFinding, lang: string): QcFindingText {
+  return lang === 'zh' ? qcFindingsZh[finding.code] ?? finding : finding
+}
+
 export function DramaIcon({ size = 16, active = false }: { size?: number; active?: boolean }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true" data-active={active ? 'true' : 'false'}>
@@ -425,7 +576,6 @@ export function DramaMainPage({
   coreT: MuweaveTranslator
 }) {
   const [dramaElements, setDramaElements] = useState<MuweaveElementSummaryV1[]>([])
-  const [scriptCards, setScriptCards] = useState<MuweaveElementSummaryV1[]>([])
   const [eikonaElements, setEikonaElements] = useState<MuweaveElementSummaryV1[]>([])
   const [details, setDetails] = useState<Record<string, MuweaveElementV1>>({})
   const [reviewsByShot, setReviewsByShot] = useState<Record<string, ShotReviewRecordV1>>({})
@@ -443,7 +593,9 @@ export function DramaMainPage({
   const [cutBusy, setCutBusy] = useState(false)
   const [qcReport, setQcReport] = useState<EpisodeQcReportV1 | null>(null)
   const [qcLoading, setQcLoading] = useState(false)
-  const [qcExpanded, setQcExpanded] = useState(true)
+  const [qcExpanded, setQcExpanded] = useState(false)
+  const [projectId, setProjectId] = useState<string | undefined>(undefined)
+  const pendingFocus = usePendingFocusRef()
 
   const loadReviews = useCallback(async () => {
     const revRes = await rpc.call<{ reviews?: ShotReviewRecordV1[] }>('drama.shot.review.list', {})
@@ -456,21 +608,19 @@ export function DramaMainPage({
     }
   }, [rpc])
 
-  const loadAll = useCallback(async () => {
-    const [dRes, sRes, eRes, revRes] = await Promise.all([
-      rpc.call<{ elements: MuweaveElementSummaryV1[] }>('bundle.elements.list', { domain: 'drama' }),
-      rpc.call<{ elements: MuweaveElementSummaryV1[] }>('bundle.elements.list', { kind: 'script.scene_card' }),
+  const loadDrama = useCallback(async () => {
+    const [dRes, eRes, revRes] = await Promise.all([
+      rpc.call<{ projectId?: string; elements: MuweaveElementSummaryV1[] }>('bundle.elements.list', { domain: 'drama' }),
       rpc.call<{ elements: MuweaveElementSummaryV1[] }>('bundle.elements.list', { domain: 'eikona' }),
       rpc.call<{ reviews?: ShotReviewRecordV1[] }>('drama.shot.review.list', {}),
     ])
     const combined: MuweaveElementSummaryV1[] = []
     if (dRes.ok) {
+      if (typeof dRes.data.projectId === 'string' && dRes.data.projectId) {
+        setProjectId(dRes.data.projectId)
+      }
       setDramaElements(dRes.data.elements)
       combined.push(...dRes.data.elements)
-    }
-    if (sRes.ok) {
-      setScriptCards(sRes.data.elements)
-      combined.push(...sRes.data.elements)
     }
     if (eRes.ok) {
       setEikonaElements(eRes.data.elements)
@@ -496,10 +646,6 @@ export function DramaMainPage({
     setDetails(map)
   }, [rpc])
 
-  useEffect(() => {
-    void loadAll()
-  }, [loadAll])
-
   const storyboards = dramaElements.filter((e) => e.kind === 'drama.storyboard_table')
   const assetTables = dramaElements.filter((e) => e.kind === 'drama.asset_readiness')
   const editTimelines = dramaElements.filter((e) => e.kind === 'drama.edit_timeline')
@@ -517,13 +663,29 @@ export function DramaMainPage({
     [details],
   )
 
-  const episodes = useMemo(() => {
-    const set = new Set<string>()
-    for (const sb of storyboards) {
-      set.add(episodeOfBoard(sb))
+  const storyboardEpisodes = useMemo(() => {
+    const episodes = new Set<string>()
+    const bySceneRef = new Map<string, string>()
+    for (const board of storyboards) {
+      const episode = episodeOfBoard(board)
+      episodes.add(episode)
+      const payload = details[board.elementId]?.payload as { rows?: StoryboardRow[] } | undefined
+      for (const row of payload?.rows ?? []) bySceneRef.set(row.sceneRef, episode)
     }
-    return Array.from(set)
-  }, [storyboards, episodeOfBoard])
+    return { episodes, bySceneRef }
+  }, [storyboards, episodeOfBoard, details])
+
+  const scriptRoom = useScriptRoom({ rpc, t, selectedEpisode, storyboardEpisodes: storyboardEpisodes.bySceneRef, onNotice: setNotice })
+  const reloadScript = scriptRoom.reload
+  const episodes = Array.from(new Set([...storyboardEpisodes.episodes, ...scriptRoom.episodes]))
+
+  const loadAll = useCallback(async () => {
+    await Promise.all([loadDrama(), reloadScript()])
+  }, [loadDrama, reloadScript])
+
+  useEffect(() => {
+    void loadAll()
+  }, [loadAll])
 
   const visibleStoryboards = useMemo(
     () =>
@@ -533,7 +695,8 @@ export function DramaMainPage({
     [storyboards, selectedEpisode, episodeOfBoard],
   )
 
-  const activeCutEpisode = selectedEpisode !== 'all' ? selectedEpisode : episodes[0]
+  const firstStoryboardEpisode = storyboardEpisodes.episodes.values().next().value
+  const activeCutEpisode = selectedEpisode === 'all' ? firstStoryboardEpisode : selectedEpisode
 
   const loadCutOverride = useCallback(async () => {
     if (!activeCutEpisode) {
@@ -991,6 +1154,87 @@ export function DramaMainPage({
     setNotice({ tone: 'info', text: `${t('batchStagedNotice')} (${refs.length})` })
   }, [selectedShotRefs, shotEntries, t])
 
+  // Reverse focus from @ chips or Workbench "Locate on Canvas"
+  useEffect(() => {
+    if (!pendingFocus) return
+    if (pendingFocus.roomId && pendingFocus.roomId !== DRAMA_PANEL_ID) return
+    if (dramaElements.length === 0) return
+
+    const rawShot = extractRawRefQueryParam(pendingFocus.rawRef, 'shot')
+    const rawAsset = extractRawRefQueryParam(pendingFocus.rawRef, 'asset')
+    const subRef = pendingFocus.subRef
+
+    // 1. Check for Drama asset table / assetRef match
+    const directAssetTable = assetTables.find((at) => at.elementId === pendingFocus.elementId)
+    const targetAssetRef = rawAsset ?? (directAssetTable ? subRef : subRef?.startsWith('asset:') ? subRef : undefined)
+
+    if (directAssetTable || targetAssetRef) {
+      const candidateTables = directAssetTable ? [directAssetTable] : assetTables
+      if (candidateTables.length === 0) return
+      // Wait for element details before consuming so assetRef lookup is accurate
+      const loadedTables = candidateTables.filter((at) => Boolean(details[at.elementId]))
+      if (loadedTables.length === 0) return
+
+      let matchedTable: MuweaveElementSummaryV1 | undefined
+      let matchedAsset: AssetRow | undefined
+      for (const tbl of loadedTables) {
+        const rows = ((details[tbl.elementId]?.payload ?? {}) as { assets?: AssetRow[] }).assets ?? []
+        if (targetAssetRef) {
+          const exact = rows.find((a) => a.assetRef === targetAssetRef)
+          if (exact) {
+            matchedTable = tbl
+            matchedAsset = exact
+            break
+          }
+        } else if (rows.length > 0) {
+          matchedTable = tbl
+          matchedAsset =
+            rows.find((a) => !Object.values(a.axes).every((raw) => statusTone(raw) === 'ok')) ?? rows[0]
+          break
+        }
+      }
+
+      if (matchedTable && matchedAsset) {
+        const nextFocusId = `${matchedTable.elementId}:${matchedAsset.assetRef}`
+        clickDramaStageTab('storyboard')
+        consumePendingFocusRef(pendingFocus.nonce)
+        return
+      }
+      if (directAssetTable) {
+        clickDramaStageTab('storyboard')
+        consumePendingFocusRef(pendingFocus.nonce)
+        return
+      }
+    }
+
+    // 2. Check for storyboard / shotRef match
+    const directBoard = storyboards.find((sb) => sb.elementId === pendingFocus.elementId)
+    const candidateShotRef = rawShot ?? subRef
+    const matchedShot = candidateShotRef
+      ? shotRows.find((r) => r.shotRef === candidateShotRef)
+      : undefined
+
+    if (directBoard && !details[directBoard.elementId]) {
+      return
+    }
+
+    if (matchedShot) {
+      clickDramaStageTab('storyboard')
+      setSelectedShotRef(matchedShot.shotRef)
+      consumePendingFocusRef(pendingFocus.nonce)
+      return
+    }
+
+    if (directBoard) {
+      const boardRows = ((details[directBoard.elementId]?.payload ?? {}) as { rows?: StoryboardRow[] }).rows ?? []
+      clickDramaStageTab('storyboard')
+      if (boardRows[0]) {
+        setSelectedShotRef(boardRows[0].shotRef)
+      }
+      consumePendingFocusRef(pendingFocus.nonce)
+    }
+  }, [assetTables, details, dramaElements.length, pendingFocus, shotRows, storyboards])
+
   const viewSwitch = (
     <Segmented<ViewMode>
       label={coreT('viewModeLabel')}
@@ -1002,6 +1246,15 @@ export function DramaMainPage({
       onChange={setView}
     />
   )
+
+  const infiniteLabelRaw = t('viewInfinite')
+  const infiniteLabel =
+    infiniteLabelRaw && infiniteLabelRaw !== 'viewInfinite'
+      ? infiniteLabelRaw
+      : lang === 'en'
+        ? 'Infinite'
+        : '无限画布'
+
 
   const handleReviewSaved = useCallback((record: ShotReviewRecordV1) => {
     setReviewsByShot((prev) => ({
@@ -1066,6 +1319,7 @@ export function DramaMainPage({
       {qcExpanded && qcReport.findings.length > 0 ? (
         <div className="dr-qc-findings mw-stack" data-gap="xs">
           {qcReport.findings.map((finding, idx) => {
+            const { message, suggestion } = localizeQcFinding(finding, lang)
             const tone = finding.severity === 'blocker' ? 'bad' : finding.severity === 'warning' ? 'warn' : 'ok'
             if (finding.shotRef) {
               return (
@@ -1076,13 +1330,13 @@ export function DramaMainPage({
                   data-gap="xs"
                   data-severity={finding.severity}
                   data-qc-finding-shot={finding.shotRef}
-                  title={finding.suggestion ?? finding.message}
+                  title={suggestion ?? message}
                   onClick={() => setSelectedShotRef(finding.shotRef!)}
                 >
                   <ToneDot tone={tone} />
                   <span className="mw-dsh-code">{finding.shotRef}</span>
-                  <span>{finding.message}</span>
-                  {finding.suggestion ? <span className="mw-dsh-muted">· {finding.suggestion}</span> : null}
+                  <span>{message}</span>
+                  {suggestion ? <span className="mw-dsh-muted">· {suggestion}</span> : null}
                 </button>
               )
             }
@@ -1094,8 +1348,8 @@ export function DramaMainPage({
                 data-severity={finding.severity}
               >
                 <ToneDot tone={tone} />
-                <span>{finding.message}</span>
-                {finding.suggestion ? <span className="mw-dsh-muted">· {finding.suggestion}</span> : null}
+                <span>{message}</span>
+                {suggestion ? <span className="mw-dsh-muted">· {suggestion}</span> : null}
               </div>
             )
           })}
@@ -1104,11 +1358,14 @@ export function DramaMainPage({
     </section>
   ) : null
 
+  const scriptViewProps = { elements: scriptRoom.views[scriptRoom.subview], details: scriptRoom.details, t, coreT }
+
   return (
     <WorkspaceShell
       title={t('panelTitle')}
       rpc={rpc}
       t={coreT}
+      stage={['script', 'storyboard']}
       notice={notice}
       onDismissNotice={() => setNotice(null)}
       onSyncRequested={async () => {
@@ -1137,7 +1394,7 @@ export function DramaMainPage({
               {t('allEpisodes')}
             </button>
             {episodes.map((ep) => {
-              const m = episodeMetrics.get(ep) ?? { shotCount: 0, totalMicros: 0, approvedCount: 0 }
+              const metrics = episodeMetrics.get(ep)
               return (
                 <button
                   key={ep}
@@ -1149,9 +1406,13 @@ export function DramaMainPage({
                   aria-pressed={selectedEpisode === ep}
                   onClick={() => setSelectedEpisode(ep)}
                 >
-                  {ep} · {m.shotCount}
-                  {t('shotCount')} · {formatDurationSec(m.totalMicros)}
-                  {t('seconds')} · {m.approvedCount}/{m.shotCount}
+                  {ep}
+                  {metrics ? (
+                    <>
+                      {' · '}{metrics.shotCount}{t('shotCount')} · {formatDurationSec(metrics.totalMicros)}
+                      {t('seconds')} · {metrics.approvedCount}/{metrics.shotCount}
+                    </>
+                  ) : null}
                 </button>
               )
             })}
@@ -1645,25 +1906,43 @@ export function DramaMainPage({
             ),
         },
         {
-          id: 'assets',
-          label: () => t('tabAssets'),
-          render: () => (
-            <AssetsView
-              rpc={rpc}
-              assetTables={assetTables}
-              details={details}
-              shotRows={shotRows}
-              masterBindings={masterBindings}
-              view={view}
-              viewSwitch={viewSwitch}
-              onInspectShot={setSelectedShotRef}
-              t={t}
-              coreT={coreT}
-            />
+          id: 'scenes',
+          label: () => t('tabScenes'),
+          render: ({ onPinCompare }) => (
+            <div className="mw-stack" data-gap="md">
+              <Segmented<ScriptSubview>
+                label={t('scriptViewLabel')}
+                value={scriptRoom.subview}
+                options={[
+                  { value: 'dual-timeline', label: t('tabDualTimeline') },
+                  { value: 'scene-cards', label: t('tabSceneCards') },
+                  { value: 'context-graph', label: t('tabGraph') },
+                  { value: 'candidate-diff', label: t('tabDiff') },
+                ]}
+                onChange={scriptRoom.setSubview}
+              />
+              {scriptRoom.subview === 'dual-timeline' ? (
+                <DualTimeline
+                  {...scriptViewProps}
+                  sceneCardByRef={scriptRoom.sceneCardByRef}
+                  episodeBySceneRef={scriptRoom.episodeBySceneRef}
+                  selectedEpisode={selectedEpisode}
+                  onSelectScene={scriptRoom.selectTimelineScene}
+                />
+              ) : null}
+              {scriptRoom.subview === 'scene-cards' ? (
+                <>
+                  <p className="mw-dsh-muted">{t('scriptReviewPolicy')}</p>
+                  <SceneCards {...scriptViewProps} room={scriptRoom} onPinCompare={onPinCompare} />
+                </>
+              ) : null}
+              {scriptRoom.subview === 'context-graph' ? <ContextGraph {...scriptViewProps} /> : null}
+              {scriptRoom.subview === 'candidate-diff' ? <CandidateDiff {...scriptViewProps} /> : null}
+            </div>
           ),
         },
         {
-          id: 'timeline',
+          id: 'handoff',
           label: () => t('tabTimeline'),
           render: () => (
             <div className="mw-stack" data-gap="md">
@@ -1674,7 +1953,7 @@ export function DramaMainPage({
                 details={details}
                 shotRows={activeCutRows}
                 reviewsByShot={reviewsByShot}
-                episodeRef={selectedEpisode !== 'all' ? selectedEpisode : activeCutEpisode}
+                episodeRef={activeCutEpisode}
                 qcReport={qcReport}
                 onReviewsImported={async () => {
                   await loadReviews()
@@ -1689,14 +1968,14 @@ export function DramaMainPage({
           ),
         },
         {
-          id: 'side-by-side',
+          id: 'compare',
           label: () => t('tabSideBySide'),
           render: () => (
             <SideBySideView
-              scriptCards={scriptCards}
+              scriptCards={scriptRoom.views['scene-cards']}
               shotRows={shotRows}
               reviewsByShot={reviewsByShot}
-              storyboards={storyboards}
+              storyboards={visibleStoryboards}
               onInspectShot={setSelectedShotRef}
               lang={lang}
               t={t}
@@ -1732,15 +2011,12 @@ export function apply(ctx: DshClientContextLike): void {
       order: 44,
       title: () => tFn()('panelTitle'),
       roomTitle: () => tFn()('roomTitle'),
-      domains: ['drama'],
-      companionId: DRAMA_COMPANION_ID,
-      companionTitle: () => tFn()('companionTitle'),
+      domains: ['drama', 'script'],
       icon: DramaIcon,
-      stageTabs: [],
-      renderRightbarCompanion: () => null,
     },
     MainComponent: DramaMainPage,
     CompanionComponent: DramaCompanionPane,
-    sessionView: { id: 'muweave-drama', order: 20 },
+    styleChunks: [DRAMA_CSS_CHUNK, VAULT_CSS_CHUNK],
+    sessionView: { id: 'muweave-drama', order: 23, label: () => tFn()('roomTitle'), mode: 'main' },
   })
 }

@@ -134,7 +134,7 @@ describe('MuWeave DSH v5 UX & Tri-Surface Kit Polish', () => {
     await waitFor(() => {
       expect(document.querySelector('[data-muweave-shortcuts-modal="true"]')).not.toBeNull()
     })
-    expect(document.querySelectorAll('[data-shortcuts-group]').length).toBe(4)
+    expect(document.querySelectorAll('[data-shortcuts-group]').length).toBe(5)
 
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => {

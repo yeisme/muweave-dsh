@@ -1,6 +1,15 @@
 # MuWeave DSH 文档索引
 
-- [架构与跨端复用边界](./architecture/muweave-bundle-and-dsh-surfaces.md)：`.muweave/` 物化信息元件包规范、官方契约采集流水线、DSH 五插件职责切分及 `client/muweave-frame-studio` 只读复用接口。
+## v13.2 当前架构与验收
+
+- 了解两个共享包、6 个插件、7 个房间、4 个 Header Tabs 及工作区数据归属。[工作区与 DSH 表面](./architecture/muweave-bundle-and-dsh-surfaces.md)
+- 查本地 Go 闭环、38 个 MCP 工具、SSE 回退、审批边界和 Studio v12 路由。[Go 内核与 Studio 桥接](./architecture/go-kernel-and-studio-bridge-v13.md)
+- 选择七个创作技能、中文触发词、PTC 工具或工程工具链。[技能与 Agent 工作流](./architecture/skills-and-agent-workflows.md)
+- 拆分并行工单、审计合并范围、执行六层验收或核对 3082 截图。[开发流程与质量门禁](./architecture/dev-workflow-and-gates.md)
+- 接入本机 Go 单二进制或核对各 owner 的可用能力与估价契约。[配套引擎与外部服务](./INTEGRATIONS.md)
+
+## 设计沿革与专题
+
 - [视觉打磨 v1](./design/visual-polish-v1.md)：`--mw-*` token、外壳一行顶栏与按需栏位、共享 UI 原语、静态守护规则与体积变化。
 - [做剧剧场 v1](./design/theater-v1.md)：一个左栏入口与座位交接、Codex 式房间切换器（Alt+N）、合并右栏、会话「做剧」view 与共享做剧组件、宿主事实与体积。
 - [视觉 v2（editorial）](./design/editorial-v2.md)：改用 dsh-media-desk 式单色视觉（墨色胶囊、宋体标题、柔和卡片阴影、毛玻璃导航），五个房间改为 hero + 作品卡片版式，真实候选图做封面；守护规则、宿主 token 实测与体积。
@@ -11,4 +20,4 @@
 - [视觉 v6（macOS 液态玻璃）](./design/visual-macos-v6.md)：token 表、玻璃边界、强调色不链宿主 alias 的踩坑记录。
 - [工作台 v4（排期 · 触发器 · 悬浮分层）](./design/desk-v4.md)：新增排期房间（日历 + 待排池 + `schedule.*` RPC + 3 个 agent 工具）、`@`/`/` 的相关度排序与最近使用、浮层的三层深度与微 3D 入场。
 - [工作台 v3（Desk）](./design/desk-v3.md)：舞台改成全宽画布（不再是卡片）、布局控件收进一个「视图」浮层、房间筛选变浮层、⌘K 命令面板与 `/` 聚焦助手、检查器跟随选择；顺带把 `engines.dsh` 放宽到 rc.2+ 并修正 kit 预设对齐。
-- OpenSpec 变更真源：`../openspec/changes/muweave-dsh-creator-suite-v1/`。
+- 当前桥接契约见 [v13 OpenSpec](../openspec/changes/muweave-dsh-go-kernel-v13/specs/go-kernel-bridge/spec.md)，早期交付记录见 [设计索引](./design/README.md)。

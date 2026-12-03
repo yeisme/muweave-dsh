@@ -3,21 +3,30 @@
  * Zero Node.js imports — shared between host half and client half.
  */
 import type {
+  AgentRefsClipboardResult,
+  MuweaveAgentRefV1,
   MuweaveDomain,
   MuweaveElementFilter,
   MuweaveElementKind,
   MuweaveElementSummaryV1,
   MuweaveElementV1,
   MuweaveIndexV1,
+  MuweaveMediaBlobRefV1,
+  MuweaveOklchToneV1,
   MuweaveSourceOwner,
   OwnerReadinessState,
+  ParsedAgentRefUriV1,
 } from '@yeisme/muweave-bundle/consumer'
 import { findPlaintextCredential } from '@yeisme/muweave-bundle/consumer'
+import { isSafeGoIdentifier } from './go-kernel/types'
 import { CAPABILITY_RPC_ACTIONS } from './capability-protocol'
 import { BOT_TASK_RPC_ACTIONS } from './bot-task/protocol'
+import type { LEGACY_VISUAL_PRESET_ID } from './tabs-presets'
 
 export const MUWEAVE_RPC_PATH = '/api/muweave-dsh/rpc' as const
 export const MUWEAVE_MEDIA_PATH = '/api/muweave-dsh/media' as const
+export const MUWEAVE_EVENTS_PATH = '/api/muweave-dsh/events' as const
+export const MUWEAVE_PROTOCOL_REVISION = 11 as const
 
 export type ProjectStatus =
   | 'preparing'
@@ -121,6 +130,7 @@ export interface ProjectsRegistryV1 {
 }
 
 export const RPC_ACTIONS = [
+  'host.info',
   'workspace.list',
   'workspace.register',
   'bundle.status',
@@ -128,7 +138,9 @@ export const RPC_ACTIONS = [
   'bundle.sync',
   'bundle.elements.list',
   'bundle.element.get',
+  'bundle.refs.resolve',
   'media.token.issue',
+  'media.token.issue_batch',
   'eikona.spec.validate',
   'eikona.feedback.decide',
   'eikona.asset.bind',
@@ -173,6 +185,42 @@ export const RPC_ACTIONS = [
   'canvas.board.get',
   'canvas.board.save',
   'canvas.board.reset',
+  'adapter.custom.list',
+  'adapter.custom.save',
+  'adapter.custom.remove',
+  'adapter.custom.test',
+  'guided.eligibility',
+  'guided.projection',
+  'guided.checkup',
+  'impact.preview',
+  'vault.overlay.get',
+  'vault.batch.apply',
+  'vault.batch.undo',
+  'charts.projection',
+  'agent.snapshot',
+  'agent.batch_query',
+  'agent.skill.guide',
+  'memory.list',
+  'memory.upsert',
+  'memory.delete',
+  'learnings.list',
+  'learnings.record',
+  'learnings.delete',
+  'closure.status',
+  'closure.projects.list',
+  'closure.events.poll',
+  'closure.assistant.capabilities',
+  'closure.assistant.sessions.list',
+  'closure.assistant.sessions.create',
+  'closure.assistant.sessions.get',
+  'closure.assistant.turn',
+  'closure.taste_rule.toggle',
+  'closure.spend.approve',
+  'go.mcp.list',
+  'go.mcp.call',
+] as const
+
+export const RETIRED_RPC_ACTIONS = [
   'stage3d.scene.get',
   'stage3d.scene.save',
   'stage3d.scene.reset',
@@ -180,11 +228,20 @@ export const RPC_ACTIONS = [
   'audio.mix.get',
   'audio.mix.save',
   'audio.mix.reset',
-  'adapter.custom.list',
-  'adapter.custom.save',
-  'adapter.custom.remove',
-  'adapter.custom.test',
 ] as const
+
+export interface HostInfoResultV1 {
+  protocolRevision: number
+  servedBy: string
+  staleServiceDetected: boolean
+  retired: readonly string[]
+  goKernel?: {
+    available: boolean
+    status: 'ready' | 'offline' | 'unavailable'
+    studioBaseUrl: string
+    binaryFound: boolean
+  }
+}
 
 export type MuweaveRpcAction =
   | (typeof RPC_ACTIONS)[number]
@@ -200,6 +257,10 @@ export function isMuweaveRpcAction(v: unknown): v is MuweaveRpcAction {
   )
 }
 
+export function isRetiredRpcAction(v: unknown): v is (typeof RETIRED_RPC_ACTIONS)[number] {
+  return typeof v === 'string' && (RETIRED_RPC_ACTIONS as readonly string[]).includes(v)
+}
+
 export interface RpcErrorShape {
   code: string
   message: string
@@ -207,6 +268,16 @@ export interface RpcErrorShape {
   operationRef?: string
   details?: Record<string, unknown>
 }
+
+export const MUWEAVE_ERROR_CODES = {
+  notBound: 'muweave/not_bound',
+  revisionConflict: 'muweave/revision_conflict',
+  undoConflict: 'muweave/undo_conflict',
+  notUndoable: 'muweave/not_undoable',
+  workspaceUnknown: 'muweave/workspace_unknown',
+  batchLimitExceeded: 'muweave/batch_limit_exceeded',
+  refNotFound: 'muweave/ref_not_found',
+} as const
 
 export type RpcEnvelope<T = unknown> =
   | { ok: true; generation: number; hostInstanceId?: string; data: T }
@@ -377,18 +448,21 @@ export class ClientGenerationGuard {
 }
 
 export function validateIncomingRpcBody(raw: unknown):
-  | { ok: true; action: MuweaveRpcAction; payload: Record<string, unknown> }
+  | { ok: true; action: MuweaveRpcAction | (typeof RETIRED_RPC_ACTIONS)[number]; payload: Record<string, unknown> }
   | { ok: false; code: string; message: string } {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     return { ok: false, code: 'muweave/invalid_body', message: 'Request body must be a JSON object' }
   }
   const obj = raw as Record<string, unknown>
-  if (!isMuweaveRpcAction(obj.action)) {
+  if (!isMuweaveRpcAction(obj.action) && !isRetiredRpcAction(obj.action)) {
     return { ok: false, code: 'muweave/unknown_action', message: `Action not allowlisted: ${String(obj.action)}` }
   }
   const payload = obj.payload === undefined ? {} : obj.payload
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
     return { ok: false, code: 'muweave/invalid_payload', message: 'Payload must be an object' }
+  }
+  if (obj.action === 'closure.projects.list' && 'workspaceId' in payload && payload.workspaceId !== undefined && !isSafeGoIdentifier(payload.workspaceId)) {
+    return { ok: false, code: 'muweave/invalid_workspace', message: 'Invalid workspace identifier' }
   }
   const credHit = findPlaintextCredential(payload)
   if (credHit) {
@@ -628,7 +702,6 @@ export type WorkspaceTabPresetId =
   | 'default'
   | 'director'
   | 'writer'
-  | 'visual_3d'
   | 'full_studio'
   | 'custom'
 
@@ -645,11 +718,16 @@ export interface WorkspaceTabsConfigV1 {
 
 export interface WorkspaceTabsSaveInputV1 {
   workspaceId?: string
-  presetId?: WorkspaceTabPresetId
+  presetId?: WorkspaceTabPresetId | typeof LEGACY_VISUAL_PRESET_ID
   pinnedRoomIds?: string[]
   roomOrder?: string[]
   hiddenRoomIds?: string[]
   expectedRevision?: string
+}
+
+export interface WorkspaceTabsResultV1 {
+  config: WorkspaceTabsConfigV1
+  deprecation?: string
 }
 
 export type CanvasNodeKind = 'character' | 'scene' | 'prop' | 'shot' | 'note' | 'asset'
@@ -695,139 +773,6 @@ export interface CanvasBoardSaveInputV1 {
   expectedRevision?: string
 }
 
-export interface Stage3dCameraV1 {
-  x: number
-  y: number
-  z: number
-  targetX: number
-  targetY: number
-  targetZ: number
-  fovMm: number
-  preset?: string
-}
-
-export interface Stage3dActorV1 {
-  id: string
-  name: string
-  x: number
-  y: number
-  z: number
-  yawDeg: number
-  pose?: string
-  color?: string
-  roleRef?: string
-}
-
-export interface Stage3dLightV1 {
-  id: string
-  kind: 'key' | 'fill' | 'rim' | 'ambient'
-  x: number
-  y: number
-  z: number
-  intensityPct: number
-  colorHex?: string
-}
-
-export interface Stage3dPropV1 {
-  id: string
-  name: string
-  x: number
-  y: number
-  z: number
-  scale?: number
-}
-
-export interface Stage3dShotSceneV1 {
-  shotRef: string
-  episodeRef?: string
-  sceneRef?: string
-  camera: Stage3dCameraV1
-  actors: Stage3dActorV1[]
-  lights: Stage3dLightV1[]
-  props: Stage3dPropV1[]
-  snapshotSha256?: string
-  notes?: string
-  updatedAt: string
-}
-
-export interface Stage3dScenesV1 {
-  schema: 'muweave.stage3d-scenes.v1'
-  workspaceId: string
-  scenes: Record<string, Stage3dShotSceneV1>
-  revision: string
-  updatedAt: string
-}
-
-export interface Stage3dSceneSaveInputV1 {
-  workspaceId?: string
-  shotRef: string
-  episodeRef?: string
-  sceneRef?: string
-  camera: Stage3dCameraV1
-  actors?: Stage3dActorV1[]
-  lights?: Stage3dLightV1[]
-  props?: Stage3dPropV1[]
-  snapshotSha256?: string
-  notes?: string
-  expectedRevision?: string
-}
-
-export interface Stage3dSnapshotSaveInputV1 {
-  workspaceId?: string
-  shotRef?: string
-  dataUrl: string
-  label?: string
-  bindToShot?: boolean
-}
-
-export interface Stage3dSnapshotSaveResultV1 {
-  sha256: string
-  mime: 'image/png'
-  bytes: number
-  boundShotRef?: string
-}
-
-export type AudioTrackKind = 'voice' | 'music' | 'sfx'
-
-export interface AudioTrackMixV1 {
-  track: AudioTrackKind
-  gainPct: number
-  muted: boolean
-  solo: boolean
-  fadeInMs: number
-  fadeOutMs: number
-}
-
-export interface AudioCueOverrideV1 {
-  shotRef: string
-  track: AudioTrackKind
-  offsetMs?: number
-  gainPct?: number
-  fadeInMs?: number
-  fadeOutMs?: number
-  muted?: boolean
-}
-
-export interface AudioMixConfigV1 {
-  schema: 'muweave.audio-mix.v1'
-  workspaceId: string
-  episodeRef?: string
-  masterGainPct: number
-  tracks: Record<AudioTrackKind, AudioTrackMixV1>
-  cues: AudioCueOverrideV1[]
-  revision: string
-  updatedAt: string
-}
-
-export interface AudioMixSaveInputV1 {
-  workspaceId?: string
-  episodeRef?: string
-  masterGainPct?: number
-  tracks?: Partial<Record<AudioTrackKind, Partial<AudioTrackMixV1>>>
-  cues?: AudioCueOverrideV1[]
-  expectedRevision?: string
-}
-
 export interface ProjectMigrationCheckV1 {
   id: string
   label: string
@@ -870,14 +815,124 @@ export interface ShotReviewBatchResultV1 {
   failedCount: number
 }
 
+export interface MediaTokenGrantV1 {
+  token: string
+  url: string
+  expiresInMs: number
+}
+
+export interface MediaTokenBatchItemInputV1 {
+  blobDigest: string
+  mimeType?: string
+}
+
+export interface MediaTokenBatchResultV1 {
+  grants: Record<string, MediaTokenGrantV1>
+  missing: string[]
+}
+
+export interface ResolvedAgentRefSubItemV1 {
+  kind: 'eikona_candidate' | 'eikona_handoff' | 'drama_asset' | 'drama_shot' | 'element'
+  artifactId?: string
+  runId?: string
+  handle?: string
+  assetRef?: string
+  shotRef?: string
+  sceneRef?: string
+  role?: string
+  status?: string
+  sha256?: string
+  width?: number
+  height?: number
+  aspectRatio?: number
+  overallScore?: number
+  modelRef?: string
+  versionRef?: string
+  parsedVersion?: number
+}
+
+export interface ResolvedAgentRefV1 {
+  rawUri: string
+  elementId: string
+  domain: MuweaveDomain
+  kind: MuweaveElementKind
+  title: string
+  subtitle?: string
+  owner: MuweaveSourceOwner
+  sourceRef: string
+  sourceRevision?: string
+  status: string
+  stale?: boolean
+  digest: string
+  mediaBlobs?: MuweaveMediaBlobRefV1[]
+  subItem?: ResolvedAgentRefSubItemV1
+  linkedShots?: string[]
+  /** Sanitized continuity note for the resolved asset, capped by the host at 2 KiB. */
+  continuityNotes?: string
+  fourAxes?: {
+    scaenaAdmission: string
+    subjectFreeze: string
+    productionAcceptance: string
+    currentUsability: string
+  }
+}
+
+export interface UnresolvedAgentRefV1 {
+  rawUri: string
+  reason: string
+}
+
+export interface BundleRefsResolveResultV1 {
+  resolved: ResolvedAgentRefV1[]
+  unresolved: UnresolvedAgentRefV1[]
+}
+
 export type {
+  AgentRefsClipboardResult,
+  MuweaveAgentRefV1,
   MuweaveDomain,
   MuweaveElementFilter,
   MuweaveElementKind,
   MuweaveElementSummaryV1,
   MuweaveElementV1,
   MuweaveIndexV1,
+  MuweaveMediaBlobRefV1,
+  MuweaveOklchToneV1,
   MuweaveSourceOwner,
   OwnerReadinessState,
+  ParsedAgentRefUriV1,
 }
 export * from './capability-protocol'
+export type {
+  DataGapReason, DataGap, Measured, FourAxes, VaultOverlayV1, VaultOp, VaultBatchV1,
+  CostMetaV1, GuidedProjectionV1, ImpactPreviewV1, HistogramResultV1,
+  ChartId, ChartNavViewId, ChartNavTarget, ChartDatumRef, ChartAnomaly, ChartEmptyState,
+  ChartModel, ChartAction, ChartThresholds, ChartOptions, ChartDataMap,
+  C1ColorScriptData, C1ColorCell, C1SceneBand,
+  C2PacingData, C2PacingPoint, C2SceneMarker,
+  C3ReadinessData, C3ReadinessRow, C3SceneAggregateRow, C3ColumnKey, C3CellState,
+  C4AssetHealthData, C4AssetItem, C4FunnelStage, C4AxisKey,
+  C5DualTimelineData, C5TimelineSceneNode, C5SetupPayoffArc,
+  C6CharacterShareData, C6CharacterSlice, C6CooccurrenceEdge,
+  C7TakeQualityData, C7CandidatePoint, C7ReworkHotspot, C7ScoreBucket,
+  C8CostLedgerData, C8CurrencySummary, C8JobRow,
+} from './projections'
+export * from './projections'
+
+export interface ChartsProjectionInputV1 {
+  workspaceId?: string
+  charts: import('./projections').ChartId[]
+  episodeRef?: string
+  sinceRevision?: string
+  measuredTones?: Record<string, MuweaveOklchToneV1>
+}
+
+export type ChartsProjectionResultV1 =
+  | { unchanged: true; revision: string }
+  | {
+      unchanged?: false
+      revision: string
+      models: Partial<Record<import('./projections').ChartId, import('./projections').ChartModel>>
+    }
+
+export * from './agent-context/types'

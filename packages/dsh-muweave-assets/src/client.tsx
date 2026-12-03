@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
 import {
   CompanionList,
   EmptyState,
@@ -16,6 +16,19 @@ import {
   type MuweaveRpcClient,
   type MuweaveTranslator,
 } from '@yeisme/dsh-muweave-core/client'
+import { publishMuweaveDataChanged } from '@yeisme/dsh-muweave-core/client'
+import { VAULT_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/vault.css'
+import { SPATIAL_CSS_CHUNK } from '@yeisme/dsh-muweave-core/client/styles/spatial.css'
+import { isEditableTarget, keyBinding, matchKey } from '@yeisme/dsh-muweave-core/client'
+import { buildProductionIndex, deriveCandidatePiles, deriveSubjectPockets, deriveTriageCounts, type ProductionIndex } from '@yeisme/dsh-muweave-core/projections'
+import { BatchBar } from './vault/batch-bar'
+import { EIKONA_DICT_EN, EIKONA_DICT_ZH, VaultGalleryPage } from './vault/eikona-gallery'
+import { ReadinessBadge } from './vault/readiness'
+import { TriageSlices } from './vault/triage'
+import { VaultViewPopover } from './vault/view-popover'
+import { readVaultPrefs, writeVaultPrefs, type VaultSubView, type VaultViewPrefsV1 } from './vault/state'
+import { matchesPinyinInitials } from './vault/pinyin'
+export { VaultGalleryPage as EikonaMainPage, VaultGalleryCompanionPane, VaultGalleryPage } from './vault/eikona-gallery'
 
 export const name = '@yeisme/dsh-muweave-assets'
 export const inject: readonly string[] = ['slots', 'locale', 'sidebarRightTabs']
@@ -31,7 +44,9 @@ const zh = {
   heroEyebrow: 'MuWeave · 资产库',
   heroLede: '跨领域角色、场景、道具、视觉与音频资产总览，双向追踪镜头引用与未挂载资产。',
   tabCatalog: '中央资产库',
-  tabUsage: '跨集引用矩阵',
+  tabMasters: '母版资产',
+  tabCandidates: '候选池',
+  tabUsage: '跨集引用',
   statTotal: '总资产',
   statLinked: '已引用',
   statUnused: '未引用',
@@ -59,7 +74,9 @@ const en: Record<keyof typeof zh, string> = {
   heroEyebrow: 'MuWeave · Asset Vault',
   heroLede: 'Unified cross-domain asset catalog with 4-axis readiness and bidirectional shot reference tracking.',
   tabCatalog: 'Asset Catalog',
-  tabUsage: 'Usage Matrix',
+  tabMasters: 'Masters',
+  tabCandidates: 'Candidates',
+  tabUsage: 'Cross-Episode Usage',
   statTotal: 'Assets',
   statLinked: 'Referenced',
   statUnused: 'Unreferenced',
@@ -91,6 +108,22 @@ export function AssetsIcon({ size = 16, active = false }: { size?: number; activ
 }
 
 type AssetCategory = 'all' | 'character' | 'scene' | 'prop' | 'visual' | 'audio'
+
+const segmentIds = ['masters', 'candidates', 'usage'] as const
+const segmentKeys = { masters: 'tabMasters', candidates: 'tabCandidates', usage: 'tabUsage' } as const
+const categoryKeys = {
+  all: 'catAll', character: 'catCharacter', scene: 'catScene', prop: 'catProp', visual: 'catVisual', audio: 'catAudio',
+} as const satisfies Record<AssetCategory, keyof typeof zh>
+const kindLabelsZh: Record<string, string> = {
+  'drama.asset_readiness': '四轴就绪',
+  'drama.edit_timeline': '剪辑时间线',
+  'eikona.master_binding': '母版绑定',
+  'eikona.candidate_group': '候选图组',
+  'auctra.scene_card': '场次卡',
+  'script.scene_card': '场次卡',
+  'drama.storyboard_table': '分镜摘要',
+  'bible.character_anchor': '角色锚点',
+}
 
 interface VaultAsset {
   id: string
@@ -140,7 +173,39 @@ export function AssetsMainPage({
   const [query, setQuery] = useState<string>('')
   const [selectedShotByAsset, setSelectedShotByAsset] = useState<Record<string, string>>({})
   const [receipt, setReceipt] = useState<string>('')
-  const lang = coreT('langCode')
+  const [segment, setSegment] = useState<VaultSubView>('masters')
+  const [prefs, setPrefs] = useState<VaultViewPrefsV1>(() => readVaultPrefs('default'))
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+  const [triageSlice, setTriageSlice] = useState<string | undefined>()
+  const [undoToast, setUndoToast] = useState<{ batchId: string; revision: string; label: string } | null>(null)
+  const lang = coreT('langCode') === 'en' ? 'en' : 'zh'
+  const labels = lang === 'en' ? en : zh
+  const kindLabel = (kind: string) => lang === 'zh' ? kindLabelsZh[kind] ?? kind : kind
+  const galleryT = useCallback((key: string) => {
+    const dict = (lang === 'en' ? EIKONA_DICT_EN : EIKONA_DICT_ZH) as Record<string, string>
+    return dict[key] ?? key
+  }, [lang])
+  useEffect(() => {
+    if (!undoToast) return
+    const timer = setTimeout(() => setUndoToast(null), 5000)
+    const onKeyDown = (ev: KeyboardEvent) => {
+      const undoBinding = keyBinding('vault-undo')
+      if (!undoBinding || ev.defaultPrevented || isEditableTarget(ev.target) || !matchKey(ev, undoBinding)) return
+      ev.preventDefault()
+      void rpc.call('vault.batch.undo', { batchId: undoToast.batchId, expectedRevision: undoToast.revision }).then(() => {
+        setUndoToast(null)
+        publishMuweaveDataChanged({ source: 'vault.batch.undo' })
+        setReceipt('已撤销批量操作')
+      })
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => { clearTimeout(timer); window.removeEventListener('keydown', onKeyDown) }
+  }, [rpc, undoToast])
+  const productionIndex = useMemo<ProductionIndex>(() => buildProductionIndex({ bundle: { elements }, jobs: [] }), [elements])
+  const triage = useMemo(() => deriveTriageCounts(productionIndex), [productionIndex])
+  const pockets = useMemo(() => deriveSubjectPockets(productionIndex), [productionIndex])
+  const piles = useMemo(() => deriveCandidatePiles(productionIndex), [productionIndex])
+  const updatePrefs = (next: VaultViewPrefsV1) => { setPrefs(next); writeVaultPrefs('default', next) }
 
   const loadAll = useCallback(async () => {
     const [elRes, bibleRes] = await Promise.all([
@@ -148,7 +213,20 @@ export function AssetsMainPage({
       rpc.call<{ bible?: { characterAnchors?: Array<{ name?: string; wardrobe?: string; immutableTraits?: string }> } }>(BIBLE_GET, {}).catch(() => ({ ok: false as const })),
     ])
 
-    const allEls = elRes.ok && Array.isArray(elRes.data?.elements) ? elRes.data.elements : []
+    const summaryEls = elRes.ok && Array.isArray(elRes.data?.elements) ? elRes.data.elements : []
+    // Candidate piles and Vault triage need the candidate rows carried by the
+    // detail payload. Keep the index request cheap, then hydrate only Eikona
+    // candidate groups before deriving the shared ProductionIndex.
+    const candidateDetails = await Promise.all(
+      summaryEls
+        .filter((element) => element.kind === 'eikona.candidate_group')
+        .map(async (element) => {
+          const detail = await rpc.call<{ element?: MuweaveElementV1 }>('bundle.element.get', { elementId: element.elementId })
+          return detail.ok && detail.data?.element ? detail.data.element : undefined
+        }),
+    )
+    const detailById = new Map(candidateDetails.filter((element): element is MuweaveElementV1 => Boolean(element)).map((element) => [element.elementId, element]))
+    const allEls = summaryEls.map((element) => detailById.get(element.elementId) ?? element)
     setElements(allEls)
 
     if (bibleRes.ok && Array.isArray(bibleRes.data?.bible?.characterAnchors)) {
@@ -195,7 +273,7 @@ export function AssetsMainPage({
     const list: VaultAsset[] = []
     for (const el of elements) {
       if (el.kind === 'drama.storyboard_table') continue
-      const mediaSha = (el as { mediaRefs?: Array<{ sha256?: string }> }).mediaRefs?.[0]?.sha256
+      const mediaSha = el.mediaBlobs?.[0]?.blobDigest
       const refs = shots
         .filter(
           (s) =>
@@ -235,7 +313,7 @@ export function AssetsMainPage({
     return vaultAssets.filter((a) => {
       if (category !== 'all' && a.category !== category) return false
       if (!q) return true
-      return `${a.title} ${a.sourceRef} ${a.kind}`.toLowerCase().includes(q)
+      return matchesPinyinInitials(`${a.title} ${a.sourceRef} ${a.kind}`, q)
     })
   }, [vaultAssets, category, query])
 
@@ -256,21 +334,28 @@ export function AssetsMainPage({
     }
   }
 
-  const categories: ReadonlyArray<{ id: AssetCategory; labelKey: string }> = [
-    { id: 'all', labelKey: 'catAll' },
-    { id: 'character', labelKey: 'catCharacter' },
-    { id: 'scene', labelKey: 'catScene' },
-    { id: 'prop', labelKey: 'catProp' },
-    { id: 'visual', labelKey: 'catVisual' },
-    { id: 'audio', labelKey: 'catAudio' },
-  ]
-
   return (
     <WorkspaceShell
       title={t('panelTitle')}
       rpc={rpc}
       t={coreT}
       onSyncRequested={loadAll}
+      chrome="toolbar"
+      activeTabId={segment}
+      onTabChange={(id) => setSegment(id as typeof segment)}
+      headerActions={
+        <>
+          <div className="mw-vault-segments" role="tablist" aria-label={t('roomTitle')} data-mw-segment={segment}>
+            {segmentIds.map((id) => (
+              <button key={id} type="button" role="tab" data-mw-vault-segment={id}
+                aria-controls={`mw-tabpanel-${id}`} aria-selected={segment === id} onClick={() => setSegment(id)}>
+                {labels[segmentKeys[id]]}
+              </button>
+            ))}
+          </div>
+          <VaultViewPopover value={prefs} onChange={updatePrefs} lang={lang} />
+        </>
+      }
       hero={
         <RoomHero
           eyebrow={t('heroEyebrow')}
@@ -285,24 +370,33 @@ export function AssetsMainPage({
       }
       stageTabs={[
         {
-          id: 'catalog',
-          label: () => t('tabCatalog'),
+          id: 'masters',
+          label: () => t(segmentKeys.masters),
           render: () => (
-            <div className="mw-ast-shell mw-stack" data-gap="md" data-assets-catalog="true">
+            <div className="mw-ast-shell mw-stack" data-gap="md" data-assets-catalog="true" data-mw-vault-segment="masters" style={{ '--mw-vault-gap': `${prefs.spacing / 16}rem`, '--mw-vault-card-size': `${prefs.size / 16}rem` } as CSSProperties}>
+              <TriageSlices counts={triage} onSelect={setTriageSlice} activeSlice={triageSlice} lang={lang} />
+              <div className="mw-vault-pockets" data-mw-pockets={prefs.pockets}>
+                {pockets.map((pocket) => (
+                  <button key={pocket.pocketId} type="button" data-mw-pocket={pocket.pocketId} onClick={() => setTriageSlice(pocket.pocketId)}>
+                    <span>{pocket.label.replace(/^(?:eikona:)?\/\/collections\//, '')}</span>
+                    <b>{pocket.count}</b><ReadinessBadge compact />
+                  </button>
+                ))}
+              </div>
               <div className="mw-ast-filter mw-spread">
                 <div className="mw-row" data-gap="xs" role="group">
-                  {categories.map((cat) => (
+                  {(Object.keys(categoryKeys) as AssetCategory[]).map((id) => (
                     <button
-                      key={cat.id}
+                      key={id}
                       type="button"
                       className="mw-dsh-btn"
                       data-size="sm"
-                      data-variant={category === cat.id ? 'primary' : 'quiet'}
-                      aria-pressed={category === cat.id}
-                      data-assets-cat={cat.id}
-                      onClick={() => setCategory(cat.id)}
+                      data-variant={category === id ? 'primary' : 'quiet'}
+                      aria-pressed={category === id}
+                      data-assets-cat={id}
+                      onClick={() => setCategory(id)}
                     >
-                      {t(cat.labelKey)}
+                      {t(categoryKeys[id])}
                     </button>
                   ))}
                 </div>
@@ -335,7 +429,7 @@ export function AssetsMainPage({
                           sha256={asset.sha256}
                           alt={asset.title}
                           pendingLabel="..."
-                          emptyLabel={asset.kind}
+                          emptyLabel={kindLabel(asset.kind)}
                         />
                       ) : null}
                       <div className="mw-spread">
@@ -343,10 +437,8 @@ export function AssetsMainPage({
                         <StatusTag status={asset.status} lang={lang} />
                       </div>
                       <div className="mw-row" data-gap="xs">
-                        <span className="mw-chip">{asset.category}</span>
-                        <span className="mw-chip" data-mono="true">
-                          {asset.kind}
-                        </span>
+                        <span className="mw-chip">{labels[categoryKeys[asset.category]]}</span>
+                        <span className="mw-chip">{kindLabel(asset.kind)}</span>
                         <span className="mw-chip" data-asset-usage-count={asset.referencedByShots.length}>
                           {asset.referencedByShots.length > 0
                             ? `${asset.referencedByShots.length} ${t('shotLinks')}`
@@ -354,34 +446,6 @@ export function AssetsMainPage({
                         </span>
                       </div>
                       <div className="mw-row" data-gap="xs">
-                        {shots.length > 0 ? (
-                          <>
-                            <select
-                              className="mw-input"
-                              aria-label={t('bindShotBtn')}
-                              value={selectedShotByAsset[asset.id] ?? shots[0]?.shotRef ?? ''}
-                              onChange={(e) =>
-                                setSelectedShotByAsset((prev) => ({ ...prev, [asset.id]: e.target.value }))
-                              }
-                            >
-                              {shots.map((s) => (
-                                <option key={s.shotRef} value={s.shotRef}>
-                                  {s.shotRef}
-                                </option>
-                              ))}
-                            </select>
-                            <button
-                              type="button"
-                              className="mw-dsh-btn"
-                              data-variant="quiet"
-                              data-size="sm"
-                              data-asset-bind-btn={asset.id}
-                              onClick={() => void handleBindAsset(asset)}
-                            >
-                              {t('bindShotBtn')}
-                            </button>
-                          </>
-                        ) : null}
                         <button
                           type="button"
                           className="mw-dsh-btn"
@@ -408,8 +472,44 @@ export function AssetsMainPage({
           ),
         },
         {
+          id: 'candidates',
+          label: () => t(segmentKeys.candidates),
+          render: () => (
+            <div className="mw-vault-candidates mw-stack" data-mw-vault-segment="candidates" data-mw-candidate-piles={piles.length}>
+              {piles.length === 0 ? <EmptyState>{lang === 'zh' ? '暂无候选图组。' : 'No candidate piles.'}</EmptyState> : piles.map((pile) => (
+                <section key={pile.pileId} className="mw-vault-pile" data-mw-pile={pile.pileId}>
+                  <div className="mw-spread"><strong>{pile.groupId}</strong><span className="mw-chip" data-mw-pile-count={pile.count}>{pile.count}</span></div>
+                  <div className="mw-row" data-gap="xs">{pile.candidateIds.slice(0, 4).map((id) => <button key={id} type="button" className="mw-chip" aria-pressed={selected.has(id)} data-mw-candidate={id} onClick={() => setSelected((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next })}>{id}</button>)}</div>
+                </section>
+              ))}
+              <BatchBar
+                count={selected.size}
+                onCompare={(mode) => setReceipt(`已切换候选对比视图：${mode} (${selected.size})`)}
+                onStage={() => {
+                  const picked = vaultAssets.filter((a) => selected.has(a.id))
+                  for (const asset of picked) {
+                    stageItemToFloatingAgent({ kind: 'element', ref: asset.id, label: asset.title, serializedLine: `[MuWeaveAsset id=${asset.id} ref=${asset.sourceRef} kind=${asset.kind}] ${asset.title}` })
+                  }
+                  setReceipt(`已发送 ${picked.length || selected.size} 项至悬浮助手`)
+                }}
+                onApply={async (op) => {
+                  const batchId = `vault-${Date.now()}`
+                  const result = await rpc.call<{ revision?: string; batch?: { undoable?: boolean } }>('vault.batch.apply', { batchId, expectedRevision: productionIndex.revision, ops: [{ op, itemIds: [...selected], ...(op === 'pocket.assign' ? { pocketId: 'favorites' } : { archived: true }) }] })
+                  publishMuweaveDataChanged({ source: 'vault.batch.apply' })
+                  if (result.ok && result.data?.batch?.undoable !== false) {
+                    setUndoToast({ batchId, revision: String(result.data?.revision ?? productionIndex.revision), label: op })
+                  }
+                  return result.ok ? { undoable: result.data?.batch?.undoable !== false } : undefined
+                }}
+              />
+              {undoToast ? <div className="mw-vault-toast" role="status" data-mw-vault-toast="true"><span>已完成批量操作 ({undoToast.label})</span><button type="button" className="mw-dsh-btn" data-size="sm" onClick={() => void rpc.call('vault.batch.undo', { batchId: undoToast.batchId, expectedRevision: undoToast.revision }).then(() => { setUndoToast(null); publishMuweaveDataChanged({ source: 'vault.batch.undo' }) })}>撤销 (⌘Z)</button></div> : null}
+              <VaultGalleryPage rpc={rpc} t={galleryT} coreT={coreT} embedded />
+            </div>
+          ),
+        },
+        {
           id: 'usage',
-          label: () => t('tabUsage'),
+          label: () => t(segmentKeys.usage),
           render: () => (
             <div className="mw-ast-matrix mw-stack" data-gap="md" data-assets-usage="true">
               {vaultAssets.length === 0 && shots.length === 0 ? (
@@ -428,7 +528,7 @@ export function AssetsMainPage({
                         >
                           <div className="mw-row" data-gap="xs">
                             <span className="mw-title">{asset.title}</span>
-                            <span className="mw-chip">{asset.category}</span>
+                            <span className="mw-chip">{labels[categoryKeys[asset.category]]}</span>
                           </div>
                           <div className="mw-row" data-gap="xs">
                             {unused ? (
@@ -495,13 +595,11 @@ export function apply(ctx: DshClientContextLike): void {
       title: () => tFn()('panelTitle'),
       roomTitle: () => tFn()('roomTitle'),
       domains: ['eikona', 'drama'],
-      companionId: ASSETS_COMPANION_ID,
-      companionTitle: () => tFn()('companionTitle'),
       icon: AssetsIcon,
-      stageTabs: [],
-      renderRightbarCompanion: () => null,
     } as Parameters<typeof registerMuweaveCreatorPlugin>[1]['pane'],
     MainComponent: AssetsMainPage,
     CompanionComponent: AssetsCompanionPane,
+    styleChunks: [SPATIAL_CSS_CHUNK, VAULT_CSS_CHUNK],
+    sessionView: { id: 'muweave-assets', order: 22, label: () => tFn()('roomTitle'), mode: 'main' },
   })
 }
