@@ -70,8 +70,6 @@ export const zhDict = {
   theaterEnter: '进入做剧剧场',
   theaterHeaderAction: '剧场',
   theaterCompanionRoom: '按工作区查看',
-  sessionViewLabel: '做剧',
-  sessionViewSections: '会话做剧分区',
   sessionThis: '本会话',
   sessionShots: '分镜',
   sessionScript: '剧本',
@@ -93,6 +91,21 @@ export const zhDict = {
   axisFreeze: '冻结',
   axisAcceptance: '验收',
   axisUsability: '可用',
+  modulesNavButton: '模块',
+  modulesSwitcherFooter: '模块台 · 定制顶栏',
+  modulesTitle: '工作台模块定制',
+  modulesSubtitle: '按创作角色快速切换顶栏预设，固定或排序常用专业模块。',
+  modulesPresetsLabel: '角色预设',
+  modulesReset: '恢复默认',
+  modulesPreviewLabel: '当前顶栏预览',
+  modulesGroupPipeline: '核心流水线',
+  modulesGroupStudio: '专业制作台',
+  modulesGroupOps: '工具与排期',
+  modulesPin: '固定到顶栏',
+  modulesUnpin: '取消固定',
+  modulesMoveUp: '前移',
+  modulesMoveDown: '后移',
+  modulesOpen: '打开',
 } as const
 
 export type MuweaveDictKey = keyof typeof zhDict
@@ -159,8 +172,6 @@ export const enDict: Record<MuweaveDictKey, string> = {
   theaterEnter: 'Enter Drama Theater',
   theaterHeaderAction: 'Theater',
   theaterCompanionRoom: 'View by workspace',
-  sessionViewLabel: 'Drama',
-  sessionViewSections: 'Session drama sections',
   sessionThis: 'This Session',
   sessionShots: 'Shots',
   sessionScript: 'Script',
@@ -182,6 +193,21 @@ export const enDict: Record<MuweaveDictKey, string> = {
   axisFreeze: 'Freeze',
   axisAcceptance: 'Acceptance',
   axisUsability: 'Usability',
+  modulesNavButton: 'Modules',
+  modulesSwitcherFooter: 'Modules · Customize Bar',
+  modulesTitle: 'Workspace Module Manager',
+  modulesSubtitle: 'Switch header presets by creator role, or pin and reorder studio rooms.',
+  modulesPresetsLabel: 'Role Presets',
+  modulesReset: 'Reset defaults',
+  modulesPreviewLabel: 'Active header preview',
+  modulesGroupPipeline: 'Core Pipeline',
+  modulesGroupStudio: 'Production Studio',
+  modulesGroupOps: 'Tools & Ops',
+  modulesPin: 'Pin to header',
+  modulesUnpin: 'Unpin',
+  modulesMoveUp: 'Move earlier',
+  modulesMoveDown: 'Move later',
+  modulesOpen: 'Open',
 }
 
 export const MUWEAVE_DICTIONARIES = { zh: { ...zhDict }, en: { ...enDict } }
@@ -207,6 +233,8 @@ const STATUS_TONES: Record<string, MuweaveTone> = {
   valid: 'ok',
   waiting_review: 'warn',
   waiting_approval: 'warn',
+  waiting_bible_lock: 'bad',
+  waiting_spend_approval: 'bad',
   waiting_for_human: 'warn',
   waiting_human: 'warn',
   draft: 'warn',
@@ -239,6 +267,8 @@ const STATUS_LABELS: Record<'zh' | 'en', Record<string, string>> = {
     valid: '有效',
     waiting_review: '待审阅',
     waiting_approval: '待批准',
+    waiting_bible_lock: '待圣经锁定',
+    waiting_spend_approval: '待预算批复',
     waiting_for_human: '等人处理',
     waiting_human: '等人处理',
     draft: '草稿',
@@ -275,6 +305,8 @@ const STATUS_LABELS: Record<'zh' | 'en', Record<string, string>> = {
     valid: 'Valid',
     waiting_review: 'Needs Review',
     waiting_approval: 'Needs Approval',
+    waiting_bible_lock: 'Needs Bible Lock',
+    waiting_spend_approval: 'Needs Spend Approval',
     waiting_for_human: 'Waiting on Human',
     waiting_human: 'Waiting on Human',
     draft: 'Draft',
@@ -312,3 +344,5 @@ export function statusLabel(status: string | undefined, lang: string): string {
   const table = lang === 'en' ? STATUS_LABELS.en : STATUS_LABELS.zh
   return table[status] ?? status
 }
+
+export { unavailableReasonLabel } from './tool-catalog'

@@ -1,134 +1,91 @@
 #!/usr/bin/env node
-/**
- * MuWeave 开发链路驱动器 · 状态读取器
- *
- * 只读、确定性：报告当前状态并给出一行 NEXT ACTION。
- * 定时任务读这一屏就能决定下一步，不用自己 grep。
- *
- * 用法：node scripts/dev-chain.mjs [--json]
- */
-import { execFileSync } from 'node:child_process'
-import { readFileSync, existsSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+// Read-only progress report for this checkout: node scripts/dev-chain.mjs [--json].
+import { spawnSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import path from 'node:path'
+import { runUiGates } from './check-ui-gates.mjs'
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const sh = (cmd, fallback = '') => {
-  try { return execFileSync('bash', ['-lc', cmd], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() }
-  catch { return fallback }
+const root = path.resolve(import.meta.dirname, '..')
+function run(command, args) {
+  return spawnSync(command, args, { cwd: root, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
 }
-const has = (rel, needle) => {
-  const p = resolve(root, rel)
-  if (!existsSync(p)) return false
-  try { return readFileSync(p, 'utf8').includes(needle) } catch { return false }
+function git(...args) {
+  const res = run('git', args)
+  return res.status === 0 ? res.stdout.trimEnd() : null
 }
-const countIn = (dir, needle) => sh(`grep -rl ${JSON.stringify(needle)} ${dir} 2>/dev/null | grep -v node_modules | wc -l`) || '0'
 
-// ---------- 仓库 ----------
-sh('git fetch origin develop -q 2>/dev/null')
-const head = sh('git rev-parse --short HEAD')
-const remote = sh('git rev-parse --short origin/develop')
-const dirty = Number(sh("git status --porcelain | grep -vc '^??'") || 0)
-const ahead = Number(sh('git rev-list --count origin/develop..HEAD') || 0)
-const behind = Number(sh('git rev-list --count HEAD..origin/develop') || 0)
+const branch = git('symbolic-ref', '--quiet', '--short', 'HEAD')
+const head = git('rev-parse', '--short', 'HEAD')
+const remoteRef = branch ? 'origin/' + branch : null
+const remote = branch ? git('rev-parse', '--verify', '--short', 'refs/remotes/' + remoteRef) : null
+const counts = remote && git('rev-list', '--left-right', '--count', 'HEAD...refs/remotes/' + remoteRef)
+const [ahead, behind] = counts ? counts.split(/\s+/).map(Number) : [null, null]
+const status = git('status', '--porcelain=v1', '--untracked-files=all')
+const dirty = status === null ? null : status.split('\n').filter(Boolean).length
+const porcelain = git('worktree', 'list', '--porcelain', '-z')
+const worktrees = porcelain?.split('\0').filter((row) => row.startsWith('worktree ')).map((row) => row.slice(9))
 
-// ---------- 工单 ----------
-// 每项：marker 命中即视为「有实现」，靠单测数确认是否收口
-const items = [
-  {
-    id: 'P2-A', name: 'task.delegate + DelegationRuleV1 五道闸', core: true,
-    checks: [
-      ['protocol.ts 有 task.delegate', () => has('packages/dsh-muweave-core/src/bot-task/protocol.ts', "'task.delegate'")],
-      ['DelegationRuleV1 类型', () => has('packages/dsh-muweave-core/src/bot-task/protocol.ts', 'DelegationRuleV1')],
-      ['五道闸错误码齐全', () => ['BOT_DELEGATION_FORBIDDEN', 'BOT_TARGET_UNAVAILABLE', 'BOT_CAPABILITY_NOT_GRANTED', 'BOT_DEPTH_EXCEEDED', 'BOT_FANOUT_EXCEEDED'].every((c) => has('packages/dsh-muweave-core/src/bot-task/tasks.ts', c))],
-      ['delegate 测试', () => existsSync(resolve(root, 'tests/bot-delegate.test.ts'))],
-    ],
-  },
-  {
-    id: 'P2-B', name: 'manager session 绑定与恢复', core: false,
-    checks: [
-      ['sessions.ts 存在（session↔bot 映射）', () => existsSync(resolve(root, 'packages/dsh-muweave-core/src/bot-task/sessions.ts'))],
-      ['session 恢复测试', () => existsSync(resolve(root, 'tests/bot-sessions.test.ts'))],
-    ],
-  },
-  {
-    id: 'P2-C', name: 'kit 窄 agent 工具（4 个）', core: false,
-    checks: [
-      ['muweave_bot_roster', () => countIn('packages/dsh-muweave-kit', 'muweave_bot_roster') !== '0'],
-      ['muweave_task_delegate', () => countIn('packages/dsh-muweave-kit', 'muweave_task_delegate') !== '0'],
-      ['muweave_task_status', () => countIn('packages/dsh-muweave-kit', 'muweave_task_status') !== '0'],
-      ['muweave_task_trace', () => countIn('packages/dsh-muweave-kit', 'muweave_task_trace') !== '0'],
-    ],
-  },
-  {
-    id: 'P2-D', name: '@bot-id 入口 + job 卡 requester.botId', core: false,
-    checks: [
-      ['@bot-id 解析', () => countIn('packages/dsh-muweave-core/src', 'botId') !== '0' && countIn('packages/dsh-muweave-core/src/client', '@bot') !== '0'],
-      ['requester 展示', () => countIn('packages/dsh-muweave-core/src/client', 'requester') !== '0'],
-    ],
-  },
+function liveAgents() {
+  if (!worktrees) return null
+  const installed = path.join(homedir(), '.local/bin/herdr')
+  const res = run(existsSync(installed) ? installed : 'herdr', ['agent', 'list'])
+  if (res.status !== 0) return null
+  try {
+    const rows = JSON.parse(res.stdout).result.agents
+    return rows.filter((row) =>
+      ['working', 'blocked', 'reconnecting'].includes(row.agent_status) &&
+      [row.cwd, row.foreground_cwd].some((dir) => typeof dir === 'string' &&
+        worktrees.some((tree) => dir === tree || dir.startsWith(tree + path.sep))),
+    ).map((row) => ({ pane: row.pane_id, kind: row.agent, status: row.agent_status }))
+  } catch {
+    return null
+  }
+}
+
+const running = liveAgents()
+const tc = run('pnpm', ['typecheck'])
+const tcOk = tc.status === 0
+const tsDiagnostics = (String(tc.stdout) + String(tc.stderr)).match(/error TS\d+:/g)
+const tcErrors = tcOk ? 0 : tsDiagnostics?.length ?? null
+const gates = runUiGates(root)
+
+// Report source-level readiness independently of the build, the E2E and the live host.
+const groups = [
+  ['shell-agent', '顶栏与 Agent 抽屉', ['packages/dsh-muweave-core/src/client/styles/']],
+  ['assets-canvas', '资产与画布标签', ['packages/dsh-muweave-assets/', 'packages/dsh-muweave-canvas/']],
+  ['rooms', '工作台依赖边界', ['packages/dsh-muweave-workbench/']],
+  ['docs', 'v13.2 架构与流程', ['AGENTS.md', 'docs/architecture/']],
 ]
+const items = groups.map(([id, name, prefixes]) => {
+  const missing = gates.violations.filter((v) => prefixes.some((prefix) => v.startsWith(prefix)))
+  return { id, name, done: missing.length === 0, missing }
+})
+const kit = readFileSync(path.join(root, 'packages/dsh-muweave-kit/src/index.ts'), 'utf8')
+const skillRegistered = kit.includes("name: 'muweave-go-closure-studio'")
+items.push({ id: 'kit', name: 'Go 闭环技能声明', done: skillRegistered, missing: skillRegistered ? [] : ['muweave-go-closure-studio'] })
 
-for (const it of items) {
-  it.done = it.checks.every(([, fn]) => fn())
-  it.partial = !it.done && it.checks.some(([, fn]) => fn())
-  it.missing = it.checks.filter(([, fn]) => !fn()).map(([n]) => n)
+function nextAction() {
+  if (!tcOk) return ['FIX', tcErrors === null ? 'typecheck 未成功执行' : 'tsc 错误 ' + tcErrors]
+  if (!gates.ok) return ['REVIEW', '按路径核对门禁与并行工单，违规数 ' + gates.violations.length]
+  if (!skillRegistered) return ['FIX', '缺少 Kit 闭环技能声明']
+  if (dirty === null || running === null) return ['INSPECT', 'Git 或 Herdr 状态不可用']
+  if (dirty) return ['REVIEW', '核对待提交文件 ' + dirty]
+  if (running.some((row) => row.status === 'blocked')) return ['INSPECT', 'Herdr 有受阻工单']
+  if (running.length) return ['WAIT', '核对并行工单进度']
+  return ['VERIFY', '协调者检查合并提交的测试、打包、E2E 和 3082 截图']
 }
-
-// ---------- 门禁 ----------
-const tcOk = sh('npx tsc -b tsconfig.json >/tmp/dc-tc.log 2>&1; echo $?') === '0'
-const tcErrors = Number(sh("grep -c 'error TS' /tmp/dc-tc.log 2>/dev/null || echo 0") || 0)
-
-// ---------- agent ----------
-const panes = sh(`~/.local/bin/herdr pane list 2>/dev/null | python3 -c "
-import sys,json
-try:
-    d=json.load(sys.stdin)
-except Exception:
-    print(''); raise SystemExit
-rows=[(p['pane_id'],p.get('agent_status') or '?',(p.get('terminal_title') or '')[:40]) for p in d['result']['panes'] if 'muweave-dsh' in ((p.get('cwd') or '')+(p.get('terminal_title') or '')) and (p.get('agent_status') or '') in ('working','blocked','reconnecting')]
-print('|'.join(f'{a} {b} {c}' for a,b,c in rows))
-"`, '')
-const running = panes.split('|').filter(Boolean)
-
-// ---------- 决策 ----------
-const corePending = items.find((i) => i.core && !i.done)
-const sidePending = items.filter((i) => !i.core && !i.done)
-const anyRunning = running.length > 0
-
-let action, why
-if (dirty > 0) {
-  action = 'COMMIT'; why = `${dirty} 个源码改动未提交`
-} else if (!tcOk) {
-  action = 'FIX'; why = `tsc 有 ${tcErrors} 个错误`
-} else if (anyRunning) {
-  action = 'WAIT'; why = `${running.length} 个 agent 在跑`
-} else if (corePending) {
-  action = `DISPATCH ${corePending.id}`; why = `核心项未完成：${corePending.name}`
-} else if (sidePending.length) {
-  action = `DISPATCH ${sidePending.map((i) => i.id).join('+')}`; why = `${sidePending.length} 个并行项未完成`
-} else {
-  action = 'DELIVER'; why = '全部工单完成'
-}
-
-const out = { head, remote, dirty, ahead, behind, tcOk, tcErrors, items: items.map(({ id, name, done, partial, missing }) => ({ id, name, done, partial, missing })), running, action, why }
-
+const [action, why] = nextAction()
+const worktreeCount = worktrees?.length ?? null
+const out = { branch, head, remoteRef, remote, ahead, behind, dirty, worktreeCount, running, tcOk, tcErrors, gates, items, action, why }
 if (process.argv.includes('--json')) {
   console.log(JSON.stringify(out, null, 2))
-  process.exit(0)
+} else {
+  console.log('MuWeave v13.2  %s (%s) → %s (%s)', branch ?? 'detached HEAD', head, remoteRef ?? '—', remote ?? '无本地跟踪引用')
+  console.log('领先 %s | 落后 %s | 改动 %s | worktrees %s', ahead ?? '—', behind ?? '—', dirty ?? '—', worktreeCount ?? '—')
+  console.log('tsc %s | check:gates %s', tcOk ? 'PASS' : 'FAIL', gates.ok ? 'PASS' : 'FAIL')
+  for (const item of items) console.log('  %s  %s', item.done ? 'PASS' : 'FAIL', item.name)
+  for (const issue of gates.violations) console.log('  - ' + issue)
+  console.log('Herdr 活动 agent  ' + (running === null ? '状态未知' : running.map((r) => [r.pane, r.kind, r.status].join(' ')).join(', ') || '无'))
+  console.log('NEXT ACTION  %s  %s', action, why)
 }
-
-const pad = (s, n) => String(s).padEnd(n)
-console.log(`MuWeave dev-chain  ${head}  →  ${remote}${head !== remote ? '  (不同步!)' : ''}`)
-console.log(`  工作区 ${dirty} 改动 | 领先 ${ahead} 落后 ${behind} | tsc ${tcOk ? 'ok' : `FAIL(${tcErrors})`}`)
-console.log('')
-for (const it of items) {
-  const mark = it.done ? 'DONE' : it.partial ? 'PART' : '    '
-  console.log(`  ${mark} ${pad(it.id, 5)} ${it.name}${it.missing.length ? `  · 缺 ${it.missing.join(' / ')}` : ''}`)
-}
-console.log('')
-console.log(`  agent: ${running.length ? running.join(' ; ') : '无'}`)
-console.log('')
-console.log(`  NEXT ACTION  ${action}`)
-console.log(`               ${why}`)
-process.exit(0)

@@ -68,12 +68,21 @@ export const CREATOR_CHINESE_SKILLS: readonly ChineseSkillSearchEntry[] = [
   },
 ]
 
+export const FLOATING_TRIGGER_MAX_SERIALIZE_BYTES = 32 * 1024
+
+function redactTriggerText(value: string): string {
+  return value
+    .replace(/(?<![A-Za-z0-9._-])\/(?:home|Users|root|var|tmp|etc|opt|private|mnt|srv|proc)\/[^\s"'<>]+/g, '[path-redacted]')
+    .replace(/\b(?:sk[-_]|(?:ghp|aig_live)_)[A-Za-z0-9_-]{8,}/g, '[credential-redacted]')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]{8,}=*/gi, '[credential-redacted]')
+}
+
 /** Recently picked entries, newest first. Survives reloads; capped so the list never grows. */
 const RECENT_KEY = 'muweave.triggers.recent.v1'
 const RECENT_LIMIT = 6
 
 interface RecentEntry {
-  source: 'at' | 'bot' | 'slash'
+  source: 'at' | 'bot' | 'mem' | 'slash'
   key: string
   label: string
   at: number
@@ -88,7 +97,8 @@ function readRecent(): RecentEntry[] {
     return parsed.filter((e): e is RecentEntry => {
       if (typeof e !== 'object' || e === null) return false
       const row = e as Record<string, unknown>
-      return typeof row.key === 'string' && typeof row.label === 'string' && (row.source === 'at' || row.source === 'bot' || row.source === 'slash')
+      return typeof row.key === 'string' && typeof row.label === 'string' &&
+        (row.source === 'at' || row.source === 'bot' || row.source === 'mem' || row.source === 'slash')
     })
   } catch {
     return []
@@ -123,12 +133,28 @@ const DOMAIN_SECTION: Record<string, string> = {
   eikona: '视觉元件',
   script: '剧本元件',
   drama: '做剧元件',
-  harness: 'Pi / DSH 工件',
   muweave: '幕织元件',
 }
 
 function domainSection(domain: string): string {
   return `.muweave · ${DOMAIN_SECTION[domain] ?? domain}`
+}
+
+function sortTriggerRows<T extends { rank?: number; recentRank?: number; roleRank?: number; score: number }>(
+  rows: T[],
+  keyOf: (row: T) => string,
+): Array<Omit<T, 'rank' | 'recentRank' | 'roleRank' | 'score'>> {
+  return rows
+    .sort((a, b) => {
+      const ar = a.rank ?? a.recentRank ?? -1
+      const br = b.rank ?? b.recentRank ?? -1
+      if (ar !== br) return ar < 0 ? 1 : br < 0 ? -1 : ar - br
+      if ((a.roleRank ?? 0) !== (b.roleRank ?? 0)) return (a.roleRank ?? 0) - (b.roleRank ?? 0)
+      if (b.score !== a.score) return b.score - a.score
+      return keyOf(a).localeCompare(keyOf(b))
+    })
+    .slice(0, 24)
+    .map(({ score: _s, rank: _r, recentRank: _rr, roleRank: _rl, ...rest }) => rest)
 }
 
 /**
@@ -165,6 +191,7 @@ export function scoreTriggerMatch(query: string, label: string, extra: readonly 
 export interface ParsedAtQuery {
   domain?: string
   bot?: string
+  mem?: string
   kind?: string
   owner?: string
   scene?: string
@@ -172,9 +199,9 @@ export interface ParsedAtQuery {
   text: string
 }
 
-const AT_FILTER_KEYS = new Set(['domain', 'bot', 'kind', 'owner', 'scene', 'episode'])
+const AT_FILTER_KEYS = new Set(['domain', 'bot', 'mem', 'kind', 'owner', 'scene', 'episode'])
 /** Bare words that act as a domain filter: `@eikona` is shorter than `@domain:eikona`. */
-const AT_BARE_DOMAINS = new Set(['eikona', 'script', 'drama', 'harness', 'muweave'])
+const AT_BARE_DOMAINS = new Set(['eikona', 'script', 'drama', 'muweave'])
 
 export function parseAtQuery(raw: string): ParsedAtQuery {
   const out: ParsedAtQuery = { text: '' }
@@ -191,12 +218,13 @@ export function parseAtQuery(raw: string): ParsedAtQuery {
     const value = token.slice(idx + 1)
     // `scene:ep01:s01` keeps everything after the first colon.
     const key = AT_FILTER_KEYS.has(head) ? head : head === 'owner' || head === 'src' ? 'owner' : undefined
-    if (!key || (!value && key !== 'bot')) {
+    if (!key || (!value && key !== 'bot' && key !== 'mem')) {
       words.push(token)
       continue
     }
     if (key === 'domain') out.domain = value.toLowerCase()
     else if (key === 'bot') out.bot = value.toLowerCase()
+    else if (key === 'mem') out.mem = value.toLowerCase()
     else if (key === 'kind') out.kind = value.toLowerCase()
     else if (key === 'owner') out.owner = value.toLowerCase()
     else if (key === 'scene') out.scene = value.toLowerCase()
@@ -241,17 +269,25 @@ export interface MuweaveElementAtHooks {
 
 export function createMuweaveElementAtSource(hooks?: MuweaveElementAtHooks | (() => void)): DshInputTriggerSourceLike {
   const sendBytes = new WeakMap<AbortSignal, number>()
-  const MAX_SERIALIZE_BYTES = 32 * 1024
+  const MAX_SERIALIZE_BYTES = FLOATING_TRIGGER_MAX_SERIALIZE_BYTES
   const elementHooks: MuweaveElementAtHooks =
     typeof hooks === 'function' ? { onOpenElement: () => hooks() } : (hooks ?? {})
   const { onOpenElement, onPicked } = elementHooks
+  const rpcAdapter = elementHooks.rpc ?? {
+    call: (action: string, payload?: Record<string, unknown>, signal?: AbortSignal) =>
+      getSharedMuweaveRpcClient().call(action as never, payload, signal),
+  }
   const botSource = createMuweaveBotAtSource({
-    rpc: elementHooks.rpc ?? {
-      call: (action, payload, signal) => getSharedMuweaveRpcClient().call(action as never, payload, signal),
-    },
+    rpc: rpcAdapter,
     openSession: elementHooks.openSession,
     onError: elementHooks.onError,
     workspaceId: elementHooks.workspaceId,
+  })
+  const memSource = createMuweaveMemoryAtSource({
+    rpc: rpcAdapter,
+    workspaceId: elementHooks.workspaceId,
+    sharedSendBytes: sendBytes,
+    onPicked: (pick) => onPicked?.(lastSessionId, pick),
   })
   // onPick carries no session; the composer that asked for candidates is the one picking.
   let lastSessionId: string | undefined
@@ -266,48 +302,43 @@ export function createMuweaveElementAtSource(hooks?: MuweaveElementAtHooks | (()
       if (signal.aborted) return []
       const parsed = parseAtQuery(query)
       if (parsed.bot !== undefined) return botSource.candidates(session, { query, signal })
+      if (parsed.mem !== undefined) return memSource.candidates(session, { query, signal })
       const recent = readRecent().filter((e) => e.source === 'at')
       const items = getFloatingAgentSnapshot().knownElements
       const lang = typeof navigator !== 'undefined' && navigator.language?.startsWith('en') ? 'en' : 'zh'
 
-      const scored = items
-        .map((el) => {
-          if (parsed.domain && el.domain !== parsed.domain) return undefined
-          if (parsed.kind && el.kind !== parsed.kind) return undefined
-          if (parsed.owner && el.sourceOwner !== parsed.owner) return undefined
-          if (parsed.scene && !`${el.sourceRef}`.toLowerCase().includes(parsed.scene)) return undefined
-          if (parsed.episode && !`${el.sourceRef} ${el.title}`.toLowerCase().includes(parsed.episode)) return undefined
-          const score = scoreTriggerMatch(parsed.text, el.title, [el.elementId, el.kind, el.sourceRef, el.sourceOwner])
-          if (score === 0) return undefined
-          const recentRank = recent.findIndex((r) => r.key === el.elementId)
-          return { el, score, recentRank }
-        })
-        .filter((row): row is { el: (typeof items)[number]; score: number; recentRank: number } => row !== undefined)
-        .sort((a, b) => {
-          // Recents first (newest first), then relevance, then title for a stable list.
-          if (a.recentRank !== b.recentRank) {
-            if (a.recentRank === -1) return 1
-            if (b.recentRank === -1) return -1
-            return a.recentRank - b.recentRank
-          }
-          if (b.score !== a.score) return b.score - a.score
-          // Ids are ASCII, so this tie-break is identical on every host locale.
-          return a.el.elementId.localeCompare(b.el.elementId)
-        })
-        .slice(0, 24)
+      const scored = sortTriggerRows(
+        items
+          .map((el) => {
+            if (el.domain === 'harness') return undefined
+            if (parsed.domain && el.domain !== parsed.domain) return undefined
+            if (parsed.kind && el.kind !== parsed.kind) return undefined
+            if (parsed.owner && el.sourceOwner !== parsed.owner) return undefined
+            if (parsed.scene && !`${el.sourceRef}`.toLowerCase().includes(parsed.scene)) return undefined
+            if (parsed.episode && !`${el.sourceRef} ${el.title}`.toLowerCase().includes(parsed.episode)) return undefined
+            const score = scoreTriggerMatch(parsed.text, el.title, [el.elementId, el.kind, el.sourceRef, el.sourceOwner])
+            if (score === 0) return undefined
+            return { el, score, recentRank: recent.findIndex((r) => r.key === el.elementId) }
+          })
+          .filter((row): row is { el: (typeof items)[number]; score: number; recentRank: number } => row !== undefined),
+        (r) => r.el.elementId,
+      )
 
-      return scored.map(({ el, recentRank }) => ({
-        name: el.elementId,
-        label: el.title,
-        description: `${el.sourceOwner} · ${statusLabel(el.status, lang)}`,
-        section: recentRank >= 0 ? '最近使用' : domainSection(el.domain),
+      return scored.map((row) => ({
+        name: row.el.elementId,
+        label: row.el.title,
+        description: `${row.el.sourceOwner} · ${statusLabel(row.el.status, lang)}`,
+        section: recent.some((r) => r.key === row.el.elementId) ? '最近使用' : domainSection(row.el.domain),
         icon: ElementChipIcon,
-        value: `${el.elementId}|${el.sourceOwner}|${el.sourceRef}|${el.digest.slice(0, 19)}`,
+        value: `${row.el.elementId}|${row.el.sourceOwner}|${row.el.sourceRef}|${row.el.digest.slice(0, 19)}`,
       }))
     },
     onPick({ candidate }) {
       if (typeof candidate.value === 'object' && candidate.value !== null && 'botId' in candidate.value) {
         return botSource.onPick({ candidate })
+      }
+      if (typeof candidate.value === 'object' && candidate.value !== null && 'memKind' in candidate.value) {
+        return memSource.onPick({ candidate })
       }
       const refStr = String(candidate.value ?? candidate.name ?? '')
       const label = String(candidate.label ?? candidate.name ?? 'element')
@@ -332,19 +363,12 @@ export function createMuweaveElementAtSource(hooks?: MuweaveElementAtHooks | (()
       return true
     },
     codec: {
-      clipboardText: (ref) => `@muweave(${ref})`,
+      clipboardText: (ref) => (ref.startsWith('mem:') ? memSource.codec!.clipboardText(ref) : `@muweave(${ref})`),
       async serialize(ref, signal) {
+        if (ref.startsWith('mem:')) return memSource.codec!.serialize(ref, signal)
         const [elementId, owner, sourceRef, shortDigest] = ref.split('|')
         const line = `[MuWeaveElement id=${elementId ?? ref} owner=${owner ?? 'muweave'} ref=${sourceRef ?? ref} digest=${shortDigest ?? 'verified'}]`
-        if (signal) {
-          const prev = sendBytes.get(signal) ?? 0
-          const next = prev + line.length
-          if (next > MAX_SERIALIZE_BYTES) {
-            throw new Error('MuWeave element reference byte budget exceeded for this message')
-          }
-          sendBytes.set(signal, next)
-        }
-        return line
+        return serBudget(sendBytes, signal, line, 'element')
       },
     },
   }
@@ -384,7 +408,7 @@ function botRows(data: unknown): BotRosterRow[] {
   })
 }
 
-function sessionRefFrom(data: unknown): string | undefined {
+export function sessionRefFrom(data: unknown): string | undefined {
   if (typeof data !== 'object' || data === null) return undefined
   const value = data as Record<string, unknown>
   const bot = typeof value.bot === 'object' && value.bot !== null ? value.bot as Record<string, unknown> : undefined
@@ -411,32 +435,27 @@ export function createMuweaveBotAtSource(hooks: MuweaveBotAtHooks): DshInputTrig
       if (!roster.ok || signal.aborted) return []
       const recent = readRecent().filter((entry) => entry.source === recentSource)
       const wanted = parsed.bot
-      return botRows(roster.data)
-        .filter((bot) => bot.state !== 'retired')
-        .map((bot) => {
-          const id = bot.botId.toLowerCase()
-          const role = (bot.role ?? '').toLowerCase()
-          if (wanted && id !== wanted && role !== wanted) return undefined
-          const recentRank = recent.findIndex((entry) => entry.key === bot.botId)
-          return {
-            name: bot.botId,
-            label: bot.botId,
-            description: `${bot.role ?? 'bot'}${bot.state ? ` · ${bot.state}` : ''}`,
-            section: recentRank >= 0 ? '最近使用' : 'Bot',
-            value: { botId: bot.botId, role: bot.role, sessionRef: bot.sessionRef },
-            recentRank,
-          }
-        })
-        .filter((row): row is NonNullable<typeof row> => row !== undefined)
-        .sort((a, b) => {
-          if (a.recentRank !== b.recentRank) {
-            if (a.recentRank === -1) return 1
-            if (b.recentRank === -1) return -1
-            return a.recentRank - b.recentRank
-          }
-          return a.name.localeCompare(b.name)
-        })
-        .map(({ recentRank: _recentRank, ...row }) => row)
+      return sortTriggerRows(
+        botRows(roster.data)
+          .filter((bot) => bot.state !== 'retired')
+          .map((bot) => {
+            const id = bot.botId.toLowerCase()
+            const role = (bot.role ?? '').toLowerCase()
+            if (wanted && id !== wanted && role !== wanted) return undefined
+            const recentRank = recent.findIndex((entry) => entry.key === bot.botId)
+            return {
+              name: bot.botId,
+              label: bot.botId,
+              description: `${bot.role ?? 'bot'}${bot.state ? ` · ${bot.state}` : ''}`,
+              section: recentRank >= 0 ? '最近使用' : 'Bot',
+              value: { botId: bot.botId, role: bot.role, sessionRef: bot.sessionRef },
+              score: 1,
+              recentRank,
+            }
+          })
+          .filter((row): row is NonNullable<typeof row> => row !== undefined),
+        (r) => r.name,
+      )
     },
     async onPick({ candidate }) {
       const value = (candidate.value ?? {}) as { botId?: unknown }
@@ -454,6 +473,108 @@ export function createMuweaveBotAtSource(hooks: MuweaveBotAtHooks): DshInputTrig
       if (!sessionRef) return unavailable(`Bot ${botId} has no available session. Create or restore its session before opening it.`)
       hooks.openSession?.(sessionRef)
       return { text: `已打开 ${botId}` }
+    },
+  }
+}
+
+export interface MuweaveMemoryAtHooks {
+  rpc: MuweaveBotAtHooks['rpc']
+  workspaceId?: string
+  sharedSendBytes?: WeakMap<AbortSignal, number>
+  onPicked?: (pick: { ref: string; label: string; serializedLine: string }) => void
+}
+
+interface MemoryListRow {
+  memoryId: string
+  tier: string
+  key: string
+  content: string
+  tags?: string[]
+}
+
+interface LearningListRow {
+  learningId: string
+  title: string
+  domain: string
+  triggerCondition: string
+  checklistSteps?: string[]
+}
+
+const MEM_TIER_ZH: Record<string, string> = { studio_prefs: '工作室偏好', project_memory: '项目记忆', episode_notes: '分集笔记' }
+const utf8Bytes = (s: string) => (typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(s).byteLength : s.length * 2)
+
+function serBudget(sendBytes: WeakMap<AbortSignal, number>, signal: AbortSignal | undefined, line: string, kind: string): string {
+  if (signal) {
+    const next = (sendBytes.get(signal) ?? 0) + utf8Bytes(line)
+    if (next > FLOATING_TRIGGER_MAX_SERIALIZE_BYTES) throw new Error(`MuWeave ${kind} reference byte budget exceeded for this message`)
+    sendBytes.set(signal, next)
+  }
+  return line
+}
+
+/** `@mem:` source exposing redacted 3-tier memory & learnings sharing the 32 KiB send budget. */
+export function createMuweaveMemoryAtSource(hooks: MuweaveMemoryAtHooks): DshInputTriggerSourceLike {
+  const sendBytes = hooks.sharedSendBytes ?? new WeakMap<AbortSignal, number>()
+  const byRef = new Map<string, string>()
+
+  return {
+    trigger: '@',
+    name: 'muweave-memory',
+    order: 25,
+    showGroupTitle: true,
+    async candidates(_session, { query, signal }) {
+      if (signal.aborted) return []
+      const p = parseAtQuery(query)
+      const kw = p.mem !== undefined ? [p.mem, p.text].filter(Boolean).join(' ') : p.text
+      const sc = hooks.workspaceId ? { workspaceId: hooks.workspaceId } : {}
+      const [mR, lR] = await Promise.all((['memory.list', 'learnings.list'] as const).map((m) => hooks.rpc.call<Record<string, unknown>>(m, sc, signal).catch(() => null)))
+      if (signal.aborted) return []
+
+      const rec = readRecent().filter((e) => e.source === 'mem')
+      const rows: Array<Record<string, unknown> & { score: number; rank: number }> = []
+      const add = (id: string, title: string, desc: string, sec: string, ref: string, line: string, memKind: 'memory' | 'learning', extra: string[]) => {
+        const score = scoreTriggerMatch(kw, title, extra)
+        if (!score) return
+        const rank = rec.findIndex((r) => r.key === id)
+        byRef.set(ref, line)
+        rows.push({ name: id, label: title, description: desc, section: rank >= 0 ? '最近使用' : sec, value: { memKind, id, title, ref, serializedLine: line }, score, rank })
+      }
+
+      if (mR?.ok && Array.isArray(mR.data?.entries)) {
+        for (const r of mR.data.entries as Array<Partial<MemoryListRow>>) {
+          if (typeof r?.memoryId !== 'string' || typeof r.key !== 'string' || typeof r.content !== 'string') continue
+          const tr = typeof r.tier === 'string' ? r.tier : 'project_memory', k = redactTriggerText(r.key), c = redactTriggerText(r.content), tl = MEM_TIER_ZH[tr] ?? tr
+          add(r.memoryId, k, `${tl} · ${c.slice(0, 72)}`, `记忆 · ${tl}`, `mem:memory:${tr}:${r.memoryId}`, `[MuWeaveMemory tier=${tr} id=${r.memoryId} key=${k} content=${c.slice(0, 512)}]`, 'memory', [r.memoryId, tr, c, ...(r.tags ?? [])])
+        }
+      }
+
+      if (lR?.ok && Array.isArray(lR.data?.learnings)) {
+        for (const r of lR.data.learnings as Array<Partial<LearningListRow>>) {
+          if (typeof r?.learningId !== 'string' || typeof r.title !== 'string') continue
+          const dom = typeof r.domain === 'string' ? r.domain : 'general', tl = redactTriggerText(r.title), cond = redactTriggerText(typeof r.triggerCondition === 'string' ? r.triggerCondition : '')
+          const st = Array.isArray(r.checklistSteps) ? r.checklistSteps.map((s) => redactTriggerText(String(s))).slice(0, 4) : []
+          add(r.learningId, tl, `${dom}${cond ? ` · ${cond.slice(0, 72)}` : ''}`, '经验学习', `mem:learning:${dom}:${r.learningId}`, `[MuWeaveLearning id=${r.learningId} domain=${dom} title=${tl}${cond ? ` when=${cond.slice(0, 160)}` : ''}${st.length ? ` steps=${st.join(';')}` : ''}]`, 'learning', [r.learningId, dom, cond, ...st])
+        }
+      }
+
+      return sortTriggerRows(rows, (r) => String(r.name))
+    },
+    onPick({ candidate }) {
+      const v = (candidate.value ?? {}) as { id?: string; ref?: string; title?: string; serializedLine?: string }
+      const ref = typeof v.ref === 'string' ? v.ref : `mem:${String(candidate.name ?? '')}`
+      const id = typeof v.id === 'string' ? v.id : String(candidate.name ?? ref)
+      const label = String(v.title ?? candidate.label ?? id)
+      const line = redactTriggerText(v.serializedLine ?? byRef.get(ref) ?? `[MuWeaveMemory ref=${ref}]`)
+      byRef.set(ref, line)
+      pushRecent('mem', id, label)
+      try { hooks.onPicked?.({ ref, label, serializedLine: line }) } catch { /* ignore */ }
+      return { insert: { source: 'muweave-memory', ref, label, clipboardText: `@mem:${label}` } }
+    },
+    codec: {
+      clipboardText: (ref) => `@mem(${ref})`,
+      async serialize(ref, signal) {
+        return serBudget(sendBytes, signal, redactTriggerText(byRef.get(ref) ?? `[MuWeaveMemory ref=${ref}]`), 'memory')
+      },
     },
   }
 }
@@ -507,19 +628,7 @@ export function createMuweaveSlashSource(): DshInputTriggerSourceLike {
             }
       }).filter((r): r is NonNullable<typeof r> => r !== undefined)
 
-      return [...skillRows, ...tplRows]
-        .sort((a, b) => {
-          if (a.recentRank !== b.recentRank) {
-            if (a.recentRank === -1) return 1
-            if (b.recentRank === -1) return -1
-            return a.recentRank - b.recentRank
-          }
-          // A skill is an action, a template is a skeleton: skills win ties so `/分镜` opens the skill.
-          if (a.roleRank !== b.roleRank) return a.roleRank - b.roleRank
-          if (b.score !== a.score) return b.score - a.score
-          return a.label.localeCompare(b.label)
-        })
-        .map(({ score: _score, recentRank: _recent, roleRank: _role, ...row }) => row)
+      return sortTriggerRows([...skillRows, ...tplRows], (r) => r.label)
     },
     onPick({ candidate, position }) {
       const val = (candidate.value ?? {}) as { kind?: string; skillName?: string; templateRef?: string; title?: string }

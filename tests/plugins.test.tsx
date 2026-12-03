@@ -5,8 +5,7 @@ import path from 'node:path'
 import vm from 'node:vm'
 import { createFallbackTranslator, createMuweaveRpcClient } from '@yeisme/dsh-muweave-core/client'
 import { WorkbenchMainPage } from '@yeisme/dsh-muweave-workbench/client'
-import { EikonaMainPage } from '@yeisme/dsh-muweave-eikona/client'
-import { ScriptMainPage } from '@yeisme/dsh-muweave-script/client'
+import { VaultGalleryPage } from '@yeisme/dsh-muweave-assets/client'
 import { DramaMainPage } from '@yeisme/dsh-muweave-drama/client'
 
 const DSH_BROWSER_SEED_EXTERNALS = [
@@ -25,7 +24,7 @@ const DSH_BROWSER_SEED_EXTERNALS = [
   '@deepseek-ai/dsh-client-ui-layout',
 ]
 
-function createMockPluginRpc() {
+function createMockPluginRpc(calls: Array<{ action: string; payload: Record<string, unknown> }> = []) {
   const elements = [
     {
       elementId: 'eikona-candidates-run_01',
@@ -51,6 +50,29 @@ function createMockPluginRpc() {
       sceneRef: 'scene:01',
       status: 'draft',
       digest: 'sha256:2222222222222222222222222222222222222222222222222222222222222222',
+      updatedAt: '2026-11-12T00:00:00Z',
+    },
+    {
+      elementId: 'script-timeline',
+      domain: 'script',
+      kind: 'script.timeline',
+      title: '雨夜双时间轴',
+      sourceOwner: 'auctra',
+      sourceRef: 'owner:auctra:room',
+      status: 'ready',
+      digest: 'sha256:6666666666666666666666666666666666666666666666666666666666666666',
+      updatedAt: '2026-11-12T00:00:00Z',
+    },
+    {
+      elementId: 'script-graph',
+      domain: 'script',
+      kind: 'script.context_graph',
+      title: '雨夜关系图谱',
+      sourceOwner: 'auctra',
+      sourceRef: 'scene:01#context',
+      sceneRef: 'scene:01',
+      status: 'ready',
+      digest: 'sha256:7777777777777777777777777777777777777777777777777777777777777777',
       updatedAt: '2026-11-12T00:00:00Z',
     },
     {
@@ -90,24 +112,14 @@ function createMockPluginRpc() {
       digest: 'sha256:5555555555555555555555555555555555555555555555555555555555555555',
       updatedAt: '2026-11-12T00:00:00Z',
     },
-    {
-      elementId: 'pi-goal-g1',
-      domain: 'harness',
-      kind: 'harness.pi_goal',
-      title: 'Pi Goal · 第一集分镜闭环',
-      subtitle: '2 个里程碑条目',
-      sourceOwner: 'pi',
-      sourceRef: 'pi://goals/active_goal_01.md',
-      status: 'active',
-      digest: 'sha256:6666666666666666666666666666666666666666666666666666666666666666',
-      updatedAt: '2026-11-12T00:00:00Z',
-    },
   ]
 
   let gen = 1
+  let sceneDraft = { revision: '2', goal: '夺回怀表', obstacle: '追兵', turn: '亮出底牌' }
   return createMuweaveRpcClient(async (_url, init) => {
     gen += 1
     const body = JSON.parse(String(init?.body ?? '{}')) as { action: string; payload: Record<string, unknown> }
+    calls.push(body)
     if (body.action === 'bundle.elements.list') {
       const dom = body.payload.domain
       const kind = body.payload.kind
@@ -120,7 +132,7 @@ function createMockPluginRpc() {
             projectId: 'proj_test',
             title: 'Test',
             revision: 3,
-            ownerStates: { eikona: 'ready', auctra: 'ready', scaena: 'ready', pi: 'ready', dsh: 'empty' },
+            ownerStates: { eikona: 'ready', auctra: 'ready', scaena: 'ready' },
             elements: filtered,
           },
         }),
@@ -146,7 +158,17 @@ function createMockPluginRpc() {
           ],
         }
       } else if (id === 'script-scenecard-scene_01') {
-        payload = { sceneRef: 'scene:01', revision: '2', goal: '夺回怀表', obstacle: '追兵', turn: '亮出底牌' }
+        payload = { sceneRef: 'scene:01', ...sceneDraft }
+      } else if (id === 'script-timeline') {
+        payload = {
+          scenes: [{ scene_ref: 'scene:01', title: '外景 雨夜街口' }],
+          storyTimeAnchors: [{ scene_ref: 'scene:01', label: '第 1 夜 23:15' }],
+        }
+      } else if (id === 'script-graph') {
+        payload = {
+          nodes: [{ id: '1', label: '林雾' }, { id: '2', label: '沈舟' }],
+          edges: [{ from: '1', to: '2', relation: '试探' }],
+        }
       } else if (id === 'script-diff-cand_stale') {
         payload = { stale: true, baseRevision: 2, canonicalRevision: 3, canonicalExcerpt: '旧台词', candidateExcerpt: '新台词' }
       } else if (id === 'drama-storyboard-bd_01') {
@@ -184,6 +206,10 @@ function createMockPluginRpc() {
         { status: 200 },
       )
     }
+    if (body.action === 'auctra.scene_card.save') {
+      const { goal, obstacle, turn } = body.payload.card as Record<string, string>
+      sceneDraft = { revision: '3', goal, obstacle, turn }
+    }
     if (body.action === 'eikona.spec.validate') {
       const size = String(body.payload.size ?? '')
       if (size === '2k') {
@@ -211,19 +237,20 @@ function createMockPluginRpc() {
   })
 }
 
-describe('MuWeave 5 DSH Plugins UI & Lazy-CJS Bundle Purity', () => {
-  it('renders Workbench (.muweave/ overview + Pi Goal tree) and Eikona (2/4-up compare + Sunburst guard)', async () => {
+describe('MuWeave DSH Plugin UI & Lazy-CJS Bundle Purity', () => {
+  it('renders Workbench (.muweave/ overview) and Eikona (2/4-up compare + Sunburst guard)', async () => {
     cleanup()
     const rpc = createMockPluginRpc()
     const coreT = createFallbackTranslator('zh')
 
     const { unmount } = render(<WorkbenchMainPage rpc={rpc} t={(k) => k} coreT={coreT} />)
     await waitFor(() => {
-      expect(screen.getByText('Pi Goal · 第一集分镜闭环')).toBeTruthy()
+      expect(document.querySelector('[data-stage-workbench="true"]')).toBeTruthy()
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['引导', '决策图表', '诊断', '项目绑定'])
     })
     unmount()
 
-    render(<EikonaMainPage rpc={rpc} t={(k) => k} coreT={coreT} />)
+    render(<VaultGalleryPage rpc={rpc} t={(k) => k} coreT={coreT} />)
     await waitFor(() => {
       expect(screen.getByText('art_a')).toBeTruthy()
     })
@@ -237,41 +264,76 @@ describe('MuWeave 5 DSH Plugins UI & Lazy-CJS Bundle Purity', () => {
     cleanup()
   })
 
-  it('renders Script (stale candidate Diff blocks adoption) and Drama (4-axis readiness + Script-Shot side-by-side)', async () => {
+  it('renders all four Drama scenes views and forwards the scene-card revision on save and submit', async () => {
+    cleanup()
+    const calls: Array<{ action: string; payload: Record<string, unknown> }> = []
+    const rpc = createMockPluginRpc(calls)
+    render(<DramaMainPage rpc={rpc} t={(k) => k} coreT={createFallbackTranslator('zh')} />)
+
+    fireEvent.click(screen.getByRole('tab', { name: 'tabScenes' }))
+    expect(await screen.findByText('雨夜双时间轴')).toBeTruthy()
+    expect(screen.getByText('trackNarrative')).toBeTruthy()
+    expect(screen.getByText('第 1 夜 23:15')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'tabGraph' }))
+    expect(screen.getByText('雨夜关系图谱')).toBeTruthy()
+    expect(screen.getByText('试探')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'tabDiff' }))
+    expect(screen.getByText('旧台词')).toBeTruthy()
+    expect(screen.getByText('新台词')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toBe('staleBlockedWarning')
+    expect(screen.queryByRole('button', { name: /adoptCandidate/ })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'tabDualTimeline' }))
+    fireEvent.click(screen.getByRole('button', { name: /外景 雨夜街口/ }))
+    expect(screen.getByRole('button', { name: 'tabSceneCards' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.change(screen.getByRole('textbox', { name: 'obstacle' }), { target: { value: '无人机封街' } })
+    fireEvent.click(screen.getByRole('button', { name: 'saveDraft' }))
+    await waitFor(() => expect(screen.getByText('v3')).toBeTruthy())
+    expect(calls.filter((call) => call.action === 'auctra.scene_card.save')).toEqual([
+      {
+        action: 'auctra.scene_card.save',
+        payload: {
+          sceneRef: 'scene:01', expectedRevision: '2', idempotencyKey: expect.any(String),
+          card: { scene_ref: 'scene:01', goal: '夺回怀表', obstacle: '无人机封街', turn: '亮出底牌' },
+        },
+      },
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: 'submitReview' }))
+    expect(await screen.findByText('submittedReceipt')).toBeTruthy()
+    expect(calls.filter((call) => call.action === 'auctra.scene_card.submit')).toEqual([
+      {
+        action: 'auctra.scene_card.submit',
+        payload: { sceneRef: 'scene:01', expectedRevision: '3', idempotencyKey: expect.any(String) },
+      },
+    ])
+    cleanup()
+  })
+
+  it('renders Drama asset readiness and script-to-shot comparison', async () => {
     cleanup()
     const rpc = createMockPluginRpc()
-    const coreT = createFallbackTranslator('zh')
-
-    const { unmount } = render(<ScriptMainPage rpc={rpc} t={(k) => k} coreT={coreT} />)
-    await waitFor(() => {
-      expect(screen.getByText('tabDiff')).toBeTruthy()
-    })
-    fireEvent.click(screen.getByText('tabDiff'))
-    await waitFor(() => {
-      expect(screen.getByText('候选改写对比 · cand_stale')).toBeTruthy()
-    })
-    const adoptBtn = screen.getByText(/adoptCandidate/) as HTMLButtonElement
-    expect(adoptBtn.disabled).toBe(true)
-    unmount()
-
-    render(<DramaMainPage rpc={rpc} t={(k) => k} coreT={coreT} />)
+    render(<DramaMainPage rpc={rpc} t={(k) => k} coreT={createFallbackTranslator('zh')} />)
     await waitFor(() => {
       expect(screen.getByText(/shot:01/)).toBeTruthy()
     })
-    fireEvent.click(screen.getByText('tabAssets'))
-    expect(screen.getByText('axisFreeze: frozen')).toBeTruthy()
-    fireEvent.click(screen.getByText('tabSideBySide'))
+    fireEvent.click(screen.getByRole('tab', { name: 'tabStoryboard' }))
+    expect(screen.getByText(/shot:01/)).toBeTruthy()
+    const compareTab = screen.getByRole('tab', { name: 'tabSideBySide' })
+    expect(compareTab.id).toBe('mw-tab-compare')
+    fireEvent.click(compareTab)
     expect(screen.getByText('scriptSide')).toBeTruthy()
     expect(screen.getByText('shotSide')).toBeTruthy()
     cleanup()
   })
 
-  it('verifies all 5 compiled lib/client.js bundles load in a clean VM and require ONLY allowed DSH seed modules (no duplicate React or Node built-ins)', async () => {
+  it('verifies compiled lib/client.js bundles load in a clean VM and require ONLY allowed DSH seed modules (no duplicate React or Node built-ins)', async () => {
     const rootDir = path.resolve(import.meta.dirname, '..')
     const pluginDirs = [
       'dsh-muweave-workbench',
-      'dsh-muweave-eikona',
-      'dsh-muweave-script',
+      'dsh-muweave-assets',
       'dsh-muweave-drama',
       'dsh-muweave-kit',
     ]
@@ -303,6 +365,8 @@ describe('MuWeave 5 DSH Plugins UI & Lazy-CJS Bundle Purity', () => {
             useCallback: (fn: unknown) => fn,
             useRef: () => ({ current: null }),
             useSyncExternalStore: () => ({}),
+            createContext: () => ({ Provider: () => null }),
+            useContext: () => null,
             createElement: () => ({}),
           }
         }

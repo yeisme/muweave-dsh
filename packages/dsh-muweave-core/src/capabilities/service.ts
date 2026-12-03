@@ -5,6 +5,7 @@ import { addShotMediaLink, removeShotMediaLink, validateShotMediaEntry, type Cli
 import {
   CAPABILITY_RPC_ACTIONS,
   JOB_ERROR_CODES,
+  jobIsActive,
   type CapabilityCatalogV1,
   type CapabilityEstimateRequestV1,
   type CapabilityEstimateV1,
@@ -16,9 +17,11 @@ import {
 } from '../capability-protocol'
 import { JobEngine, JobError, nextActionOf } from '../jobs'
 import { rpcFail, rpcOk, type RpcEnvelope } from '../protocol'
-import { CapabilityRegistry } from './registry'
+import { CapabilityRegistry, CAPABILITY_ADAPTERS } from './registry'
+import { buildCustomCapabilityAdapter, type CustomAdapterStore } from './custom-adapters'
 import type { FfprobeInspector } from './media-probe'
-import { computeBudget, readSettings } from './settings'
+import { computeBudget, computeSubtreeBudget, readSettings } from './settings'
+import { findBudgetCeilingAncestors, loadTaskRecordsSync } from '../bot-task/tasks'
 import { deriveTitle, promptDigestOf, type AdapterContext, type CapabilityInput } from './types'
 
 export const ESTIMATE_TTL_MS = 15 * 60 * 1000
@@ -36,6 +39,8 @@ export interface CapabilityServiceDeps {
   pollIntervalMs?: number
   ffprobe?: FfprobeInspector
   logger?: (event: string, fields: Record<string, unknown>) => void
+  customAdapters?: CustomAdapterStore
+  fetchImpl?: typeof globalThis.fetch
 }
 
 class InputError extends Error {}
@@ -94,7 +99,7 @@ function cleanCost(raw: unknown): CostAmountV1 {
 }
 
 export class CapabilityService {
-  readonly registry = new CapabilityRegistry()
+  readonly registry: CapabilityRegistry
   readonly engine: JobEngine
   /** One global lock around budget check -> queued transition, so two approvals cannot both pass the cap. */
   private budgetTail: Promise<void> = Promise.resolve()
@@ -102,6 +107,16 @@ export class CapabilityService {
   private readonly persistedEstimateDigests = new Map<string, PersistedEstimateDigestV1>()
 
   constructor(private readonly deps: CapabilityServiceDeps) {
+    this.registry = new CapabilityRegistry(
+      CAPABILITY_ADAPTERS,
+      deps.customAdapters
+        ? () =>
+            deps.customAdapters!
+              .allConfigs()
+              .filter((c) => c.enabled)
+              .map((c) => buildCustomCapabilityAdapter(c, deps.fetchImpl, deps.env))
+        : undefined,
+    )
     this.loadEstimateDigests()
     this.engine = new JobEngine({
       file: path.join(deps.pluginDataDir, 'jobs.v1.json'),
@@ -254,6 +269,9 @@ export class CapabilityService {
       return prior
     }
     if (!hit || hit.workspaceId !== ws.id) throw new JobError('ESTIMATE_EXPIRED', 'The estimate expired; request a new one')
+    if (requester?.taskId) {
+      this.assertDelegationBudget(requester.taskId, hit.est.estimate, hit.est.suggestedCeiling)
+    }
     const adapter = this.registry.find(hit.est.capabilityId)!
     const now = new Date().toISOString()
     const job: JobRecordV1 = {
@@ -291,7 +309,32 @@ export class CapabilityService {
     return this.engine.runSubmit(jobId, acceptUnknownCost)
   }
 
+  private assertDelegationBudget(
+    taskId: string,
+    requestedCost: CostAmountV1,
+    suggestedCeiling?: CostAmountV1,
+    excludeJobId?: string,
+  ): void {
+    if (requestedCost.unit !== 'usd' && requestedCost.unit !== 'credits') return
+    const tasks = loadTaskRecordsSync(this.deps.pluginDataDir)
+    const ancestors = findBudgetCeilingAncestors(tasks, taskId)
+    if (ancestors.length === 0) return
+    const allJobs = excludeJobId ? this.engine.all().filter((j) => j.jobId !== excludeJobId) : this.engine.all()
+    const requestAmount = requestedCost.amount ?? (suggestedCeiling?.unit === requestedCost.unit ? suggestedCeiling.amount : undefined) ?? 0
+    for (const { budgetCeiling, subtreeIds } of ancestors) {
+      if (budgetCeiling.unit !== requestedCost.unit) continue
+      const subtreeBudget = computeSubtreeBudget(allJobs, subtreeIds)
+      const used = subtreeBudget.lines.find((line) => line.unit === budgetCeiling.unit)?.total ?? 0
+      if (used + requestAmount > budgetCeiling.amount + 1e-9) {
+        throw new JobError('DELEGATION_BUDGET_EXCEEDED', 'Task delegation budget ceiling exceeded')
+      }
+    }
+  }
+
   private async approveLocked(payload: Record<string, unknown>): Promise<{ jobId: string; acceptUnknownCost: boolean }> {
+    if (payload.requestedBy === 'agent' || payload.botId !== undefined || (payload.requester !== undefined && payload.requester !== null)) {
+      throw new JobError('APPROVAL_REQUIRED', 'Bots cannot approve jobs')
+    }
     if (this.engine.corruptFile) {
       throw new JobError('PAID_DISABLED', `Job store was corrupt and moved to ${path.basename(this.engine.corruptFile)}; resolve it before approving jobs`)
     }
@@ -334,6 +377,9 @@ export class CapabilityService {
       const line = computeBudget(this.engine.all(), settings).lines.find((l) => l.unit === ceiling.unit)
       if ((line?.committed ?? 0) + (line?.spent ?? 0) + ceiling.amount > cap) throw new JobError('BUDGET_EXCEEDED', 'Daily budget would be exceeded')
     }
+    if (job.requester?.taskId) {
+      this.assertDelegationBudget(job.requester.taskId, ceiling, undefined, job.jobId)
+    }
     const acceptUnknownCost = payload.acceptUnknownCost === true
     await this.engine.prepareSubmit(job.jobId, ceiling)
     return { jobId: job.jobId, acceptUnknownCost }
@@ -365,8 +411,44 @@ export class CapabilityService {
     return { ok: true }
   }
 
+  /**
+   * Cascade task cancellation to linked jobs:
+   * - `waiting_approval` / `queued` jobs are cancelled.
+   * - in-flight `running` jobs are marked `reconcile_required` (never silently dropped).
+   */
+  async cancelJobsForTasks(taskIds: readonly string[]): Promise<string[]> {
+    if (!taskIds.length) return []
+    const taskIdSet = new Set(taskIds)
+    const cancelledJobIds: string[] = []
+    for (const job of this.engine.all()) {
+      if (!job.requester?.taskId || !taskIdSet.has(job.requester.taskId)) continue
+      if (!jobIsActive(job.status)) continue
+      try {
+        if (job.status === 'waiting_approval' || job.status === 'queued') {
+          const updated = await this.engine.cancel(job.jobId)
+          if (updated.status === 'cancelled') {
+            cancelledJobIds.push(job.jobId)
+          }
+        } else if (job.status === 'running') {
+          await this.engine.markReconcileRequired(job.jobId, 'OWNER_STATUS_UNKNOWN')
+        }
+      } catch (err) {
+        this.deps.logger?.('capability.cascade_cancel_failed', {
+          jobRef: job.jobId,
+          taskRef: job.requester.taskId,
+          errorCode: err instanceof JobError ? err.code : 'CASCADE_CANCEL_FAILED',
+        })
+      }
+    }
+    return cancelledJobIds
+  }
+
+  requestJob(payload: Record<string, unknown>): Promise<RpcEnvelope<JobRecordV1>> {
+    return this.guard(() => this.request(payload))
+  }
+
   /** Agent tools may only request; there is deliberately no agent approve path. */
-  requestJobFromAgent(input: { estimateId: string; idempotencyKey: string; workspaceId?: string }): Promise<RpcEnvelope<JobRecordV1>> {
+  requestJobFromAgent(input: { estimateId: string; idempotencyKey: string; workspaceId?: string; requester?: Record<string, unknown> }): Promise<RpcEnvelope<JobRecordV1>> {
     return this.guard(() => this.request({ ...input, requestedBy: 'agent' }))
   }
 

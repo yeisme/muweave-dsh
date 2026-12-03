@@ -81,7 +81,7 @@ export class BotSessions {
         throw new BotSessionError(rosterResponse.error.code, rosterResponse.error.message)
       }
       const bot = (rosterResponse.data as { bot?: { state?: string } }).bot
-      if (!bot || bot.state === 'paused' || bot.state === 'retired') {
+      if (!bot || bot.state === 'paused' || bot.state === 'circuit_open' || bot.state === 'retired') {
         throw new BotSessionError('BOT_SESSION_UNAVAILABLE', 'The bot is unavailable for a session binding')
       }
       const previous = this.sessions.get(key(botId, workspaceId))

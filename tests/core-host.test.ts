@@ -6,6 +6,7 @@ import { bindBundleRef, initBundle, putCasBlob } from '@yeisme/muweave-bundle'
 import {
   ClientGenerationGuard,
   CreatorHostService,
+  MUWEAVE_EVENTS_PATH,
   MUWEAVE_MEDIA_PATH,
   MUWEAVE_RPC_PATH,
   mountSharedMuweaveHostRoutes,
@@ -293,13 +294,13 @@ describe('@yeisme/dsh-muweave-core host RPC, Range media, and reconcile ledger',
 
     mountSharedMuweaveHostRoutes(fakeCtx, 'plugin-1')
     mountSharedMuweaveHostRoutes(fakeCtx, 'plugin-2')
-    expect(registered).toEqual([MUWEAVE_RPC_PATH, MUWEAVE_MEDIA_PATH])
+    expect(registered).toEqual([MUWEAVE_RPC_PATH, MUWEAVE_MEDIA_PATH, MUWEAVE_EVENTS_PATH])
     expect(disposed).toEqual([])
 
     disposers[0]!()
     expect(disposed).toEqual([])
     disposers[1]!()
-    expect(disposed).toEqual([MUWEAVE_RPC_PATH, MUWEAVE_MEDIA_PATH])
+    expect(disposed).toEqual([MUWEAVE_RPC_PATH, MUWEAVE_MEDIA_PATH, MUWEAVE_EVENTS_PATH])
   })
 
   it('uses the omitted workspace default, rejects unknown ids, and contains registration paths', async () => {

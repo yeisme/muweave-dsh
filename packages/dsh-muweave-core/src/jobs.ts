@@ -23,9 +23,9 @@ export const POLL_INTERVAL_MS = 3_000
 export const STALE_TMP_MS = 5 * 60 * 1000
 const IDEMPOTENCY_SCHEMA = 'muweave.idempotency.v1'
 
-/** Error carrying one of the stable JOB_ERROR_CODES; the RPC layer turns it into an envelope. */
+/** Error carrying one of the stable JOB_ERROR_CODES (or delegation budget code); the RPC layer turns it into an envelope. */
 export class JobError extends Error {
-  constructor(readonly code: JobErrorCode, message: string) {
+  constructor(readonly code: JobErrorCode | 'DELEGATION_BUDGET_EXCEEDED', message: string) {
     super(message)
   }
 }
@@ -377,7 +377,7 @@ export class JobEngine {
       const job = this.require(jobId)
       this.log('jobs.cancel_requested', job, 'CANCEL_REQUESTED')
       const adapter = this.deps.registry.find(job.capabilityId)
-      if (job.status === 'waiting_approval') {
+      if (job.status === 'waiting_approval' || (job.status === 'queued' && !job.ownerJobRef)) {
         this.pending.delete(jobId)
         this.touch(job, 'cancelled')
       } else if ((job.status === 'queued' || job.status === 'running') && job.ownerJobRef) {
@@ -403,6 +403,24 @@ export class JobEngine {
         throw new JobError('CAPABILITY_UNAVAILABLE', 'Job cannot be cancelled in its current state')
       }
       await this.commit()
+      return job
+    })
+  }
+
+  /**
+   * Cascade-cancel path for in-flight running jobs: never discards owner billing/progress;
+   * transitions to reconcile_required so the user/reconciler polls the owner explicitly.
+   */
+  async markReconcileRequired(jobId: string, errorCode: JobErrorCode = 'OWNER_STATUS_UNKNOWN'): Promise<JobRecordV1> {
+    return this.withJob(jobId, async () => {
+      const job = this.require(jobId)
+      if (job.status !== 'running' && job.status !== 'queued') {
+        return job
+      }
+      job.errorCode = errorCode
+      this.touch(job, 'reconcile_required')
+      await this.commit()
+      this.log('jobs.reconcile_required', job, errorCode)
       return job
     })
   }

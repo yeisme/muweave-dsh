@@ -1,16 +1,19 @@
-import { useContext, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
 import { focusFloatingComposer, mountComposerWorkspace, publishKnownElementsForTriggers, publishMuweavePageBounds } from './floating-agent'
 import type { MuweaveTone, MuweaveTranslator } from './i18n'
 import { ProgressStrip } from './progress-strip'
 import type { MuweaveRpcClient } from './rpc-client'
 import { AmbientBackdrop } from './editorial'
 import { GenerationLauncher } from './generation'
-import { CommandPalette, type CommandPaletteItem } from './command-palette'
+import { CommandPalette, THEATER_QUICK_ROOMS, type CommandPaletteItem } from './command-palette'
 import { useTiltDelegation } from './motion'
-import { getActiveTheaterRoomId, getTheaterRooms, setActiveTheaterRoom, theaterChromeContext } from './theater/registry'
+import { getActiveTheaterRoomId, getTheaterRooms, setActiveTheaterRoom, subscribeTheater, theaterChromeContext, THEATER_MODULES_VIEW_ID } from './theater/registry'
 import type { CapabilityStage, MuweaveIndexV1 } from '../protocol'
 import { Icon, IconButton, Segmented } from './ui'
 import { formatKeyHint } from './keymap'
+import { resolveVisibleHeaderRooms, useModuleLayoutState } from './theater/module-manager'
+import { StaleHostBanner } from './stale-host-banner'
+import { STUDIO_V12_APPS, buildStudioDeepLink, validateStudioBaseUrl } from '../studio-link'
 
 export type StageSplitMode = 'single' | 'horizontal' | 'vertical'
 export type WorkspacePresetId = 'balanced' | 'focus' | 'compare'
@@ -30,13 +33,7 @@ export interface CreatorPaneSpec {
   roomTitle?: () => string
   /** Element domains this room owns, for jumping from an @ chip. */
   domains?: readonly string[]
-  companionId: string
-  companionTitle: () => string
   icon: ComponentType<{ size?: number; active?: boolean }>
-  renderLeftTree?: () => ReactNode
-  stageTabs: readonly CreatorStageTabSpec[]
-  renderRightInspector?: () => ReactNode
-  renderRightbarCompanion: () => ReactNode
 }
 
 export interface WorkspaceShellProps {
@@ -61,10 +58,17 @@ export interface WorkspaceShellProps {
   hero?: ReactNode
   /** Stage(s) whose capabilities the 「生成」 desk lists; defaults from the active theater room. */
   stage?: CapabilityStage | readonly CapabilityStage[]
+  /** When true (e.g. Infinite spatial canvas), collapses RoomHero and maximizes full-viewport stage height. */
+  immersiveCanvas?: boolean
+  /** Compact toolbar chrome used by dense rooms such as the Asset Vault. */
+  chrome?: 'full' | 'toolbar'
+  activeTabId?: string
+  onTabChange?: (tabId: string) => void
 }
 
 /** Rooms that lead with one stage; rooms not listed (总览, 工具箱) show every capability. */
 const ROOM_STAGE: Record<string, CapabilityStage> = {
+  'muweave-assets': 'visual',
   'muweave-eikona': 'visual',
   'muweave-script': 'script',
   'muweave-drama': 'storyboard',
@@ -103,16 +107,26 @@ export function WorkspaceShell({
   projectBar,
   hero,
   stage,
+  immersiveCanvas = false,
+  chrome: chromeMode = 'full',
+  activeTabId: controlledTabId,
+  onTabChange,
 }: WorkspaceShellProps) {
   const rootRef = useRef<HTMLDivElement | null>(null)
   const viewBtnRef = useRef<HTMLDivElement | null>(null)
   const filterBtnRef = useRef<HTMLDivElement | null>(null)
-  const [activeTabId, setActiveTabId] = useState<string>(stageTabs[0]?.id ?? 'default')
+  const [uncontrolledTabId, setUncontrolledTabId] = useState<string>(stageTabs[0]?.id ?? 'default')
+  const activeTabId = controlledTabId ?? uncontrolledTabId
+  const setActiveTabId = (id: string) => {
+    if (controlledTabId === undefined) setUncontrolledTabId(id)
+    onTabChange?.(id)
+  }
   const [splitMode, setSplitMode] = useState<StageSplitMode>('single')
   const [showRight, setShowRight] = useState<boolean>(false)
   const [compareSecondary, setCompareSecondary] = useState<ReactNode | null>(null)
   const [containerWidth, setContainerWidth] = useState<number>(1200)
   const chrome = useContext(theaterChromeContext())
+  const compactToolbar = chromeMode === 'toolbar'
   const [syncing, setSyncing] = useState(false)
   const syncInFlight = useRef(false)
   const [syncedAt, setSyncedAt] = useState<string | undefined>(undefined)
@@ -253,7 +267,6 @@ export function WorkspaceShell({
     const root = rootRef.current
     if (!root) return undefined
     return mountComposerWorkspace(root, {
-      openPalette: () => setPaletteOpen(true),
       syncBundle: async (signal) => {
         const index = await handleSyncRef.current(signal)
         if (!index) throw Object.assign(new Error('muweave/composer_sync_receipt_missing'), { code: 'muweave/composer_sync_receipt_missing' })
@@ -313,10 +326,12 @@ export function WorkspaceShell({
     </>
   )
 
+  const theaterRooms = useSyncExternalStore(subscribeTheater, getTheaterRooms, getTheaterRooms)
+  const activeRoom = useSyncExternalStore(subscribeTheater, getActiveTheaterRoomId, getActiveTheaterRoomId)
+  const moduleLayout = useModuleLayoutState()
   const paletteItems = useMemo<CommandPaletteItem[]>(() => {
     const items: CommandPaletteItem[] = []
-    const activeRoom = getActiveTheaterRoomId()
-    for (const room of getTheaterRooms()) {
+    for (const room of resolveVisibleHeaderRooms(theaterRooms, moduleLayout, activeRoom)) {
       items.push({
         id: `room-${room.id}`,
         group: t('commandGroupRooms'),
@@ -324,6 +339,18 @@ export function WorkspaceShell({
         hint: t('paletteFocusRoom'),
         current: room.id === activeRoom,
         run: () => setActiveTheaterRoom(room.id),
+      })
+    }
+    const isEn = t('langCode') === 'en'
+    for (const fallbackRoom of THEATER_QUICK_ROOMS) {
+      if (fallbackRoom.id !== THEATER_MODULES_VIEW_ID && !theaterRooms.some((room) => room.id === fallbackRoom.id)) continue
+      items.push({
+        id: `room-${fallbackRoom.id}`,
+        group: t('commandGroupRooms'),
+        label: isEn ? fallbackRoom.en : fallbackRoom.zh,
+        hint: t('paletteFocusRoom'),
+        current: fallbackRoom.id === activeRoom,
+        run: () => setActiveTheaterRoom(fallbackRoom.id),
       })
     }
     for (const tab of stageTabs) {
@@ -362,13 +389,38 @@ export function WorkspaceShell({
     if (hasLeft) {
       items.push({ id: 'action-filter', group: t('commandGroupActions'), label: t('paletteFilter'), icon: 'filter', run: () => setFilterOpen(true) })
     }
+    const studioGroup = isEn ? 'Studio v12' : 'Studio v12 应用'
+    for (const app of STUDIO_V12_APPS) {
+      items.push({
+        id: `studio-${app.app}`,
+        group: studioGroup,
+        label: isEn ? `Open Studio · ${app.en}` : `打开 Studio · ${app.zh}`,
+        hint: `#/app/${app.app}`,
+        icon: 'external',
+        run: () => {
+          const url = buildStudioDeepLink({ app: app.app })
+          if (!url || typeof window === 'undefined') return
+          try {
+            if (validateStudioBaseUrl(new URL(url).origin)) window.open(url, '_blank', 'noopener,noreferrer')
+          } catch {
+            // ignore malformed URL
+          }
+        },
+      })
+    }
     return items
     // handleSync is reached through a ref so this list can stay narrow.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stageTabs, currentTab?.id, hasLeft, t])
+  }, [stageTabs, currentTab?.id, hasLeft, t, theaterRooms, activeRoom, moduleLayout])
 
   return (
-    <div ref={rootRef} className="mw-dsh-root" tabIndex={-1} data-muweave-workspace-root="true">
+    <div
+      ref={rootRef}
+      className="mw-dsh-root"
+      tabIndex={-1}
+      data-muweave-workspace-root="true"
+      data-immersive-canvas={immersiveCanvas ? 'true' : undefined}
+    >
       <AmbientBackdrop />
       <header className="mw-dsh-topbar">
         {chrome ? (
@@ -376,7 +428,7 @@ export function WorkspaceShell({
             <h1 className="mw-sr-only">{title}</h1>
             {chrome.switcher}
             {/* The room hero carries the subtitle here; repeating it would push the toolbar to a second row. */}
-            {subtitle && !hero ? <p className="mw-dsh-subtitle">{subtitle}</p> : null}
+            {subtitle && (!hero || immersiveCanvas) ? <p className="mw-dsh-subtitle">{subtitle}</p> : null}
           </div>
         ) : (
           <div className="mw-dsh-title-group">
@@ -414,6 +466,8 @@ export function WorkspaceShell({
         </div>
       </header>
 
+      <StaleHostBanner rpc={rpc} />
+
       {notice ? (
         <div className="mw-dsh-notice" data-tone={notice.tone ?? 'neutral'} role="status">
           <span className="mw-dot" />
@@ -426,7 +480,7 @@ export function WorkspaceShell({
         <main className="mw-dsh-col" data-muweave-pane="stage">
           <div className="mw-dsh-stage-scroll">
             {projectBar ? <div className="mw-stage-projectbar">{projectBar}</div> : null}
-            {hero}
+            {immersiveCanvas || compactToolbar ? null : hero}
             <div className="mw-dsh-stagebar">
               {stageTabs.length > 1 ? (
                 <div className="mw-dsh-tablist" role="tablist" aria-label={title}>

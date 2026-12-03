@@ -1,12 +1,27 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
+import { AgentControlDrawer, NeedsYouPill } from '../agent-control'
 import type { MuweaveTranslator } from '../i18n'
+import { isEditableTarget, keyBinding, matchKey } from '../keymap'
+import { getSharedMuweaveRpcClient } from '../rpc-client'
+import { StaleHostBanner } from '../stale-host-banner'
 import { EmptyState, Icon } from '../ui'
+import { ShortcutsHelpModal } from '../shortcuts-modal'
 import {
+  getModuleLayoutState,
+  groupHeaderRooms,
+  resolveVisibleHeaderRooms,
+  syncModuleLayoutFromRpc,
+  useModuleLayoutState,
+} from './module-manager'
+import { ModuleManagerPage } from './ModuleManagerPage'
+import {
+  THEATER_MODULES_VIEW_ID,
   getActiveTheaterRoomId,
   getTheaterRooms,
   setActiveTheaterRoom,
   subscribeTheater,
   theaterChromeContext,
+  useTheaterRoomBadges,
   type TheaterRoom,
 } from './registry'
 
@@ -159,6 +174,26 @@ export function RoomSwitcher({
               </button>
             )
           })}
+          <div className="mw-room-menu-foot">
+            <button
+              type="button"
+              role="menuitem"
+              tabIndex={-1}
+              className="mw-room-item"
+              data-room-id={THEATER_MODULES_VIEW_ID}
+              onClick={() => {
+                onSelect(THEATER_MODULES_VIEW_ID)
+                close(true)
+              }}
+            >
+              <span className="mw-room-icon" aria-hidden="true">
+                <Icon name="sliders" />
+              </span>
+              <span className="mw-room-item-text">
+                <span className="mw-room-item-name">{t('modulesSwitcherFooter')}</span>
+              </span>
+            </button>
+          </div>
         </div>
       ) : null}
     </div>
@@ -166,8 +201,7 @@ export function RoomSwitcher({
 }
 
 /**
- * Glass pill navigation: every room is one pill, the current room is ink-filled. Shown on wide
- * stages; a container query hides it on narrow ones, where the menu switcher remains.
+ * Glass pill navigation: visible header rooms grouped by pipeline / studio / ops, plus Modules button.
  */
 export function RoomNav({
   t,
@@ -180,24 +214,56 @@ export function RoomNav({
   activeId: string | null
   onSelect: (roomId: string) => void
 }) {
+  const badges = useTheaterRoomBadges()
+  const layout = useModuleLayoutState()
+  const visible = resolveVisibleHeaderRooms(rooms, layout, activeId)
+  const groups = groupHeaderRooms(visible)
+  let slotIdx = 0
+
   return (
     <nav className="mw-room-nav" aria-label={t('theaterRoomsNav')} data-muweave-room-nav="true">
-      {rooms.map((room, i) => {
-        const current = room.id === activeId
-        return (
-          <button
-            key={room.id}
-            type="button"
-            className="mw-room-nav-btn"
-            data-room-id={room.id}
-            aria-current={current ? 'page' : undefined}
-            title={i < 9 ? `${room.description()} · Alt+${i + 1}` : room.description()}
-            onClick={() => onSelect(room.id)}
-          >
-            {room.title()}
-          </button>
-        )
-      })}
+      {groups.map((grp, gi) => (
+        <span key={grp.group} className="mw-row" data-gap="xs">
+          {gi > 0 ? <span className="mw-room-nav-sep" aria-hidden="true" /> : null}
+          {grp.rooms.map((room) => {
+            const idx = slotIdx
+            slotIdx += 1
+            const current = room.id === activeId
+            const badge = badges[room.id]
+            return (
+              <button
+                key={room.id}
+                type="button"
+                className="mw-room-nav-btn"
+                data-room-id={room.id}
+                aria-current={current ? 'page' : undefined}
+                title={idx < 9 ? `${room.description()} · Alt+${idx + 1}` : room.description()}
+                onClick={() => onSelect(room.id)}
+              >
+                <span>{room.title()}</span>
+                {badge && badge.count > 0 ? (
+                  <span className="mw-room-badge" data-room-badge={room.id} data-tone={badge.tone ?? 'info'}>
+                    {badge.count}
+                  </span>
+                ) : null}
+              </button>
+            )
+          })}
+        </span>
+      ))}
+      <span className="mw-room-nav-sep" aria-hidden="true" />
+      <button
+        type="button"
+        className="mw-room-nav-btn mw-room-nav-manage"
+        data-muweave-module-manager-btn="true"
+        data-room-id={THEATER_MODULES_VIEW_ID}
+        aria-current={activeId === THEATER_MODULES_VIEW_ID ? 'page' : undefined}
+        title={t('modulesSwitcherFooter')}
+        onClick={() => onSelect(THEATER_MODULES_VIEW_ID)}
+      >
+        <Icon name="sliders" />
+        <span>{t('modulesNavButton')}</span>
+      </button>
     </nav>
   )
 }
@@ -210,13 +276,40 @@ export function TheaterPage({ t, onBackToChat }: { t: MuweaveTranslator; onBackT
   const rooms = useTheaterRooms()
   const activeId = useActiveTheaterRoomId()
   const Chrome = theaterChromeContext()
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [controlOpen, setControlOpen] = useState(false)
+  const rpc = getSharedMuweaveRpcClient()
+
+  useEffect(() => {
+    void syncModuleLayoutFromRpc(rpc)
+  }, [rpc])
 
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.isComposing) return
+      const drawerBinding = keyBinding('agent-control-drawer')
+      if (drawerBinding && !isEditableTarget(e.target) && matchKey(e, drawerBinding)) {
+        e.preventDefault()
+        setControlOpen((v) => !v)
+        return
+      }
+      if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (isEditableTarget(e.target)) {
+          return
+        }
+        e.preventDefault()
+        setShortcutsOpen((v) => !v)
+        return
+      }
       if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
       const m = /^Digit([1-9])$/.exec(e.code)
       if (!m) return
-      const room = getTheaterRooms()[Number(m[1]) - 1]
+      const visible = resolveVisibleHeaderRooms(
+        getTheaterRooms(),
+        getModuleLayoutState(),
+        getActiveTheaterRoomId(),
+      )
+      const room = visible[Number(m[1]) - 1]
       if (!room) return
       e.preventDefault()
       setActiveTheaterRoom(room.id)
@@ -225,8 +318,9 @@ export function TheaterPage({ t, onBackToChat }: { t: MuweaveTranslator; onBackT
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const active = rooms.find((r) => r.id === activeId)
-  if (!active) {
+  const isModulesView = activeId === THEATER_MODULES_VIEW_ID
+  const active = isModulesView ? undefined : rooms.find((r) => r.id === activeId)
+  if (!isModulesView && !active) {
     return (
       <div className="mw-dsh-root" data-muweave-theater="empty">
         <EmptyState icon="theater">{t('theaterNoRooms')}</EmptyState>
@@ -234,30 +328,66 @@ export function TheaterPage({ t, onBackToChat }: { t: MuweaveTranslator; onBackT
     )
   }
 
+  const currentId = isModulesView ? THEATER_MODULES_VIEW_ID : active!.id
+  const isEn = t('langCode') === 'en'
+  const shortcutsLabel = isEn ? 'Keyboard shortcuts (?)' : '快捷键总览 (?)'
   const switcher = (
     <>
-      <RoomSwitcher t={t} rooms={rooms} activeId={active.id} onSelect={setActiveTheaterRoom} />
-      <RoomNav t={t} rooms={rooms} activeId={active.id} onSelect={setActiveTheaterRoom} />
+      <RoomSwitcher t={t} rooms={rooms} activeId={currentId} onSelect={setActiveTheaterRoom} />
+      <RoomNav t={t} rooms={rooms} activeId={currentId} onSelect={setActiveTheaterRoom} />
     </>
   )
   const trailing = (
-    <button
-      type="button"
-      className="mw-dsh-btn"
-      data-variant="quiet"
-      data-muweave-theater-back="true"
-      onClick={onBackToChat}
-    >
-      <Icon name="back" />
-      <span>{t('theaterBackToChat')}</span>
-    </button>
+    <span className="mw-row" data-gap="xs">
+      <NeedsYouPill rpc={rpc} t={t} open={controlOpen} onToggle={() => setControlOpen((v) => !v)} />
+      <button
+        type="button"
+        className="mw-dsh-btn"
+        data-variant="ghost"
+        data-size="sm"
+        data-muweave-shortcuts-btn="true"
+        aria-label={shortcutsLabel}
+        title={shortcutsLabel}
+        onClick={() => setShortcutsOpen((v) => !v)}
+      >
+        ?
+      </button>
+      <button
+        type="button"
+        className="mw-dsh-btn"
+        data-variant="quiet"
+        data-muweave-theater-back="true"
+        onClick={onBackToChat}
+      >
+        <Icon name="back" />
+        <span>{t('theaterBackToChat')}</span>
+      </button>
+    </span>
   )
-  const Main = active.Main
+
+  const Main = active?.Main
   return (
     <Chrome.Provider value={{ switcher, trailing }}>
-      <div className="mw-theater" data-muweave-theater={active.id}>
-        <Main key={active.id} />
-      </div>
+      {isModulesView ? (
+        <div className="mw-theater" data-muweave-theater={THEATER_MODULES_VIEW_ID}>
+          <div className="mw-dsh-root" data-muweave-workspace-root="true">
+            <header className="mw-dsh-topbar">
+              <div className="mw-dsh-title-group" data-theater="true">
+                {switcher}
+              </div>
+              <div className="mw-dsh-toolbar">{trailing}</div>
+            </header>
+            <ModuleManagerPage t={t} rooms={rooms} rpc={rpc} />
+          </div>
+        </div>
+      ) : (
+        <div className="mw-theater" data-muweave-theater={active!.id}>
+          <StaleHostBanner rpc={rpc} />
+          {Main ? <Main key={active!.id} /> : null}
+        </div>
+      )}
+      <ShortcutsHelpModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} t={t} />
+      <AgentControlDrawer open={controlOpen} onClose={() => setControlOpen(false)} rpc={rpc} t={t} />
     </Chrome.Provider>
   )
 }

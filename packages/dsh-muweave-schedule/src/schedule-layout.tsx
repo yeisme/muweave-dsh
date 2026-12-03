@@ -1,6 +1,6 @@
 /**
  * Presentational pieces of the schedule room (docs/design/desk-v7.md): the read-only project bar,
- * the one-line month toolbar, and the backlog sidebar/drawer state. State and RPC stay in client.tsx.
+ * the toolbar, the calendar header, and the backlog sidebar/drawer state. State and RPC stay in client.tsx.
  */
 
 import { useEffect, useState, type ReactNode, type RefObject } from 'react'
@@ -67,27 +67,19 @@ export interface ScheduleStat {
   tone?: string
 }
 
-/** Month title, navigation and the three counters on one line; wraps on narrow stages. */
+/** Backlog controls and calendar totals. */
 export function ScheduleToolbar({
-  monthLabel,
   stats,
   backlogOpen,
   backlogCount,
   onToggleBacklog,
-  onPrev,
-  onToday,
-  onNext,
   trailing,
   t,
 }: {
-  monthLabel: string
   stats: readonly ScheduleStat[]
   backlogOpen: boolean
   backlogCount: number
   onToggleBacklog: () => void
-  onPrev: () => void
-  onToday: () => void
-  onNext: () => void
   trailing?: ReactNode
   t: Translate
 }) {
@@ -108,18 +100,6 @@ export function ScheduleToolbar({
           <span>{t('backlogTitle')}</span>
           <span className="mw-sched-count">{backlogCount}</span>
         </button>
-        <h3 className="mw-sched-month" aria-live="polite">{monthLabel}</h3>
-        <div className="mw-sched-monthnav" role="group" aria-label={t('monthNavLabel')}>
-          <button type="button" className="mw-dsh-btn" data-icon="true" data-variant="ghost" data-size="sm" aria-label={t('prevMonth')} title={t('prevMonth')} onClick={onPrev}>
-            <Icon name="back" />
-          </button>
-          <button type="button" className="mw-dsh-btn" data-variant="quiet" data-size="sm" onClick={onToday}>
-            {t('today')}
-          </button>
-          <button type="button" className="mw-dsh-btn mw-sched-next" data-icon="true" data-variant="ghost" data-size="sm" aria-label={t('nextMonth')} title={t('nextMonth')} onClick={onNext}>
-            <Icon name="back" />
-          </button>
-        </div>
       </div>
       <dl className="mw-sched-stats">
         {stats.map((stat) => (
@@ -130,6 +110,66 @@ export function ScheduleToolbar({
         ))}
       </dl>
       {trailing}
+    </div>
+  )
+}
+
+/** Crisp navigation header directly above the month calendar grid. */
+export function ScheduleCalendarHeader({
+  monthTitle,
+  plannedCountLabel,
+  onPrev,
+  onToday,
+  onNext,
+  t,
+}: {
+  monthTitle: string
+  plannedCountLabel: string
+  onPrev: () => void
+  onToday: () => void
+  onNext: () => void
+  t: Translate
+}) {
+  return (
+    <div className="sched-cal-header" data-schedule-cal-header="true">
+      <div className="mw-row" data-gap="xs" role="group" aria-label={t('monthNavLabel')}>
+        <button
+          type="button"
+          className="mw-dsh-btn"
+          data-variant="quiet"
+          data-size="sm"
+          data-sched-cal-prev="true"
+          onClick={onPrev}
+        >
+          {t('calPrevShort')}
+        </button>
+        <strong className="mw-sched-cal-title" aria-live="polite" data-sched-cal-title="true">
+          {monthTitle}
+        </strong>
+        <button
+          type="button"
+          className="mw-dsh-btn"
+          data-variant="quiet"
+          data-size="sm"
+          data-sched-cal-next="true"
+          onClick={onNext}
+        >
+          {t('calNextShort')}
+        </button>
+        <button
+          type="button"
+          className="mw-dsh-btn"
+          data-variant="ghost"
+          data-size="sm"
+          data-sched-cal-today="true"
+          onClick={onToday}
+        >
+          {t('calBackToToday')}
+        </button>
+      </div>
+      <span className="mw-chip" data-sched-cal-count="true">
+        {plannedCountLabel}
+      </span>
     </div>
   )
 }

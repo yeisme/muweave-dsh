@@ -6,7 +6,9 @@
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
+import { redirectRoomId } from '../tabs-presets'
 import type { MuweaveTranslator } from './i18n'
+import { THEATER_MODULES_VIEW_ID } from './theater/registry'
 import { Icon, type MuweaveIconName } from './ui'
 
 const RECENT_COMMANDS_KEY = 'muweave.cmdk.recent.v1'
@@ -21,6 +23,11 @@ export interface CommandPaletteItem {
   current?: boolean
   run: () => void
 }
+
+/** The built-in modules view has no plugin room registration. */
+export const THEATER_QUICK_ROOMS: ReadonlyArray<{ id: string; zh: string; en: string }> = [
+  { id: THEATER_MODULES_VIEW_ID, zh: '模块台', en: 'Modules' },
+]
 
 /** Case-insensitive subsequence match so "总览" and "zlan" both reach 总览. */
 function matches(label: string, query: string): boolean {
@@ -89,7 +96,12 @@ export function CommandPalette({
     const candidates = actionOnly ? items.filter((item) => item.group === actionGroup) : items
     const matched = candidates.filter((item) => matches(`${item.label} ${item.hint ?? ''}`, matchQuery))
     if (actionOnly) return matched
-    const recent = recentIds
+    const migratedRecentIds = new Set(recentIds.flatMap((id) => {
+      if (!id.startsWith('room-') || items.some((item) => item.id === id)) return [id]
+      const target = redirectRoomId(id.slice('room-'.length))
+      return target === null ? [] : ['room-' + target]
+    }))
+    const recent = [...migratedRecentIds]
       .map((id) => matched.find((item) => item.id === id))
       .filter((item): item is CommandPaletteItem => Boolean(item))
     const recentSet = new Set(recent.map((item) => item.id))

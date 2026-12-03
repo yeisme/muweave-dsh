@@ -4,6 +4,7 @@ import { auctraTextGenerate } from './auctra'
 import { BLOCKED_ADAPTERS } from './blocked'
 import { eikonaImageGenerate } from './eikona'
 import { manjuHotlistQuery, pinaxInboxCapture } from './inspiration'
+import { LOCAL_PREVIEW_ADAPTER } from './preview-adapter'
 import { scaenaShotDraw, scaenaShotVideo } from './scaena'
 import { sonoraMusicGenerate, sonoraSfxGenerate, sonoraTtsGenerate } from './sonora'
 import type { AdapterContext, CapabilityAdapter } from './types'
@@ -24,7 +25,14 @@ export const CAPABILITY_ADAPTERS: readonly CapabilityAdapter[] = [
   ...BLOCKED_ADAPTERS,
 ]
 
+function localPreviewEnabled(): boolean {
+  return process.env.MUWEAVE_LOCAL_PREVIEW_ADAPTER === '1'
+}
+
 export function findAdapter(capabilityId: string): CapabilityAdapter | undefined {
+  if (capabilityId === LOCAL_PREVIEW_ADAPTER.descriptor.capabilityId && localPreviewEnabled()) {
+    return LOCAL_PREVIEW_ADAPTER
+  }
   return CAPABILITY_ADAPTERS.find((a) => a.descriptor.capabilityId === capabilityId)
 }
 
@@ -39,24 +47,46 @@ export interface CapabilityRegistryOptions {
 }
 
 /**
- * Binary probe results (`<bin> --version` via the injected runner, never a shell):
+ * Binary probe results (`<bin> --version` with `version` fallback via the injected runner, never a shell):
  * successes cache for the process; failures expire after `failureTtlMs` (default 30s) or via `invalidateProbe`.
  */
 export class CapabilityRegistry {
   private readonly probes = new Map<string, ProbeCacheEntry>()
+  private readonly dynamicSource?: () => readonly CapabilityAdapter[]
   private readonly failureTtlMs: number
   private readonly now: () => number
 
   constructor(
     private readonly adapters: readonly CapabilityAdapter[] = CAPABILITY_ADAPTERS,
-    options: CapabilityRegistryOptions = {},
+    dynamicSourceOrOptions?: (() => readonly CapabilityAdapter[]) | CapabilityRegistryOptions,
+    options?: CapabilityRegistryOptions,
   ) {
-    this.failureTtlMs = options.failureTtlMs ?? PROBE_FAILURE_TTL_MS
-    this.now = options.now ?? (() => Date.now())
+    const opts = typeof dynamicSourceOrOptions === 'function' ? (options ?? {}) : (dynamicSourceOrOptions ?? options ?? {})
+    this.dynamicSource = typeof dynamicSourceOrOptions === 'function' ? dynamicSourceOrOptions : undefined
+    this.failureTtlMs = opts.failureTtlMs ?? PROBE_FAILURE_TTL_MS
+    this.now = opts.now ?? (() => Date.now())
+  }
+
+  private activeAdapters(): readonly CapabilityAdapter[] {
+    const out: CapabilityAdapter[] = [...this.adapters]
+    if (
+      localPreviewEnabled() &&
+      !out.some((a) => a.descriptor.capabilityId === LOCAL_PREVIEW_ADAPTER.descriptor.capabilityId)
+    ) {
+      out.push(LOCAL_PREVIEW_ADAPTER)
+    }
+    if (this.dynamicSource) {
+      for (const dyn of this.dynamicSource()) {
+        if (!out.some((a) => a.descriptor.capabilityId === dyn.descriptor.capabilityId)) {
+          out.push(dyn)
+        }
+      }
+    }
+    return out
   }
 
   find(capabilityId: string): CapabilityAdapter | undefined {
-    return this.adapters.find((a) => a.descriptor.capabilityId === capabilityId)
+    return this.activeAdapters().find((a) => a.descriptor.capabilityId === capabilityId)
   }
 
   /** Clear cached binary probe result(s) so newly installed CLIs are picked up without restarting the host. */
@@ -66,6 +96,7 @@ export class CapabilityRegistry {
   }
 
   private probe(ctx: AdapterContext, binary: string): Promise<boolean> {
+    if (binary === 'builtin') return Promise.resolve(true)
     const hit = this.probes.get(binary)
     if (hit && (hit.failedAt === undefined || this.now() - hit.failedAt < this.failureTtlMs)) {
       return hit.promise
@@ -108,6 +139,6 @@ export class CapabilityRegistry {
   }
 
   async catalog(ctx: AdapterContext): Promise<CapabilityDescriptorV1[]> {
-    return Promise.all(this.adapters.map((a) => this.describe(ctx, a)))
+    return Promise.all(this.activeAdapters().map((a) => this.describe(ctx, a)))
   }
 }

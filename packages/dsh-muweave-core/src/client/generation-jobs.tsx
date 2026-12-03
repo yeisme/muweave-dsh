@@ -1,7 +1,7 @@
 /** Job rows, slot tiles and the approval card of the generation desk (docs/design/creator-platform-v1.md). */
-
 import { useEffect, useState } from 'react'
 import type {
+  BudgetLineV1,
   BudgetStatusV1,
   CapabilityDescriptorV1,
   CostAmountV1,
@@ -133,6 +133,12 @@ export function ApprovalCard({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
   const line = budget?.lines.find((l) => l.unit === unit)
+  const windows = (budget as (BudgetStatusV1 & {
+    windowSummaries?: { last7Days?: BudgetLineV1[]; allTime?: BudgetLineV1[] }
+  }) | undefined)?.windowSummaries
+  const last7Line = windows?.last7Days?.find((l) => l.unit === unit)
+  const allTimeLine = windows?.allTime?.find((l) => l.unit === unit)
+  const isEn = tr(t, 'langCode') === 'en'
   const ceilingNum = ceiling.trim() === '' ? undefined : Number(ceiling)
   const ceilingBad = ceilingNum !== undefined && (!Number.isFinite(ceilingNum) || (job.estimate.amount === 0 ? ceilingNum < 0 : ceilingNum <= 0))
   const belowEstimate = ceilingNum !== undefined && !ceilingBad && job.estimate.amount !== undefined && ceilingNum < job.estimate.amount
@@ -192,6 +198,24 @@ export function ApprovalCard({
           {tr(t, 'genToday', { committed: fmtCost(t, { unit, amount: line.committed }) ?? '0', spent: line.spent > 0 ? (fmtCost(t, { unit, amount: line.spent }) ?? '0') : (budget?.unknownCostJobs ?? 0) > 0 ? tr(t, 'genSpentUnreported') : (fmtCost(t, { unit, amount: 0 }) ?? '0') })}
           {line.dailyCap !== undefined ? ` · ${tr(t, 'genDailyCap', { cap: fmtCost(t, { unit, amount: line.dailyCap }) ?? '' })}` : ''}
           {(budget?.unknownCostJobs ?? 0) > 0 ? ` · ${tr(t, 'genUnknownCostJobs', { n: String(budget?.unknownCostJobs) })}` : ''}
+        </p>
+      ) : null}
+      {last7Line || allTimeLine ? (
+        <p className="mw-dsh-muted" data-muweave-budget-windows="true">
+          {[
+            last7Line
+              ? isEn
+                ? `Last 7d: spent ${fmtCost(t, { unit, amount: last7Line.spent }) ?? '0'}${last7Line.committed > 0 ? `, committed ${fmtCost(t, { unit, amount: last7Line.committed }) ?? '0'}` : ''}`
+                : `近 7 日：已花 ${fmtCost(t, { unit, amount: last7Line.spent }) ?? '0'}${last7Line.committed > 0 ? `，已承诺 ${fmtCost(t, { unit, amount: last7Line.committed }) ?? '0'}` : ''}`
+              : undefined,
+            allTimeLine
+              ? isEn
+                ? `All-time: spent ${fmtCost(t, { unit, amount: allTimeLine.spent }) ?? '0'}`
+                : `累计：已花 ${fmtCost(t, { unit, amount: allTimeLine.spent }) ?? '0'}`
+              : undefined,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
         </p>
       ) : null}
       {unknown ? (

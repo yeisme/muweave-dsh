@@ -23,6 +23,7 @@ import {
   type MuweaveIndexV1,
   type MuweaveLinkedMediaV1,
   type MuweaveMediaBlobRefV1,
+  type MuweaveOklchToneV1,
   type MuweaveShotMediaEntryV1,
   type MuweaveSourceOwner,
   type OwnerReadinessState,
@@ -309,12 +310,164 @@ export const CAS_MIME_TYPES: ReadonlySet<string> = new Set([
   'text/markdown',
 ])
 
+const PNG_MAGIC_BYTES = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const
+
+export function computeAspectRatio(width?: number, height?: number): number | undefined {
+  if (
+    typeof width !== 'number' ||
+    typeof height !== 'number' ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width <= 0 ||
+    height <= 0
+  ) {
+    return undefined
+  }
+  const clamped = Math.min(10, Math.max(0.1, width / height))
+  return Math.round(clamped * 10_000) / 10_000
+}
+
+/**
+ * Deterministic low-chroma OKLCH placeholder tone derived from a digest or seed string.
+ * Chroma is strictly <= 0.05 and hue is strictly outside the [30, 80] orange band (mapped into [85, 355]).
+ */
+export function computeDominantToneFromDigest(seed: string): MuweaveOklchToneV1 {
+  const hex = seed.startsWith('sha256:') && seed.length >= 19
+    ? seed.slice('sha256:'.length)
+    : sha256Hex(seed)
+  const b0 = Number.parseInt(hex.slice(0, 4), 16) || 0
+  const b1 = Number.parseInt(hex.slice(4, 8), 16) || 0
+  const b2 = Number.parseInt(hex.slice(8, 12), 16) || 0
+  const l = Math.round((0.24 + (b0 / 65_535) * 0.2) * 10_000) / 10_000
+  const c = Math.round((0.015 + (b1 / 65_535) * 0.033) * 10_000) / 10_000
+  // Map hue cleanly across [85, 355] so it is strictly outside [30, 80] and strictly < 360.
+  const h = Math.round((85 + (b2 / 65_535) * 270) * 100) / 100
+  return { l, c, h }
+}
+
+function ownerToneFromRecord(record: Record<string, unknown>): MuweaveOklchToneV1 | undefined {
+  const raw = record.dominantTone ?? record.dominant_tone
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const tone = raw as Record<string, unknown>
+  const l = tone.l
+  const c = tone.c
+  const h = tone.h
+  if (typeof l !== 'number' || !Number.isFinite(l) || l < 0 || l > 1) return undefined
+  if (typeof c !== 'number' || !Number.isFinite(c) || c < 0 || c > 0.4) return undefined
+  if (typeof h !== 'number' || !Number.isFinite(h) || h < 0 || h >= 360) return undefined
+  return { l, c, h }
+}
+
+/**
+ * Pure TypeScript image header dimension extractor (zero native/npm dependencies).
+ * Supports PNG (IHDR), JPEG (SOF0/SOF1/SOF2), and WebP (VP8 / VP8L / VP8X).
+ */
+export function extractImageDimensions(
+  bytes: Uint8Array,
+  mimeType: string,
+): { width: number; height: number } | undefined {
+  if (!bytes || bytes.byteLength < 12) return undefined
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+
+  if (mimeType === 'image/png') {
+    if (bytes.byteLength < 24) return undefined
+    for (let i = 0; i < PNG_MAGIC_BYTES.length; i += 1) {
+      if (bytes[i] !== PNG_MAGIC_BYTES[i]) return undefined
+    }
+    // Chunk type bytes 12..15 must be 'IHDR'
+    if (bytes[12] !== 0x49 || bytes[13] !== 0x48 || bytes[14] !== 0x44 || bytes[15] !== 0x52) {
+      return undefined
+    }
+    const width = view.getUint32(16, false)
+    const height = view.getUint32(20, false)
+    if (width > 0 && height > 0 && width <= 65_535 && height <= 65_535) {
+      return { width, height }
+    }
+    return undefined
+  }
+
+  if (mimeType === 'image/jpeg') {
+    if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return undefined
+    let offset = 2
+    while (offset < bytes.byteLength) {
+      // Advance to next 0xFF marker prefix
+      while (offset < bytes.byteLength && bytes[offset] !== 0xff) offset += 1
+      // Skip fill 0xFF bytes
+      while (offset < bytes.byteLength && bytes[offset] === 0xff) offset += 1
+      if (offset >= bytes.byteLength) break
+      const marker = bytes[offset++]!
+      // EOI or Start of Scan: dimensions always appear before SOS
+      if (marker === 0xd9 || marker === 0xda) break
+      // Standalone markers without length
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue
+      if (offset + 2 > bytes.byteLength) break
+      const segLen = view.getUint16(offset, false)
+      if (segLen < 2 || offset + segLen > bytes.byteLength) break
+      // SOF0 (Baseline), SOF1 (Extended Sequential), SOF2 (Progressive)
+      if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+        if (segLen < 7) return undefined
+        const height = view.getUint16(offset + 3, false)
+        const width = view.getUint16(offset + 5, false)
+        if (width > 0 && height > 0) return { width, height }
+        return undefined
+      }
+      offset += segLen
+    }
+    return undefined
+  }
+
+  if (mimeType === 'image/webp') {
+    if (bytes.byteLength < 25) return undefined
+    // 'RIFF' at 0..3 and 'WEBP' at 8..11
+    if (
+      bytes[0] !== 0x52 || bytes[1] !== 0x49 || bytes[2] !== 0x46 || bytes[3] !== 0x46 ||
+      bytes[8] !== 0x57 || bytes[9] !== 0x45 || bytes[10] !== 0x42 || bytes[11] !== 0x50
+    ) {
+      return undefined
+    }
+    const c0 = bytes[12]
+    const c1 = bytes[13]
+    const c2 = bytes[14]
+    const c3 = bytes[15]
+    // 'VP8 ' (lossy)
+    if (c0 === 0x56 && c1 === 0x50 && c2 === 0x38 && c3 === 0x20) {
+      if (bytes.byteLength < 30) return undefined
+      if ((bytes[20]! & 1) !== 0) return undefined
+      if (bytes[23] !== 0x9d || bytes[24] !== 0x01 || bytes[25] !== 0x2a) return undefined
+      const width = view.getUint16(26, true) & 0x3fff
+      const height = view.getUint16(28, true) & 0x3fff
+      if (width > 0 && height > 0) return { width, height }
+      return undefined
+    }
+    // 'VP8L' (lossless)
+    if (c0 === 0x56 && c1 === 0x50 && c2 === 0x38 && c3 === 0x4c) {
+      if (bytes[20] !== 0x2f) return undefined
+      const bits = view.getUint32(21, true)
+      const width = (bits & 0x3fff) + 1
+      const height = ((bits >>> 14) & 0x3fff) + 1
+      if (width > 0 && height > 0) return { width, height }
+      return undefined
+    }
+    // 'VP8X' (extended)
+    if (c0 === 0x56 && c1 === 0x50 && c2 === 0x38 && c3 === 0x58) {
+      if (bytes.byteLength < 30) return undefined
+      const width = 1 + (bytes[24]! | (bytes[25]! << 8) | (bytes[26]! << 16))
+      const height = 1 + (bytes[27]! | (bytes[28]! << 8) | (bytes[29]! << 16))
+      if (width > 0 && height > 0) return { width, height }
+      return undefined
+    }
+    return undefined
+  }
+
+  return undefined
+}
+
 export async function putCasBlob(
   workspaceDir: string,
   bytes: Uint8Array,
   mimeType: string,
   role = 'preview',
-  meta?: { width?: number; height?: number; label?: string },
+  meta?: { width?: number; height?: number; label?: string; dominantTone?: MuweaveOklchToneV1 },
 ): Promise<MuweaveMediaBlobRefV1> {
   if (!CAS_MIME_TYPES.has(mimeType)) throw new Error(`CAS MIME type is not allowlisted: ${mimeType}`)
   if (bytes.byteLength > CAS_MAX_BYTES) throw new Error(`CAS blob exceeds ${CAS_MAX_BYTES} bytes`)
@@ -327,12 +480,22 @@ export async function putCasBlob(
     await writeFile(tmp, bytes, { mode: 0o600 })
     await rename(tmp, dest)
   }
+  const isImage = mimeType.startsWith('image/')
+  const parsedDims = isImage ? extractImageDimensions(bytes, mimeType) : undefined
+  const width = meta?.width ?? parsedDims?.width
+  const height = meta?.height ?? parsedDims?.height
+  const aspectRatio = computeAspectRatio(width, height)
+  const dominantTone = meta?.dominantTone ?? (isImage && (parsedDims !== undefined || aspectRatio !== undefined) ? computeDominantToneFromDigest(blobDigest) : undefined)
+  const toneSource = meta?.dominantTone ? 'owner' : dominantTone ? 'digest_placeholder' : undefined
   return {
     blobDigest,
     mimeType,
     role,
-    ...(meta?.width ? { width: meta.width } : {}),
-    ...(meta?.height ? { height: meta.height } : {}),
+    ...(width ? { width } : {}),
+    ...(height ? { height } : {}),
+    ...(aspectRatio !== undefined ? { aspectRatio } : {}),
+    ...(dominantTone ? { dominantTone } : {}),
+    ...(toneSource ? { toneSource } : {}),
     ...(meta?.label ? { label: meta.label } : {}),
   }
 }
@@ -358,7 +521,7 @@ export function emptyBindings(): MuweaveBindingsV1 {
     scaenaEpisodeRefs: [],
     scaenaBreakdownRefs: [],
     scaenaEditSessionRefs: [],
-    piIncludeWorkspace: true,
+    piIncludeWorkspace: false,
     shotMedia: [],
   }
 }
@@ -717,10 +880,19 @@ export function normalizeEikonaPayload(raw: Record<string, unknown>): MuweaveEle
       if (typeof c === 'object' && c !== null) {
         const rec = c as Record<string, unknown>
         if (isSha256Digest(rec.sha256)) {
+          const width = typeof rec.width === 'number' && Number.isFinite(rec.width) && rec.width > 0 ? rec.width : undefined
+          const height = typeof rec.height === 'number' && Number.isFinite(rec.height) && rec.height > 0 ? rec.height : undefined
+          const aspectRatio = computeAspectRatio(width, height)
+          const ownerTone = ownerToneFromRecord(rec)
           mediaBlobs.push({
             blobDigest: rec.sha256,
             mimeType: String(rec.mime_type ?? 'image/png'),
             role: String(rec.role ?? 'candidate'),
+            ...(width ? { width } : {}),
+            ...(height ? { height } : {}),
+            ...(aspectRatio !== undefined ? { aspectRatio } : {}),
+            dominantTone: ownerTone ?? computeDominantToneFromDigest(rec.sha256),
+            toneSource: ownerTone ? 'owner' : 'digest_placeholder',
             label: String(rec.artifact_id ?? ''),
           })
         }
@@ -784,6 +956,10 @@ export function normalizeEikonaPayload(raw: Record<string, unknown>): MuweaveEle
     const handle = artifact.handle ?? raw.artifact_id
     if (!nonemptyString(handle)) return out
     const sha = isSha256Digest(artifact.sha256) ? artifact.sha256 : undefined
+    const width = typeof artifact.width === 'number' && Number.isFinite(artifact.width) && artifact.width > 0 ? artifact.width : undefined
+    const height = typeof artifact.height === 'number' && Number.isFinite(artifact.height) && artifact.height > 0 ? artifact.height : undefined
+    const aspectRatio = computeAspectRatio(width, height)
+    const ownerTone = ownerToneFromRecord(artifact)
     out.push(
       buildElement({
         elementId: `eikona-handoff-${handle}`,
@@ -796,7 +972,16 @@ export function normalizeEikonaPayload(raw: Record<string, unknown>): MuweaveEle
         role: String(artifact.role ?? 'primary'),
         status: String(raw.replacement_status ?? 'staged'),
         mediaBlobs: sha
-          ? [{ blobDigest: sha, mimeType: String(artifact.mime_type ?? 'image/png'), role: String(artifact.role ?? 'primary') }]
+          ? [{
+              blobDigest: sha,
+              mimeType: String(artifact.mime_type ?? 'image/png'),
+              role: String(artifact.role ?? 'primary'),
+              ...(width ? { width } : {}),
+              ...(height ? { height } : {}),
+              ...(aspectRatio !== undefined ? { aspectRatio } : {}),
+              dominantTone: ownerTone ?? computeDominantToneFromDigest(sha),
+              toneSource: ownerTone ? 'owner' : 'digest_placeholder',
+            }]
           : [],
         payload: {
           runId: String(raw.run_id ?? ''),
@@ -1259,7 +1444,11 @@ export async function collectPiWorkspaceElements(workspaceDir: string): Promise<
   return { state: elements.length > 0 ? 'ready' : 'empty', elements }
 }
 
-export interface SyncBundleOptions {
+export interface MuweaveCompileOptions {
+  /** Collect Pi workspace files and supplied DSH artifacts for this sync. Defaults to false. */
+  includeHarness?: boolean
+  /** Remove materialized harness elements without touching CAS. Takes precedence over includeHarness. */
+  pruneHarness?: boolean
   workspaceDir: string
   runner?: CliRunner
   /** Optional pre-fetched official contract payloads (e.g. from DSH tool receipts or tests). */
@@ -1279,10 +1468,13 @@ export interface SyncBundleOptions {
   }
 }
 
+export type SyncBundleOptions = MuweaveCompileOptions
+
 async function ingestElementsUnlocked(
   workspaceDir: string,
   newElements: readonly MuweaveElementV1[],
   ownerStateUpdates: Partial<Record<MuweaveSourceOwner, OwnerReadinessState>> = {},
+  syncOptions?: Pick<MuweaveCompileOptions, 'includeHarness' | 'pruneHarness'>,
 ): Promise<MuweaveIndexV1> {
   const manifest = await initBundle(workspaceDir)
   const root = muweaveRoot(workspaceDir)
@@ -1301,12 +1493,13 @@ async function ingestElementsUnlocked(
     const parsedIdx = parseBundleIndex(rawIdx)
     if (parsedIdx.ok) {
       existingElements = parsedIdx.value.elements
-      existingStates = { ...existingStates, ...parsedIdx.value.ownerStates }
+      existingStates = { ...parsedIdx.value.ownerStates }
     }
   }
 
   const byId = new Map<string, MuweaveElementSummaryV1>()
   for (const item of existingElements) {
+    if (syncOptions?.pruneHarness && item.domain === 'harness') continue
     byId.set(item.elementId, item)
   }
 
@@ -1336,6 +1529,10 @@ async function ingestElementsUnlocked(
     ...existingStates,
     ...ownerStateUpdates,
   }
+  if (syncOptions?.pruneHarness) {
+    Reflect.deleteProperty(updatedStates, 'pi')
+    Reflect.deleteProperty(updatedStates, 'dsh')
+  }
 
   const nextIndex: MuweaveIndexV1 = {
     schemaVersion: MUWEAVE_INDEX_SCHEMA,
@@ -1361,7 +1558,13 @@ async function ingestElementsUnlocked(
     ...manifest,
     revision: nextRevision,
     updatedAt: now,
+    bindings: syncOptions
+      ? { ...manifest.bindings, piIncludeWorkspace: syncOptions.includeHarness === true }
+      : manifest.bindings,
   } satisfies MuweaveBundleManifestV1)
+  if (syncOptions?.pruneHarness) {
+    await rm(path.join(root, 'elements', 'harness'), { recursive: true, force: true })
+  }
   await appendSyncEvent(root, {
     type: 'bundle.synced',
     revision: nextRevision,
@@ -1431,6 +1634,8 @@ async function syncBundleUnlocked(options: SyncBundleOptions): Promise<MuweaveIn
   const bindings = (await readExistingBundleManifest(workspaceDir))?.bindings ?? emptyBindings()
   const collected: MuweaveElementV1[] = []
   const ownerStates: Partial<Record<MuweaveSourceOwner, OwnerReadinessState>> = {}
+  const pruneHarness = options.pruneHarness === true
+  const includeHarness = options.includeHarness === true && !pruneHarness
 
   // 1. Eikona collection via official CLI JSON contracts
   const eikonaPayloads: OwnerResponse[] = (options.upstreamPayloads?.eikona ?? []).map((payload) => ({ payload, exitCode: 0 }))
@@ -1521,39 +1726,37 @@ async function syncBundleUnlocked(options: SyncBundleOptions): Promise<MuweaveIn
     ownerStates.scaena = collectOwner(scaenaPayloads, (payload) => normalizeScaenaPayload(payload, bindings.shotMedia), collected)
   }
 
-  // 4. Pi workspace artifacts (.pi/goals, .pi/subagent-runs, PLAN.md)
-  if (bindings.piIncludeWorkspace) {
+  if (includeHarness) {
     const piCollected = await collectPiWorkspaceElements(workspaceDir)
     ownerStates.pi = piCollected.state
     collected.push(...piCollected.elements)
+
+    const dshArtifacts = options.upstreamPayloads?.dshArtifacts ?? []
+    for (const item of dshArtifacts) {
+      collected.push(
+        buildElement({
+          elementId: `dsh-artifact-${item.artifactId}`,
+          domain: 'harness',
+          kind: 'harness.dsh_tool_artifact',
+          title: item.title,
+          subtitle: `工具 ${item.toolName} · ${item.status}`,
+          sourceOwner: 'dsh',
+          sourceRef: `dsh://tool-artifacts/${item.artifactId}`,
+          episodeRef: item.episodeRef,
+          sceneRef: item.sceneRef,
+          status: item.status,
+          payload: {
+            artifactId: item.artifactId,
+            toolName: item.toolName,
+            summary: item.summary,
+          },
+        }),
+      )
+    }
+    if (dshArtifacts.length > 0) ownerStates.dsh = 'ready'
   }
 
-  // 5. DSH tool artifacts passed from session / plugin host
-  const dshArtifacts = options.upstreamPayloads?.dshArtifacts ?? []
-  for (const item of dshArtifacts) {
-    collected.push(
-      buildElement({
-        elementId: `dsh-artifact-${item.artifactId}`,
-        domain: 'harness',
-        kind: 'harness.dsh_tool_artifact',
-        title: item.title,
-        subtitle: `工具 ${item.toolName} · ${item.status}`,
-        sourceOwner: 'dsh',
-        sourceRef: `dsh://tool-artifacts/${item.artifactId}`,
-        episodeRef: item.episodeRef,
-        sceneRef: item.sceneRef,
-        status: item.status,
-        payload: {
-          artifactId: item.artifactId,
-          toolName: item.toolName,
-          summary: item.summary,
-        },
-      }),
-    )
-  }
-  if (dshArtifacts.length > 0) ownerStates.dsh = 'ready'
-
-  return ingestElementsUnlocked(workspaceDir, collected, ownerStates)
+  return ingestElementsUnlocked(workspaceDir, collected, ownerStates, { includeHarness, pruneHarness })
 }
 
 export async function syncBundle(options: SyncBundleOptions): Promise<MuweaveIndexV1> {
