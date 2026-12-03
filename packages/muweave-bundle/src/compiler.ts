@@ -1,9 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { execFile } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { appendFile, link, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { promisify } from 'node:util'
 import {
   MUWEAVE_BUNDLE_SCHEMA,
   MUWEAVE_ELEMENT_SCHEMA,
@@ -30,7 +29,92 @@ import {
 } from './schema'
 import { parseBundleIndex, parseBundleManifest, parseElement } from './consumer'
 
-const execFileAsync = promisify(execFile)
+const CLI_MAX_BUFFER_BYTES = 16 * 1024 * 1024
+
+const BASE_CLI_ENV_KEYS = [
+  'PATH',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'TMPDIR',
+  'TEMP',
+  'TMP',
+  'XDG_CONFIG_HOME',
+  'XDG_DATA_HOME',
+  'XDG_CACHE_HOME',
+  'XDG_STATE_HOME',
+  'HTTPS_PROXY',
+  'HTTP_PROXY',
+  'NO_PROXY',
+  'https_proxy',
+  'http_proxy',
+  'no_proxy',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'NODE_EXTRA_CA_CERTS',
+  'TZ',
+  'LC_ALL',
+] as const
+
+const OWNER_CLI_ENV_PREFIXES: Readonly<Record<string, readonly string[]>> = {
+  eikona: ['EIKONA_', 'NOEMI_', 'OPENAI_', 'CREDENTIALCTL_'],
+  sonora: ['SONORA_', 'ELEVENLABS_', 'MINIMAX_', 'SUNO_', 'OPENAI_', 'CREDENTIALCTL_'],
+  scaena: ['SCAENA_', 'ARK_', 'VOLC_', 'MINIMAX_', 'FAL_', 'XAI_', 'GROK_', 'CREDENTIALCTL_'],
+  auctra: ['AUCTRA_', 'AGY_', 'OPENAI_', 'ANTHROPIC_', 'GEMINI_', 'GOOGLE_', 'CREDENTIALCTL_'],
+  anatomia: ['ANATOMIA_', 'AGY_', 'GEMINI_', 'GOOGLE_', 'OPENAI_', 'CREDENTIALCTL_'],
+  pinax: ['PINAX_'],
+  'manju-hotlist': ['MANJU_HOTLIST_', 'HOTLIST_'],
+  'muweave-bundle': ['MUWEAVE_'],
+}
+
+/** Build a controlled environment with base system/proxy keys plus owner-isolated prefixes only. */
+export function buildSafeCliEnv(binary: string, sourceEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    PATH: sourceEnv.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+    HOME: sourceEnv.HOME ?? '/tmp',
+    LANG: 'C.UTF-8',
+    NO_COLOR: '1',
+  }
+  for (const key of BASE_CLI_ENV_KEYS) {
+    const value = sourceEnv[key]
+    if (typeof value === 'string' && value.length > 0) env[key] = value
+  }
+  const ownerBin = path.basename(binary).replace(/\.exe$/i, '')
+  const prefixes = OWNER_CLI_ENV_PREFIXES[ownerBin]
+  if (prefixes) {
+    for (const [key, value] of Object.entries(sourceEnv)) {
+      if (typeof value !== 'string' || value.length === 0) continue
+      if (prefixes.some((prefix) => key.startsWith(prefix))) env[key] = value
+    }
+  }
+  return env
+}
+
+/** Redact credential-shaped tokens and keys from CLI stderr while preserving diagnostic text. */
+export function redactCliStderr(stderr: string): string {
+  return stderr
+    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[REDACTED_KEY]')
+    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1[REDACTED]')
+    .replace(/\b(sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{8,})\b/g, '[REDACTED]')
+    .replace(/\b(gh[pousr]_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{10,})\b/g, '[REDACTED]')
+    .replace(/([?&](?:api_?key|key|token|access_token|secret)=)[^&\s"'<>]+/gi, '$1[REDACTED]')
+}
+
+function killProcessGroup(child: ChildProcess): void {
+  if (child.pid && process.platform !== 'win32') {
+    try {
+      process.kill(-child.pid, 'SIGKILL')
+      return
+    } catch {
+      // Fall back to direct child kill if process group already exited.
+    }
+  }
+  try {
+    child.kill('SIGKILL')
+  } catch {
+    // Already terminated.
+  }
+}
 
 export interface CliExecResult {
   exitCode: number
@@ -53,48 +137,105 @@ export class BundleValidationError extends Error {
 export type CliRunner = (
   binary: string,
   args: readonly string[],
-  options: { cwd: string; timeoutMs?: number },
+  options: { cwd: string; timeoutMs?: number; stdin?: string },
 ) => Promise<CliExecResult>
 
-export const defaultCliRunner: CliRunner = async (binary, args, options) => {
-  try {
-    const { stdout, stderr } = await execFileAsync(binary, [...args], {
+export const defaultCliRunner: CliRunner = (binary, args, options) =>
+  new Promise<CliExecResult>((resolve) => {
+    const timeoutMs = options.timeoutMs ?? 15_000
+    const child = spawn(binary, [...args], {
       cwd: options.cwd,
-      timeout: options.timeoutMs ?? 15_000,
-      maxBuffer: 16 * 1024 * 1024,
-      env: {
-        PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-        HOME: process.env.HOME ?? '/tmp',
-        LANG: 'C.UTF-8',
-        NO_COLOR: '1',
-      },
+      env: buildSafeCliEnv(binary),
+      detached: process.platform !== 'win32',
+      stdio: ['pipe', 'pipe', 'pipe'],
     })
-    return { exitCode: 0, stdout: String(stdout), stderr: String(stderr) }
-  } catch (err: unknown) {
-    const e = err as {
-      code?: number | string
-      killed?: boolean
-      signal?: string | null
-      stdout?: string
-      stderr?: string
-      message?: string
+
+    const stdoutChunks: Buffer[] = []
+    const stderrChunks: Buffer[] = []
+    let stdoutBytes = 0
+    let stderrBytes = 0
+    let timedOut = false
+    let overflowed = false
+    let settled = false
+
+    const finish = (res: CliExecResult): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(res)
     }
-    // Any termination by signal (timeout, OOM kill, SIGTERM) means the outcome is unknown: report 124/timedOut.
-    if (typeof e.signal === 'string' && e.signal.length > 0) {
-      return {
-        exitCode: 124,
-        stdout: typeof e.stdout === 'string' ? e.stdout : '',
-        stderr: typeof e.stderr === 'string' && e.stderr ? e.stderr : 'command timed out',
-        timedOut: true,
+
+    const timer = setTimeout(() => {
+      timedOut = true
+      killProcessGroup(child)
+    }, timeoutMs)
+    timer.unref?.()
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdoutBytes += chunk.byteLength
+      if (stdoutBytes > CLI_MAX_BUFFER_BYTES) {
+        overflowed = true
+        killProcessGroup(child)
+        return
       }
+      stdoutChunks.push(chunk)
+    })
+
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderrBytes += chunk.byteLength
+      if (stderrBytes > CLI_MAX_BUFFER_BYTES) {
+        overflowed = true
+        killProcessGroup(child)
+        return
+      }
+      stderrChunks.push(chunk)
+    })
+
+    child.stdin.on('error', () => {
+      // Child may exit before consuming stdin.
+    })
+    if (options.stdin !== undefined) {
+      child.stdin.end(options.stdin, 'utf8')
+    } else {
+      child.stdin.end()
     }
-    return {
-      exitCode: typeof e.code === 'number' ? e.code : 1,
-      stdout: typeof e.stdout === 'string' ? e.stdout : '',
-      stderr: typeof e.stderr === 'string' ? e.stderr : (e.message ?? 'exec failed'),
-    }
-  }
-}
+
+    child.on('error', (err) => {
+      finish({
+        exitCode: 1,
+        stdout: '',
+        stderr: redactCliStderr(err.message || 'exec failed'),
+      })
+    })
+
+    child.on('close', (code, signal) => {
+      const stdout = Buffer.concat(stdoutChunks).toString('utf8')
+      const stderr = redactCliStderr(Buffer.concat(stderrChunks).toString('utf8'))
+      if (overflowed) {
+        finish({
+          exitCode: 1,
+          stdout,
+          stderr: stderr || 'command output exceeded buffer limit',
+        })
+        return
+      }
+      // Any termination by signal (timeout, OOM kill, SIGTERM) means the outcome is unknown: report 124/timedOut.
+      if (timedOut || (typeof signal === 'string' && signal.length > 0)) {
+        finish({
+          exitCode: 124,
+          stdout,
+          stderr: stderr || 'command timed out',
+          timedOut: true,
+        })
+        return
+      }
+      finish({
+        exitCode: typeof code === 'number' ? code : 1,
+        stdout,
+        stderr,
+      })
+    })
+  })
 
 export function sha256Hex(input: string | Uint8Array): string {
   return createHash('sha256').update(input).digest('hex')
@@ -162,7 +303,11 @@ export function casBlobPath(muweaveDir: string, blobDigest: string): string {
 }
 
 export const CAS_MAX_BYTES = 64 * 1024 * 1024
-export const CAS_MIME_TYPES: ReadonlySet<string> = new Set(SHOT_MEDIA_MIME_TYPES)
+export const CAS_MIME_TYPES: ReadonlySet<string> = new Set([
+  ...SHOT_MEDIA_MIME_TYPES,
+  'application/json',
+  'text/markdown',
+])
 
 export async function putCasBlob(
   workspaceDir: string,

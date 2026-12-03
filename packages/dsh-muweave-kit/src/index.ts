@@ -24,69 +24,46 @@ export interface KitRuntimeSkillDef {
 export const MUWEAVE_RUNTIME_SKILLS: readonly KitRuntimeSkillDef[] = [
   {
     name: 'muweave-drama-router',
-    description: 'Select the narrowest AI drama/script production stage, context pack, and owner CLI contract.',
-    whenToUse: 'Use when planning or executing short-drama, manga-drama, screenplay, or storyboard workflows.',
+    description: 'Route MuWeave creative jobs across all 10 capabilities with approval gates and bundle sync.',
+    whenToUse: 'Use when planning or invoking any MuWeave inspiration, script, visual, storyboard, or sound workflow.',
     source: 'runtime',
     content: [
-      '# MuWeave Drama Router (DSH Runtime)',
+      '# MuWeave Creator Router (10/10 Capabilities)',
       '',
-      '1. Canonical truth stays in `cli/eikona` (visuals), `cli/auctra` (screenplay), and `agent/scaena` (storyboard & assets).',
-      '2. `.muweave/` is a CLI-authored materialized bundle (`muweave-bundle sync`). Never hand-edit `.muweave/*.json`, `.eikona/**`, `.auctra/**`, or `.scaena/**`.',
-      '3. Check workspace markers (`muweave-bundle doctor --json`) before invoking owner CLIs.',
-      '4. For paid generation use only `muweave_capability_catalog` -> `muweave_capability_estimate` -> `muweave_job_request` -> `muweave_job_status`. The job waits for the user to approve in the 生成台 UI; never run owner generate commands (`eikona generate`, `sonora ... generate`) through bash and never claim a job was approved.',
+      '1. `.muweave/` is materialized via `muweave-bundle sync`; canonical truth stays in owner CLIs. Check markers via `muweave-bundle doctor --json` before owner probes.',
+      '2. Always use `muweave_capability_catalog` (pass `capabilityId` for full input enums/defaults) -> `muweave_capability_estimate` -> `muweave_job_request` -> `muweave_job_status`. Approval happens only in the 生成台 UI; never run owner generate commands via bash.',
+      '3. Capabilities by stage:',
+      '   - Inspiration (free/analysis): `pinax.inbox.capture`, `manju-hotlist.research.query`, `anatomia.reference.analyze` (`storyboard-spec|script-beat|asset-bible|av-timeline`, engine `agy|model|deterministic`).',
+      '   - Script: `auctra.text.generate` (sidecar candidate, `agy|acp|deterministic`; never overwrites canon).',
+      '   - Visual: `eikona.image.generate` (check `muweave_validate_eikona_spec` for Sunburst pixel `WxH` + `high` quality).',
+      '   - Storyboard: `scaena.shot.draw` (local free workflow graph state machine), `scaena.shot.video` (model/duration/ratio/taskMode with cost cap & download verification).',
+      '   - Sound: `sonora.sfx.generate` (requires `target`), `sonora.voice.tts` (1 slot, fixture/live), `sonora.music.generate` (prompt/provider/durationSec, supports cancel).',
     ].join('\n'),
   },
   {
-    name: 'muweave-eikona-visual',
-    description: 'Generate, inspect, and hand off Eikona character/scene visual elements using Sunburst pixel rules.',
-    whenToUse: 'Use when generating character turnarounds, scene references, or inspecting Eikona review packets.',
+    name: 'muweave-script-and-storyboard',
+    description: 'Inspect and coordinate Auctra scenes, Scaena storyboards, and Eikona handoffs safely.',
+    whenToUse: 'Use when editing Auctra scene cards, checking Scaena 4-axis asset readiness, or syncing visual handoffs.',
     source: 'runtime',
     content: [
-      '# MuWeave Eikona Visual Skill',
+      '# Script, Visual & Storyboard Coordination',
       '',
-      '- Default live paid model: `openai/gpt-image-2.5-sunburst` on channel `noemi`.',
-      '- Always pass `--quality high` and pixel `--size WxH` (e.g. `1152x2048 --aspect 9:16`). Never pass `--size 2k` or bare model names.',
-      '- To generate images, estimate with `muweave_capability_estimate` (`eikona.image.generate`) then `muweave_job_request`; tell the user "等待用户在生成台批准". Do not call `eikona generate` from bash.',
-      '- After `eikona review packet` or `eikona assets handoff`, run `muweave-bundle sync --json` to refresh `.muweave/`.',
-    ].join('\n'),
-  },
-  {
-    name: 'muweave-script-scene',
-    description: 'Author and refine Auctra screenplay Scene Cards, beats, and candidate diffs without overwriting canon.',
-    whenToUse: 'Use when drafting or revising screenplay scenes, 3-second hooks, or dramatic turns.',
-    source: 'runtime',
-    content: [
-      '# MuWeave Script Scene Skill',
-      '',
-      '- Verify `.auctra/` exists before running `auctra screenplay room` commands.',
-      '- All AI revisions remain candidates/drafts with `expectedRevision` and `idempotencyKey` until human review acceptance.',
-    ].join('\n'),
-  },
-  {
-    name: 'muweave-storyboard-breakdown',
-    description: 'Inspect Scaena summary storyboards, 4-axis asset readiness, and edit timeline alignment.',
-    whenToUse: 'Use when checking shot lists, character/location readiness axes, or episode duration budgets.',
-    source: 'runtime',
-    content: [
-      '# MuWeave Storyboard Breakdown Skill',
-      '',
-      '- Verify `.scaena/project.json` exists before running `scaena` commands so empty directories are never initialized.',
-      '- Use `scaena storyboard table show <ref> --view summary --json --no-remote` and `--sort=ref_asc` on `asset list`.',
+      '- Verify `.auctra/` before `auctra screenplay room` commands; keep AI drafts as candidates with `expectedRevision` + `idempotencyKey`.',
+      '- Verify `.scaena/project.json` before `scaena` commands; use `scaena storyboard table show <ref> --view summary --json --no-remote` and `--sort=ref_asc` on `asset list`.',
+      '- After `eikona review packet` or `eikona assets handoff`, run `muweave_sync_bundle` to refresh `.muweave/`.',
     ].join('\n'),
   },
   {
     name: 'muweave-schedule-plan',
     description: 'Plan publishing dates for scenes, drafts, and shots on the MuWeave schedule board.',
-    whenToUse: 'Use when the user asks what to publish when, or wants a week/month of slots filled or re-balanced.',
+    whenToUse: 'Use when scheduling or rebalancing publishing slots for .muweave/ references.',
     source: 'runtime',
     content: [
-      '# MuWeave Schedule Plan Skill',
+      '# MuWeave Schedule Plan',
       '',
-      '- The board is local planning data (`~/.dsh/plugin-data/muweave-dsh/schedule.v1.json`), not domain truth: `.muweave/` still owns the elements.',
-      '- Read first: `muweave_schedule_list`. Then write with `muweave_schedule_plan` (`ref`, `date` as `YYYY-MM-DD`, optional `label`/`kind`/`note`).',
-      '- Scheduling spends nothing and is reversible, so it needs no UI approval — unlike paid generation, which only the user approves in 生成台.',
-      '- One reference holds exactly one date: re-planning moves it. `muweave_schedule_clear` removes it.',
-      '- Prefer `scene:`/`shot:`/element ids already present in `.muweave/`; do not invent refs.',
+      '- Local planning data (`schedule.v1.json`), reversible and free (no UI approval needed).',
+      '- Read with `muweave_schedule_list`, write with `muweave_schedule_plan` (`ref`, `date` `YYYY-MM-DD`), remove with `muweave_schedule_clear`.',
+      '- Use existing `scene:`/`shot:`/element refs from `.muweave/`; one ref holds one date.',
     ].join('\n'),
   },
 ]
@@ -224,13 +201,46 @@ export function apply(ctx: DshHostContextLike, config: MuweaveKitConfig = {}): v
     const jsonOut = (v: unknown) => JSON.stringify(v)
 
     reg('muweave_capability_catalog', {
-      description: 'List creator capabilities (available and unavailable with reasons) and whether paid generation is enabled on this host.' + NO_BASH,
-      parameters: { type: 'object', properties: {}, additionalProperties: false },
+      description: 'List creator capabilities (compact list) or inspect full input schema/enums/defaults for one capabilityId, plus whether paid generation is enabled.' + NO_BASH,
+      parameters: {
+        type: 'object',
+        properties: {
+          capabilityId: {
+            type: 'string',
+            description: 'Optional capabilityId (e.g. scaena.shot.video) to return full input schema, required flags, enum options, and defaults.',
+          },
+        },
+        additionalProperties: false,
+      },
       output: { schema: { type: 'object' }, render: jsonOut },
-    }, async () => {
+    }, async (args: { capabilityId?: string } = {}) => {
       const res = await service.handleRpcAction('capability.catalog', {})
       if (!res.ok) return fail(res as never)
       const d = res.data as { paidEnabled: boolean; capabilities: Array<Record<string, any>> }
+      if (typeof args?.capabilityId === 'string' && args.capabilityId.trim()) {
+        const wanted = args.capabilityId.trim()
+        const hit = d.capabilities.find((c) => c.capabilityId === wanted)
+        if (!hit) return { ok: false, code: 'CAPABILITY_UNAVAILABLE', message: `Unknown capability: ${wanted}` }
+        return {
+          ok: true,
+          paidEnabled: d.paidEnabled,
+          capability: {
+            capabilityId: hit.capabilityId,
+            owner: hit.owner,
+            kind: hit.kind,
+            stage: hit.stage,
+            title: hit.title,
+            summary: hit.summary,
+            costClass: hit.costClass,
+            costUnit: hit.costUnit,
+            available: hit.available,
+            ...(hit.unavailableReason ? { unavailableReason: hit.unavailableReason } : {}),
+            defaultSlots: hit.defaultSlots,
+            maxSlots: hit.maxSlots,
+            inputs: hit.inputs ?? [],
+          },
+        }
+      }
       const pick = (c: Record<string, any>) => ({ capabilityId: c.capabilityId, title: c.title, stage: c.stage, costClass: c.costClass, defaultSlots: c.defaultSlots, inputs: (c.inputs ?? []).map((i: any) => i.name), ...(c.unavailableReason ? { reason: c.unavailableReason } : {}) })
       return {
         ok: true,

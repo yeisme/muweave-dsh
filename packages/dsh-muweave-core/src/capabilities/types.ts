@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import type { CliExecResult, CliRunner } from '@yeisme/muweave-bundle'
+import { redactCliStderr, stripHostPaths, type CliExecResult, type CliRunner } from '@yeisme/muweave-bundle'
 import type {
   CapabilityDescriptorV1,
   CapabilityCostClass,
@@ -34,7 +34,14 @@ export interface AdapterEstimate {
   planLines: string[]
 }
 
-export type EstimateOutcome = { ok: true; value: AdapterEstimate } | { ok: false; errorCode: 'ESTIMATE_FAILED' | 'CAPABILITY_UNAVAILABLE' }
+export type EstimateOutcome =
+  | { ok: true; value: AdapterEstimate }
+  | {
+      ok: false
+      errorCode: 'ESTIMATE_FAILED' | 'CAPABILITY_UNAVAILABLE'
+      ownerErrorCode?: string
+      diagnostic?: string
+    }
 
 export interface SubmitRequest {
   jobId: string
@@ -49,6 +56,8 @@ export interface SubmitOutcome {
   outcome: 'submitted' | 'ambiguous' | 'failed'
   /** Owner run/job id; for ambiguous submits only a deterministic hint the owner can be asked about. */
   ownerJobRef?: string
+  ownerErrorCode?: string
+  diagnostic?: string
 }
 
 export interface SlotUpdate {
@@ -61,12 +70,15 @@ export interface SlotUpdate {
   bytes?: Uint8Array
   sha256?: string
   errorCode?: string
+  ownerErrorCode?: string
 }
 
 export interface PollOutcome {
   state: 'running' | 'done' | 'failed' | 'unknown'
   slots: SlotUpdate[]
   actualCost?: CostAmountV1
+  ownerErrorCode?: string
+  diagnostic?: string
 }
 
 export interface ReviewTarget {
@@ -82,25 +94,124 @@ export interface CapabilityAdapter {
   blockedReason?: string
   estimate(ctx: AdapterContext, input: CapabilityInput, slots: number): Promise<EstimateOutcome>
   submit(ctx: AdapterContext, req: SubmitRequest): Promise<SubmitOutcome>
-  poll(ctx: AdapterContext, ownerJobRef: string, slotCount: number): Promise<PollOutcome>
+  poll(ctx: AdapterContext, ownerJobRef: string, slotCount: number, jobId?: string): Promise<PollOutcome>
   cancel?(ctx: AdapterContext, ownerJobRef: string): Promise<boolean>
   review?(ctx: AdapterContext, target: ReviewTarget): Promise<boolean>
 }
 
-export function sha256Hex(value: string): string {
+export function sha256Hex(value: string | Uint8Array): string {
   return createHash('sha256').update(value).digest('hex')
 }
 
-/** Parse the first JSON object in owner output; owners may print a banner before the envelope. */
+export function sha256OfBytes(bytes: Uint8Array): string {
+  return `sha256:${createHash('sha256').update(bytes).digest('hex')}`
+}
+
+export function normalizeSha256(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  const s = raw.trim()
+  if (/^sha256:[a-f0-9]{64}$/i.test(s)) return s.toLowerCase()
+  if (/^[a-f0-9]{64}$/i.test(s)) return `sha256:${s.toLowerCase()}`
+  return undefined
+}
+
+const ENVELOPE_HINT_KEYS = ['data', 'status', 'error', 'job_id', 'jobId', 'run_id', 'task_id', 'ok', 'job', 'command', 'spec_version'] as const
+
+/**
+ * Extract balanced JSON objects from owner stdout, tolerating leading banners, non-JSON braces,
+ * and trailing log lines after the JSON payload.
+ */
 export function parseOwnerJson(stdout: string): Record<string, unknown> | undefined {
-  const start = stdout.indexOf('{')
-  if (start < 0) return undefined
-  try {
-    const parsed = JSON.parse(stdout.slice(start)) as unknown
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined
-  } catch {
-    return undefined
+  const candidates: Record<string, unknown>[] = []
+  let i = 0
+  while (i < stdout.length) {
+    const start = stdout.indexOf('{', i)
+    if (start < 0) break
+    let depth = 0
+    let inString = false
+    let escaped = false
+    let end = -1
+    for (let j = start; j < stdout.length; j += 1) {
+      const ch = stdout[j]
+      if (inString) {
+        if (escaped) {
+          escaped = false
+        } else if (ch === '\\') {
+          escaped = true
+        } else if (ch === '"') {
+          inString = false
+        }
+        continue
+      }
+      if (ch === '"') {
+        inString = true
+      } else if (ch === '{') {
+        depth += 1
+      } else if (ch === '}') {
+        depth -= 1
+        if (depth === 0) {
+          end = j
+          break
+        }
+      }
+    }
+    if (end < 0) {
+      i = start + 1
+      continue
+    }
+    try {
+      const parsed = JSON.parse(stdout.slice(start, end + 1)) as unknown
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+        candidates.push(parsed as Record<string, unknown>)
+        i = end + 1
+        continue
+      }
+    } catch {
+      // Not valid JSON from this brace; continue scanning after start so nested valid objects are still found.
+    }
+    i = start + 1
   }
+  if (!candidates.length) return undefined
+  for (let idx = candidates.length - 1; idx >= 0; idx -= 1) {
+    const obj = candidates[idx]!
+    if (ENVELOPE_HINT_KEYS.some((k) => k in obj)) return obj
+  }
+  return candidates[candidates.length - 1]
+}
+
+const OWNER_CODE_RE = /^[A-Za-z0-9_.:/-]{1,80}$/
+
+/** Extract a safe, bounded owner error code from stdout/stderr JSON envelopes when present. */
+export function extractOwnerErrorCode(res: Pick<CliExecResult, 'exitCode' | 'stdout' | 'stderr'>): string | undefined {
+  for (const text of [res.stdout, res.stderr]) {
+    if (!text) continue
+    const env = parseOwnerJson(text)
+    if (!env) continue
+    const errObj = typeof env.error === 'object' && env.error !== null && !Array.isArray(env.error)
+      ? (env.error as Record<string, unknown>)
+      : undefined
+    const candidates = [
+      errObj?.code,
+      errObj?.error_code,
+      env.error_code,
+      res.exitCode !== 0 || env.status === 'error' || env.status === 'failed' ? env.code : undefined,
+    ]
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string' && OWNER_CODE_RE.test(candidate.trim())) {
+        return candidate.trim()
+      }
+    }
+  }
+  return undefined
+}
+
+/** Produce a compact, credential-redacted, host-path-free single-line diagnostic from owner stderr/stdout. */
+export function sanitizeDiagnostic(raw: string): string | undefined {
+  const cleaned = redactCliStderr(raw).replace(/\s+/g, ' ').trim()
+  if (!cleaned) return undefined
+  const stripped = stripHostPaths({ msg: cleaned }).msg
+  const text = typeof stripped === 'string' ? stripped.trim() : cleaned
+  return text ? text.slice(0, 200) : undefined
 }
 
 /** Owner envelopes wrap their payload under `data`; fall back to the object itself. */
@@ -128,6 +239,10 @@ export function deepFind<T>(root: unknown, keys: readonly string[], accept: (v: 
 export const isFiniteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
 export const isNonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0
 
+export function freeCost(): CostAmountV1 {
+  return { unit: 'none' }
+}
+
 export function usd(amount?: number): CostAmountV1 {
   return amount === undefined ? { unit: 'usd' } : { unit: 'usd', amount }
 }
@@ -137,7 +252,34 @@ export function ceilingFor(amount: number | undefined): CostAmountV1 {
   return amount === undefined ? { unit: 'usd' } : { unit: 'usd', amount: Math.ceil(amount * 100) / 100 }
 }
 
+/** Safe identifier allowlist for CLI option values (provider, model, target, slot, etc.): never starts with '-'. */
+export const SAFE_IDENTIFIER_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,119}$/
+
+export function isSafeIdentifier(value: string): boolean {
+  return SAFE_IDENTIFIER_RE.test(value)
+}
+
+/** Rejects leading '-' flag injection and control characters in free-form option values. */
+export function isSafeCliValue(value: string, maxLen = 240): boolean {
+  return value.length > 0 && value.length <= maxLen && !value.startsWith('-') && !/[\x00-\x1f\x7f]/.test(value)
+}
+
 export const MAX_OUTPUT_BYTES = 64 * 1024 * 1024
+
+/** Managed parent directory for all adapter output files, cleaned by JobEngine.startupCleanup(). */
+export function ownerOutputRoot(ctx: AdapterContext): string {
+  return path.join(path.dirname(ctx.tmpDir), 'owner-out')
+}
+
+export function sanitizeDirKey(dirKey: string): string {
+  const safe = dirKey.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '_')
+  return safe || 'job'
+}
+
+/** Managed per-job output directory under `owner-out/<dirKey>/`. */
+export function ownerOutputDir(ctx: AdapterContext, dirKey: string): string {
+  return path.join(ownerOutputRoot(ctx), sanitizeDirKey(dirKey))
+}
 
 /**
  * Title built only from the capability title, anchor refs and a time; never from prompt/text fields,

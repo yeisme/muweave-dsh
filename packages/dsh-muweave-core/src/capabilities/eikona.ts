@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { lstat, readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
 import { isSha256Digest } from '@yeisme/muweave-bundle'
@@ -6,11 +5,16 @@ import {
   MAX_OUTPUT_BYTES,
   ceilingFor,
   deepFind,
+  extractOwnerErrorCode,
+  freeCost,
   inputText,
   isFiniteNumber,
   isNonEmptyString,
+  ownerOutputDir,
   parseOwnerJson,
+  sanitizeDiagnostic,
   sha256Hex,
+  sha256OfBytes,
   unwrapData,
   usd,
   wasTimeout,
@@ -27,15 +31,14 @@ import {
  * `eikona feedback accept --help` (no provider was called):
  *   estimate: eikona generate --input <file> --count N [--aspect A] [--model M] --dry-run --json
  *   submit:   eikona generate --input <file> --count N --max-cost-usd C --approval-cost-usd C --approve-cost
- *             --background --run-id <derived from idempotency key> --json   (+ --allow-unknown-cost)
- *   poll:     eikona status <run> --json  → data.status, data.artifacts[{artifact_id,sha256,mime_type,path}], data.cost
- *   cancel:   eikona cancel <run> --json
- *   review:   eikona feedback accept|reject <run> --artifact <id> --reason composition --json
- * eikona has no dedicated idempotency flag; `--run-id` (evidence id for a new run) is derived from the key.
+ *             --background --run-id <derived from idempotency key> --output-dir <owner-out>/<run-id> --json
+ *   poll:     eikona status --json -- <run>
+ *   cancel:   eikona cancel --json -- <run>
+ *   review:   eikona feedback accept|reject --artifact <id> --reason composition --json -- <run>
  */
 
 const ASPECTS = ['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9']
-const MODEL_RE = /^[A-Za-z0-9._:/-]{1,80}$/
+const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/
 const DONE = new Set(['succeeded', 'completed', 'complete', 'done', 'ok', 'ready', 'waiting_review'])
 const FAILED = new Set(['failed', 'error', 'cancelled', 'canceled', 'rejected', 'timeout'])
 
@@ -43,13 +46,19 @@ export function eikonaRunId(idempotencyKey: string): string {
   return `dsh-${sha256Hex(idempotencyKey).slice(0, 16)}`
 }
 
-function generateArgs(file: string, input: CapabilityInput, slots: number): string[] {
+function validateAndBuildArgs(file: string, input: CapabilityInput, slots: number): { ok: true; args: string[] } | { ok: false; error: string } {
   const args = ['generate', '--input', file, '--count', String(slots)]
   const aspect = inputText(input, 'aspect')
-  if (ASPECTS.includes(aspect)) args.push('--aspect', aspect)
+  if (aspect) {
+    if (!ASPECTS.includes(aspect)) return { ok: false, error: 'Unsupported aspect ratio' }
+    args.push('--aspect', aspect)
+  }
   const model = inputText(input, 'model')
-  if (MODEL_RE.test(model)) args.push('--model', model)
-  return args
+  if (model) {
+    if (!MODEL_RE.test(model)) return { ok: false, error: 'Invalid model identifier' }
+    args.push('--model', model)
+  }
+  return { ok: true, args }
 }
 
 const COST_KEYS = ['estimated_usd', 'estimated_cost_usd', 'estimate_usd', 'cost_usd', 'total_usd'] as const
@@ -59,7 +68,7 @@ const COST_KEYS = ['estimated_usd', 'estimated_cost_usd', 'estimate_usd', 'cost_
  * host never reads Eikona's own evidence root (`.eikona/**`). One directory per run id.
  */
 export function eikonaOutputDir(ctx: AdapterContext, runId: string): string {
-  return path.join(path.dirname(ctx.tmpDir), 'owner-out', runId)
+  return ownerOutputDir(ctx, runId)
 }
 
 /** Bytes come only from the run's output dir, matched to the owner-reported sha256 (or file name). */
@@ -68,24 +77,33 @@ async function readArtifact(update: SlotUpdate, filePath: unknown, outDir: strin
   try {
     names = (await readdir(outDir)).sort()
   } catch {
-    return { ...update, status: 'failed', errorCode: 'OWNER_STATUS_UNKNOWN' }
+    return { ...update, status: 'failed', errorCode: 'OWNER_STATUS_UNKNOWN', ownerErrorCode: 'OUTPUT_MISSING' }
   }
   const reportedName = isNonEmptyString(filePath) ? path.basename(filePath) : undefined
   const candidates = reportedName && names.includes(reportedName) ? [reportedName] : update.sha256 ? names : []
+  let sawShaMismatch = false
   for (const name of candidates) {
     try {
       const full = path.join(outDir, name)
       const st = await lstat(full)
-      if (!st.isFile() || st.size > MAX_OUTPUT_BYTES) continue
+      if (!st.isFile() || st.size <= 0 || st.size > MAX_OUTPUT_BYTES) continue
       const bytes = await readFile(full)
-      const digest = `sha256:${createHash('sha256').update(bytes).digest('hex')}`
-      if (update.sha256 && update.sha256 !== digest) continue
+      const digest = sha256OfBytes(bytes)
+      if (update.sha256 && update.sha256 !== digest) {
+        sawShaMismatch = true
+        continue
+      }
       return { ...update, sha256: digest, bytes }
     } catch {
       continue
     }
   }
-  return { ...update, status: 'failed', errorCode: 'OWNER_STATUS_UNKNOWN' }
+  return {
+    ...update,
+    status: 'failed',
+    errorCode: 'OWNER_STATUS_UNKNOWN',
+    ownerErrorCode: sawShaMismatch ? 'SHA256_MISMATCH' : 'OUTPUT_MISSING',
+  }
 }
 
 export const eikonaImageGenerate: CapabilityAdapter = {
@@ -108,19 +126,32 @@ export const eikonaImageGenerate: CapabilityAdapter = {
     ],
   },
   async estimate(ctx, input, slots) {
-    if (!inputText(input, 'prompt')) return { ok: false, errorCode: 'ESTIMATE_FAILED' }
-    const res = await withRequestFile(ctx, inputText(input, 'prompt'), (file) =>
-      ctx.runner('eikona', [...generateArgs(file, input, slots), '--dry-run', '--json'], { cwd: ctx.cwd, timeoutMs: 30_000 }),
-    )
+    const prompt = inputText(input, 'prompt')
+    if (!prompt) return { ok: false, errorCode: 'ESTIMATE_FAILED', ownerErrorCode: 'INVALID_INPUT' }
+    const built = validateAndBuildArgs('__placeholder__', input, slots)
+    if (!built.ok) return { ok: false, errorCode: 'ESTIMATE_FAILED', ownerErrorCode: 'INVALID_INPUT', diagnostic: built.error }
+    const res = await withRequestFile(ctx, prompt, (file) => {
+      const runArgs = validateAndBuildArgs(file, input, slots)
+      if (!runArgs.ok) throw new Error(runArgs.error)
+      return ctx.runner('eikona', [...runArgs.args, '--dry-run', '--json'], { cwd: ctx.cwd, timeoutMs: 30_000 })
+    })
     const env = res.exitCode === 0 ? parseOwnerJson(res.stdout) : undefined
-    if (!env) return { ok: false, errorCode: 'ESTIMATE_FAILED' }
+    if (!env) {
+      return {
+        ok: false,
+        errorCode: 'ESTIMATE_FAILED',
+        ownerErrorCode: extractOwnerErrorCode(res),
+        diagnostic: sanitizeDiagnostic(res.stderr),
+      }
+    }
     const amount = deepFind(unwrapData(env), COST_KEYS, isFiniteNumber)
+    const isFree = amount === 0
     return {
       ok: true,
       value: {
-        costClass: amount === undefined ? 'unknown' : 'paid',
-        estimate: usd(amount),
-        suggestedCeiling: ceilingFor(amount),
+        costClass: isFree ? 'free' : amount === undefined ? 'unknown' : 'paid',
+        estimate: isFree ? freeCost() : usd(amount),
+        suggestedCeiling: isFree ? freeCost() : ceilingFor(amount),
         slots,
         planLines: [`${slots} × 图片候选${inputText(input, 'aspect') ? ` ${inputText(input, 'aspect')}` : ''}`],
       },
@@ -128,13 +159,17 @@ export const eikonaImageGenerate: CapabilityAdapter = {
   },
   async submit(ctx, req) {
     const runId = eikonaRunId(req.idempotencyKey)
-    const cap = req.ceiling.amount
-    if (cap === undefined) return { outcome: 'failed' }
-    const res = await withRequestFile(ctx, inputText(req.input, 'prompt'), (file) =>
-      ctx.runner(
+    const cap = req.ceiling.unit === 'none' ? (req.ceiling.amount ?? 0) : req.ceiling.amount
+    if (cap === undefined) return { outcome: 'failed', ownerErrorCode: 'MISSING_CEILING' }
+    const check = validateAndBuildArgs('__placeholder__', req.input, req.slots)
+    if (!check.ok) return { outcome: 'failed', ownerErrorCode: 'INVALID_INPUT', diagnostic: check.error }
+    const res = await withRequestFile(ctx, inputText(req.input, 'prompt'), (file) => {
+      const runArgs = validateAndBuildArgs(file, req.input, req.slots)
+      if (!runArgs.ok) throw new Error(runArgs.error)
+      return ctx.runner(
         'eikona',
         [
-          ...generateArgs(file, req.input, req.slots),
+          ...runArgs.args,
           '--max-cost-usd', String(cap),
           '--approval-cost-usd', String(cap),
           '--approve-cost',
@@ -145,24 +180,31 @@ export const eikonaImageGenerate: CapabilityAdapter = {
           '--json',
         ],
         { cwd: ctx.cwd, timeoutMs: 60_000 },
-      ),
-    )
+      )
+    })
     // Any non-zero exit after the submit call is ambiguous: `--background` may already have queued the
     // run under the derived run id, and a status check is cheap. Reconcile decides.
-    if (wasTimeout(res) || res.exitCode !== 0) return { outcome: 'ambiguous', ownerJobRef: runId }
+    if (wasTimeout(res) || res.exitCode !== 0) {
+      return {
+        outcome: 'ambiguous',
+        ownerJobRef: runId,
+        ownerErrorCode: extractOwnerErrorCode(res),
+        diagnostic: sanitizeDiagnostic(res.stderr),
+      }
+    }
     const env = parseOwnerJson(res.stdout)
     const reported = env ? deepFind(unwrapData(env), ['run_id'], isNonEmptyString) : undefined
     return { outcome: 'submitted', ownerJobRef: reported ?? runId }
   },
   async poll(ctx, ownerJobRef, slotCount): Promise<PollOutcome> {
-    const res = await ctx.runner('eikona', ['status', ownerJobRef, '--json'], { cwd: ctx.cwd, timeoutMs: 20_000 })
+    const res = await ctx.runner('eikona', ['status', '--json', '--', ownerJobRef], { cwd: ctx.cwd, timeoutMs: 20_000 })
     const env = res.exitCode === 0 ? parseOwnerJson(res.stdout) : undefined
-    if (!env) return { state: 'unknown', slots: [] }
+    if (!env) return { state: 'unknown', slots: [], ownerErrorCode: extractOwnerErrorCode(res) }
     const data = unwrapData(env)
     const status = String(data.status ?? '').toLowerCase()
     const cost = typeof data.cost === 'object' && data.cost !== null ? (data.cost as Record<string, unknown>) : {}
     const actual = isFiniteNumber(cost.actual_usd) ? usd(cost.actual_usd) : undefined
-    if (FAILED.has(status)) return { state: 'failed', slots: [], ...(actual ? { actualCost: actual } : {}) }
+    if (FAILED.has(status)) return { state: 'failed', slots: [], ownerErrorCode: extractOwnerErrorCode(res), ...(actual ? { actualCost: actual } : {}) }
     if (!DONE.has(status)) return { state: 'running', slots: [] }
     const artifacts = Array.isArray(data.artifacts) ? data.artifacts : []
     const slots: SlotUpdate[] = []
@@ -191,14 +233,14 @@ export const eikonaImageGenerate: CapabilityAdapter = {
     return { state: 'done', slots, ...(actual ? { actualCost: actual } : {}) }
   },
   async cancel(ctx, ownerJobRef) {
-    const res = await ctx.runner('eikona', ['cancel', ownerJobRef, '--json'], { cwd: ctx.cwd, timeoutMs: 20_000 })
+    const res = await ctx.runner('eikona', ['cancel', '--json', '--', ownerJobRef], { cwd: ctx.cwd, timeoutMs: 20_000 })
     return res.exitCode === 0
   },
   async review(ctx, target) {
     if (!target.slotOwnerRef) return false
     const res = await ctx.runner(
       'eikona',
-      ['feedback', target.decision, target.ownerJobRef, '--artifact', target.slotOwnerRef, '--reason', 'composition', '--json'],
+      ['feedback', target.decision, '--artifact', target.slotOwnerRef, '--reason', 'composition', '--json', '--', target.ownerJobRef],
       { cwd: ctx.cwd, timeoutMs: 20_000 },
     )
     return res.exitCode === 0

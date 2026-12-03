@@ -134,6 +134,7 @@ export interface JobSlotV1 {
   ownerRef?: string
   label?: string
   errorCode?: string
+  ownerErrorCode?: string
 }
 
 export type JobRequester = 'ui' | 'agent'
@@ -172,6 +173,7 @@ export interface JobRecordV1 {
   updatedAt: string
   approvedAt?: string
   errorCode?: string
+  ownerErrorCode?: string
   /** Next thing the human can do. */
   nextAction: 'approve' | 'wait' | 'review' | 'reconcile' | 'none'
 }

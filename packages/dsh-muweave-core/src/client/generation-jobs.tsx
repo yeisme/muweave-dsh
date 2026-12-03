@@ -127,14 +127,14 @@ export function ApprovalCard({
 }) {
   const unit = job.estimate.unit
   const unknown = job.estimate.amount === undefined && job.estimate.unit !== 'none'
-  const free = capability?.costClass === 'free'
+  const free = capability?.costClass === 'free' || unit === 'none'
   const [ceiling, setCeiling] = useState(job.estimate.amount === undefined ? '' : String(Number(job.estimate.amount.toFixed(4))))
   const [acceptUnknown, setAcceptUnknown] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
   const line = budget?.lines.find((l) => l.unit === unit)
   const ceilingNum = ceiling.trim() === '' ? undefined : Number(ceiling)
-  const ceilingBad = ceilingNum !== undefined && (!Number.isFinite(ceilingNum) || ceilingNum <= 0)
+  const ceilingBad = ceilingNum !== undefined && (!Number.isFinite(ceilingNum) || (job.estimate.amount === 0 ? ceilingNum < 0 : ceilingNum <= 0))
   const belowEstimate = ceilingNum !== undefined && !ceilingBad && job.estimate.amount !== undefined && ceilingNum < job.estimate.amount
   const needsCeiling = unit !== 'none' && ceilingNum === undefined
   const ceilingHint = ceilingBad || needsCeiling ? tr(t, 'genCeilingNeeded') : belowEstimate ? tr(t, 'genCeilingBelowHint', { estimate: fmtCost(t, job.estimate) ?? '' }) : undefined

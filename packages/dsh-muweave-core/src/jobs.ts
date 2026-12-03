@@ -1,9 +1,10 @@
 import { existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { addShotMediaLink, putCasBlob } from '@yeisme/muweave-bundle'
+import { addShotMediaLink, defaultCliRunner, putCasBlob } from '@yeisme/muweave-bundle'
+import { probeMediaBeforeCas, type FfprobeInspector } from './capabilities/media-probe'
 import type { CapabilityRegistry } from './capabilities/registry'
-import type { AdapterContext, CapabilityInput, PollOutcome } from './capabilities/types'
+import { sanitizeDirKey, sha256OfBytes, type AdapterContext, type CapabilityInput, type PollOutcome } from './capabilities/types'
 import {
   JOB_ERROR_CODES,
   jobIsActive,
@@ -62,6 +63,8 @@ export interface JobEngineDeps {
   /** Called after a slot review so the bundle picks up the new link, like other host writes. */
   afterReview(workspaceId: string): Promise<void>
   pollIntervalMs?: number
+  /** Optional audio/video ffprobe inspector override (defaults to system ffprobe when using defaultCliRunner). */
+  ffprobe?: FfprobeInspector
 }
 
 interface PendingInput {
@@ -108,7 +111,14 @@ export class JobEngine {
     const out = path.join(base, 'owner-out')
     const live = new Set<string>()
     for (const job of this.jobs.values()) {
-      if (job.ownerJobRef && job.status !== 'completed' && job.status !== 'cancelled' && job.status !== 'failed') live.add(job.ownerJobRef)
+      if (job.status !== 'completed' && job.status !== 'cancelled' && job.status !== 'failed') {
+        live.add(job.jobId)
+        live.add(sanitizeDirKey(job.jobId))
+        if (job.ownerJobRef) {
+          live.add(job.ownerJobRef)
+          live.add(sanitizeDirKey(job.ownerJobRef))
+        }
+      }
     }
     try {
       for (const name of readdirSync(out)) {
@@ -340,14 +350,21 @@ export class JobEngine {
       this.pending.delete(jobId)
       if (outcome.ownerJobRef) job.ownerJobRef = outcome.ownerJobRef
       if (outcome.outcome === 'submitted') {
+        delete job.errorCode
+        delete job.ownerErrorCode
         for (const slot of job.slots) slot.status = 'running'
         this.touch(job, 'running')
       } else if (outcome.outcome === 'ambiguous') {
         job.errorCode = 'OWNER_STATUS_UNKNOWN'
+        if (outcome.ownerErrorCode) job.ownerErrorCode = outcome.ownerErrorCode
         this.touch(job, 'reconcile_required')
       } else {
         job.errorCode = 'OWNER_SUBMIT_FAILED'
-        for (const slot of job.slots) slot.status = 'failed'
+        if (outcome.ownerErrorCode) job.ownerErrorCode = outcome.ownerErrorCode
+        for (const slot of job.slots) {
+          slot.status = 'failed'
+          if (outcome.ownerErrorCode) slot.ownerErrorCode = outcome.ownerErrorCode
+        }
         this.touch(job, 'failed')
       }
       await this.commit()
@@ -392,7 +409,7 @@ export class JobEngine {
 
   // ---------------------------------------------------------------- polling and reconcile
 
-  private async applyPoll(job: JobRecordV1, out: PollOutcome): Promise<void> {
+  private async applyPoll(job: JobRecordV1, out: PollOutcome, ctx: AdapterContext): Promise<void> {
     if (out.actualCost) job.actualCost = out.actualCost
     for (const update of out.slots) {
       const slot: JobSlotV1 | undefined = job.slots[update.index]
@@ -400,24 +417,52 @@ export class JobEngine {
       if (update.ownerRef) slot.ownerRef = update.ownerRef
       if (update.label) slot.label = update.label.slice(0, 40)
       slot.status = update.status
-      if (update.status === 'failed') slot.errorCode = update.errorCode ?? 'OWNER_STATUS_UNKNOWN'
+      if (update.status === 'failed') {
+        slot.errorCode = update.errorCode ?? 'OWNER_STATUS_UNKNOWN'
+        if (update.ownerErrorCode) slot.ownerErrorCode = update.ownerErrorCode
+      }
       if (update.status !== 'done') continue
       slot.mime = update.mime
-      if (update.bytes) {
-        try {
-          const blob = await putCasBlob(this.deps.workspaceDir(job.workspaceId), update.bytes, update.mime ?? 'application/octet-stream', 'candidate')
-          slot.sha256 = blob.blobDigest
-          slot.mime = blob.mimeType
-        } catch {
-          slot.status = 'failed'
-          slot.errorCode = 'OWNER_STATUS_UNKNOWN'
-        }
-      } else if (update.sha256) {
-        slot.sha256 = update.sha256
+      if (!update.bytes || update.bytes.byteLength === 0) {
+        slot.status = 'failed'
+        slot.errorCode = 'OWNER_STATUS_UNKNOWN'
+        slot.ownerErrorCode = 'OUTPUT_MISSING'
+        this.log('jobs.media_probe_rejected', job, 'OUTPUT_MISSING')
+        continue
+      }
+      const computedSha = sha256OfBytes(update.bytes)
+      if (update.sha256 && update.sha256 !== computedSha) {
+        slot.status = 'failed'
+        slot.errorCode = 'OWNER_STATUS_UNKNOWN'
+        slot.ownerErrorCode = 'SHA256_MISMATCH'
+        this.log('jobs.media_probe_rejected', job, 'SHA256_MISMATCH')
+        continue
+      }
+      const probe = await probeMediaBeforeCas(update.bytes, update.mime, {
+        tmpDir: ctx.tmpDir,
+        ffprobe: this.deps.ffprobe,
+        enableDefaultFfprobe: ctx.runner === defaultCliRunner,
+      })
+      if (!probe.ok) {
+        slot.status = 'failed'
+        slot.errorCode = 'OWNER_STATUS_UNKNOWN'
+        slot.ownerErrorCode = probe.errorCode
+        this.log('jobs.media_probe_rejected', job, probe.errorCode)
+        continue
+      }
+      try {
+        const blob = await putCasBlob(this.deps.workspaceDir(job.workspaceId), update.bytes, probe.mime, 'candidate')
+        slot.sha256 = blob.blobDigest
+        slot.mime = blob.mimeType
+      } catch {
+        slot.status = 'failed'
+        slot.errorCode = 'OWNER_STATUS_UNKNOWN'
+        slot.ownerErrorCode = 'CAS_WRITE_FAILED'
       }
     }
     if (out.state === 'running') {
       if (job.status === 'reconcile_required') delete job.errorCode
+      delete job.ownerErrorCode
       this.touch(job, 'running')
     } else if (out.state === 'done' || out.state === 'failed') {
       for (const slot of job.slots) {
@@ -427,13 +472,17 @@ export class JobEngine {
       }
       if (job.slots.some((s) => s.status === 'done')) {
         delete job.errorCode
+        delete job.ownerErrorCode
         this.touch(job, 'waiting_for_human')
       } else {
         job.errorCode = 'OWNER_SUBMIT_FAILED'
+        const detailCode = out.ownerErrorCode ?? job.slots.find((s) => s.ownerErrorCode)?.ownerErrorCode
+        if (detailCode) job.ownerErrorCode = detailCode
         this.touch(job, 'failed')
       }
     } else if (job.status === 'reconcile_required') {
       job.errorCode = 'OWNER_STATUS_UNKNOWN'
+      if (out.ownerErrorCode) job.ownerErrorCode = out.ownerErrorCode
       this.touch(job)
     }
   }
@@ -449,13 +498,14 @@ export class JobEngine {
         this.touch(job)
         return this.commit()
       }
+      const ctx = this.deps.adapterContext(job.workspaceId)
       let out: PollOutcome
       try {
-        out = await adapter.poll(this.deps.adapterContext(job.workspaceId), job.ownerJobRef, job.slots.length)
+        out = await adapter.poll(ctx, job.ownerJobRef, job.slots.length, job.jobId)
       } catch {
         out = { state: 'unknown', slots: [] }
       }
-      await this.applyPoll(job, out)
+      await this.applyPoll(job, out, ctx)
       await this.commit()
     })
   }

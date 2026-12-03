@@ -17,6 +17,7 @@ import {
 import { JobEngine, JobError, nextActionOf } from '../jobs'
 import { rpcFail, rpcOk, type RpcEnvelope } from '../protocol'
 import { CapabilityRegistry } from './registry'
+import type { FfprobeInspector } from './media-probe'
 import { computeBudget, readSettings } from './settings'
 import { deriveTitle, promptDigestOf, type AdapterContext, type CapabilityInput } from './types'
 
@@ -33,6 +34,7 @@ export interface CapabilityServiceDeps {
   syncWorkspace(ws: { id: string; dir: string }): Promise<void>
   env?: NodeJS.ProcessEnv
   pollIntervalMs?: number
+  ffprobe?: FfprobeInspector
   logger?: (event: string, fields: Record<string, unknown>) => void
 }
 
@@ -109,6 +111,7 @@ export class CapabilityService {
       onChange: () => deps.bumpGeneration(),
       afterReview: (id) => deps.syncWorkspace(deps.resolveWorkspace(id)),
       ...(deps.pollIntervalMs ? { pollIntervalMs: deps.pollIntervalMs } : {}),
+      ...(deps.ffprobe ? { ffprobe: deps.ffprobe } : {}),
       logger: deps.logger,
     })
   }
@@ -183,7 +186,13 @@ export class CapabilityService {
     const d = adapter.descriptor
     const slots = Math.min(d.maxSlots, Math.max(1, Math.floor(Number(req.slots) || d.defaultSlots)))
     const out = await adapter.estimate(ctx, input, slots)
-    if (!out.ok) throw new JobError(out.errorCode, 'Owner could not produce an estimate')
+    if (!out.ok) {
+      const detail = [out.ownerErrorCode, out.diagnostic].filter(Boolean).join(': ')
+      if (out.ownerErrorCode) {
+        this.deps.logger?.('capability.estimate_failed', { capabilityId: d.capabilityId, ownerErrorCode: out.ownerErrorCode })
+      }
+      throw new JobError(out.errorCode, detail ? `Owner could not produce an estimate (${detail})` : 'Owner could not produce an estimate')
+    }
     const est: CapabilityEstimateV1 = {
       estimateId: `est_${randomBytes(8).toString('hex')}`,
       capabilityId: d.capabilityId,
@@ -292,22 +301,32 @@ export class CapabilityService {
     const described = adapter ? await this.registry.describe(this.ctx(job.workspaceId), adapter) : undefined
     if (!adapter || !described?.available) throw new JobError('CAPABILITY_UNAVAILABLE', 'Capability is not available')
     const settings = this.settings()
-    if (adapter.descriptor.costClass !== 'free' && !settings.paidEnabled) {
+    const est = job.estimate
+    const isFreeJob = adapter.descriptor.costClass === 'free' || est.unit === 'none'
+    if (!isFreeJob && !settings.paidEnabled) {
       throw new JobError('PAID_DISABLED', 'Paid generation is disabled on this host')
     }
     let ceiling: CostAmountV1
     try {
       ceiling = cleanCost(payload.ceiling)
     } catch {
-      throw new JobError('CEILING_BELOW_ESTIMATE', 'A ceiling with a unit is required')
+      if (est.unit === 'none') {
+        ceiling = { unit: 'none' }
+      } else {
+        throw new JobError('CEILING_BELOW_ESTIMATE', 'A ceiling with a unit is required')
+      }
     }
-    const est = job.estimate
     const unknown = est.amount === undefined && est.unit !== 'none'
     if (est.unit !== 'none') {
       const unitOk = ceiling.unit === est.unit && ceiling.amount !== undefined
-      if (!unitOk || (est.amount !== undefined && ceiling.amount! < est.amount) || ceiling.amount === 0) {
+      const minOk = est.amount !== undefined
+        ? ceiling.amount! >= est.amount && (est.amount === 0 ? ceiling.amount! >= 0 : ceiling.amount! > 0)
+        : ceiling.amount! > 0
+      if (!unitOk || !minOk) {
         throw new JobError('CEILING_BELOW_ESTIMATE', 'Ceiling must be at or above the estimate, in the same unit')
       }
+    } else if (ceiling.amount !== undefined && ceiling.amount < 0) {
+      throw new JobError('CEILING_BELOW_ESTIMATE', 'Ceiling cannot be negative')
     }
     if (unknown && payload.acceptUnknownCost !== true) throw new JobError('UNKNOWN_COST_NOT_ACCEPTED', 'The owner cannot price this job; accept unknown cost explicitly')
     const cap = ceiling.unit === 'usd' ? settings.dailyCap?.usd : ceiling.unit === 'credits' ? settings.dailyCap?.credits : undefined

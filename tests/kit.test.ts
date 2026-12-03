@@ -191,6 +191,36 @@ describe('@yeisme/dsh-muweave-kit PTC preset parity, scoped runtime skills, and 
       expect(cat.ok).toBe(true)
       expect(cat.paidEnabled).toBe(false)
       expect(cat.available.map((c: { capabilityId: string }) => c.capabilityId)).toContain('eikona.image.generate')
+      expect(cat.available).toHaveLength(10)
+      expect(cat.unavailable).toHaveLength(0)
+
+      // Detail mode returns full input schema including inputType, required, options, defaultValue (M-03)
+      const detail = await tools.get('muweave_capability_catalog')!.execute({ capabilityId: 'scaena.shot.video' })
+      expect(detail.ok).toBe(true)
+      expect(detail.capability.capabilityId).toBe('scaena.shot.video')
+      const ratioField = detail.capability.inputs.find((f: { name: string }) => f.name === 'ratio')
+      expect(ratioField).toMatchObject({ inputType: 'enum', required: false, defaultValue: '9:16' })
+      expect(ratioField.options).toContain('9:16')
+      const unknownCap = await tools.get('muweave_capability_catalog')!.execute({ capabilityId: 'unknown.cap' })
+      expect(unknownCap).toMatchObject({ ok: false, code: 'CAPABILITY_UNAVAILABLE' })
+
+      // Runtime skills are compact and cover all 10 capabilities (M-03)
+      const allSkillText = MUWEAVE_RUNTIME_SKILLS.map((s) => s.content).join('\n')
+      expect(Buffer.byteLength(allSkillText, 'utf8')).toBeLessThan(3000)
+      for (const capId of [
+        'eikona.image.generate',
+        'sonora.sfx.generate',
+        'sonora.voice.tts',
+        'sonora.music.generate',
+        'scaena.shot.draw',
+        'scaena.shot.video',
+        'anatomia.reference.analyze',
+        'auctra.text.generate',
+        'pinax.inbox.capture',
+        'manju-hotlist.research.query',
+      ]) {
+        expect(allSkillText).toContain(capId)
+      }
       const est = await tools.get('muweave_capability_estimate')!.execute({ capabilityId: 'eikona.image.generate', input: { prompt: 'a lantern' } })
       expect(est.ok).toBe(true)
       const job = await tools.get('muweave_job_request')!.execute({ estimateId: est.estimateId })

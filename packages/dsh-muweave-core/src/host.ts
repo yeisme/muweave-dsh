@@ -45,6 +45,7 @@ import {
   type WorkspaceSummaryView,
 } from './protocol'
 import { CapabilityService } from './capabilities/service'
+import type { FfprobeInspector } from './capabilities/media-probe'
 import { BotTaskService } from './bot-task/service'
 import { ScheduleInputError, ScheduleStore } from './schedule-store'
 import { ProjectInputError, ProjectStore } from './project-store'
@@ -288,6 +289,7 @@ export interface CreatorHostServiceOptions {
   pluginDataDir?: string
   templateRegistryUrl?: string
   runner?: CliRunner
+  ffprobe?: FfprobeInspector
   fetchImpl?: typeof globalThis.fetch
   mediaTtlMs?: number
   workspaceRoots?: readonly string[]
@@ -355,6 +357,7 @@ export class CreatorHostService {
       syncWorkspace: async (ws) => {
         await syncBundle({ workspaceDir: ws.dir, runner: this.runner, upstreamPayloads: { dshArtifacts: this.dshToolArtifacts.get(ws.id) ?? [] } })
       },
+      ...(options.ffprobe ? { ffprobe: options.ffprobe } : {}),
       logger: (event, fields) => this.logger?.('muweave').info({ event, hostInstanceId: this.hostInstanceId, ...fields }),
     })
 

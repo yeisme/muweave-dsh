@@ -248,6 +248,7 @@ describe('creator-platform review fixes', () => {
     await utimes(path.join(data, 'tmp-requests', 'stale.txt'), old, old)
     const ref = eng.require(done.jobId).ownerJobRef as string
     await mkdir(path.join(data, 'owner-out', ref), { recursive: true })
+    await mkdir(path.join(data, 'owner-out', done.jobId), { recursive: true })
     await mkdir(path.join(data, 'owner-out', 'dsh-orphan'), { recursive: true })
     const svc2 = await bootWith(dir, okSubmit)
     expect(await readdir(path.join(data, 'tmp-requests'))).toEqual(['fresh.txt'])
@@ -255,6 +256,20 @@ describe('creator-platform review fixes', () => {
     const lost = engineOf(svc2).require(waiting.jobId)
     expect(lost.status).toBe('failed')
     expect(lost.errorCode).toBe('ESTIMATE_EXPIRED')
+  })
+
+  it('startup cleanup preserves owner-out/<jobId> for active/reconcile_required jobs (B-05)', async () => {
+    const dir = await workspace()
+    const svc = await bootWith(dir, okSubmit)
+    const active = await requestJob(svc, 'cl-active')
+    await approve(svc, active.jobId)
+    svc.dispose()
+    const data = path.join(dir, 'plugin-data')
+    await mkdir(path.join(data, 'owner-out', active.jobId), { recursive: true })
+    await writeFile(path.join(data, 'owner-out', active.jobId, 'output.json'), '{"ok":true}')
+    await mkdir(path.join(data, 'owner-out', 'orphan_dir'), { recursive: true })
+    await bootWith(dir, okSubmit)
+    expect(await readdir(path.join(data, 'owner-out'))).toEqual([active.jobId])
   })
 
   it('counts every job that reached the owner in committed, whatever its status, and enforces dailyCap with a mutex', async () => {
