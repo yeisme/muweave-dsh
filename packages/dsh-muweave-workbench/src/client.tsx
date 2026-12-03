@@ -5,6 +5,7 @@ import {
   EmptyState,
   Icon,
   IconButton,
+  LOCAL_PRODUCTION_STEPS,
   Masonry,
   NoteCard,
   PillButton,
@@ -12,12 +13,18 @@ import {
   SectionHead,
   Segmented,
   StatusTag,
+  STUDIO_V12_APPS,
   WorkspaceShell,
   buildStagedAgentItems,
   buildStudioDeepLink,
   copyAgentLinks,
+  formatLocalStageLabel,
+  formatProductionStepCount,
   getSharedMuweaveRpcClient,
+  recommendedWorkshopRouteForStage,
+  resolveProductionStepIndex,
   stageAgentRefsToFloatingAgent,
+  subscribeMuweaveDataChanged,
   validateStudioBaseUrl,
   consumePendingFocusRef,
   navigateToTheaterRoom,
@@ -33,6 +40,8 @@ import {
   publishKnownElementsForTriggers,
   registerMuweaveCreatorPlugin,
   type DshClientContextLike,
+  type GoProjectSummary,
+  type GoProjectsListResult,
   type MuweaveElementSummaryV1,
   type MuweaveElementV1,
   type MuweaveRpcClient,
@@ -139,6 +148,15 @@ const zh = {
   goCapabilities: '本地 Go 核能力',
   goConnected: 'Go 核已连接 · 11 个 MCP 工具就绪',
   openStudio: '打开 Studio',
+  goActiveProject: '当前 Go 项目',
+  goProgress: '制作进度',
+  goWorkshop: '推荐工坊',
+  goProjects: '可用 Go 项目',
+  goCurrent: '当前',
+  goMismatch: '工作区与当前 Go 项目不一致。',
+  goUnbound: '工作区尚未绑定 Go 项目。',
+  goAlign: '请打开当前 Go 项目对应的工作区，或在 Studio 项目中心选择与工作区对应的项目。',
+  goProjectCenter: 'Studio 项目中心',
   toolsNeedApproval: '先在「需要你批准」里选一项。',
   noPaidEngines: '尚未安装或启用外部付费引擎；可在左侧「项目绑定」继续。',
   noPaidEnginesWithGo: '尚未安装或启用外部付费引擎；可在左侧「项目绑定」继续，或直接使用已连接的本地 Go 核。',
@@ -215,6 +233,15 @@ const en: Record<keyof typeof zh, string> = {
   goCapabilities: 'Local Go kernel',
   goConnected: 'Go kernel connected · 11 MCP tools ready',
   openStudio: 'Open Studio',
+  goActiveProject: 'Active Go project',
+  goProgress: 'Production progress',
+  goWorkshop: 'Recommended workshop',
+  goProjects: 'Available Go projects',
+  goCurrent: 'Active',
+  goMismatch: 'The workspace and active Go project differ.',
+  goUnbound: 'This workspace has no bound Go project.',
+  goAlign: 'Open the workspace for the active Go project, or select the matching project in Studio.',
+  goProjectCenter: 'Studio projects',
   toolsNeedApproval: 'Choose a tool under “Needs your approval”.',
   noPaidEngines: 'No external paid engines are installed or enabled. Continue in Project Binding.',
   noPaidEnginesWithGo: 'No external paid engines are installed or enabled. Continue in Project Binding or use the connected local Go kernel.',
@@ -222,7 +249,75 @@ const en: Record<keyof typeof zh, string> = {
   alreadyStagedToAgent: 'Already staged in Floating Agent',
 }
 
-type GoKernelStatus = { available: boolean; studioBaseUrl?: string }
+type GoKernelStatus = {
+  available: boolean
+  studioBaseUrl?: string
+  project?: Pick<GoProjectSummary, 'project_id' | 'title' | 'stage'>
+  workspaceProjectId?: string
+  projectMatch?: GoProjectsListResult['projectMatch']
+}
+
+function GoKernelPanel({ status, directory, lang, t }: {
+  status: GoKernelStatus
+  directory?: GoProjectsListResult
+  lang: 'zh' | 'en'
+  t: (key: string) => string
+}) {
+  const projects = directory?.projects
+  // The directory is read second. A Studio project switch can happen between the two reads.
+  const active = projects?.find((p) => directory?.active_project_id ? p.project_id === directory.active_project_id : p.active)
+  const activeId = active?.project_id ?? directory?.active_project_id ?? status.project?.project_id
+  const snapshot = status.project?.project_id === activeId ? status.project : undefined
+  const title = active?.title ?? (typeof snapshot?.title === 'string' ? snapshot.title : activeId)
+  const stage = active?.stage ?? (typeof snapshot?.stage === 'string' ? snapshot.stage : undefined)
+  const stepIndex = resolveProductionStepIndex(stage)
+  const route = recommendedWorkshopRouteForStage(stage)
+  const recommended = STUDIO_V12_APPS.find((item) => item.app === route)
+  const match = directory?.projectMatch ?? status.projectMatch
+  const workspaceId = directory?.workspaceProjectId ?? status.workspaceProjectId
+  const baseUrl = validateStudioBaseUrl(status.studioBaseUrl)
+  const homeUrl = baseUrl && buildStudioDeepLink({ baseUrl, app: 'home' })
+  const workshopUrl = baseUrl && stage && buildStudioDeepLink({ baseUrl, app: route })
+  const projectsUrl = baseUrl && buildStudioDeepLink({ baseUrl, app: 'projects' })
+
+  return (
+    <section className="mw-stack" data-gap="xs" aria-label={t('goCapabilities')}>
+      <h4 className="mw-eyebrow">{t('goCapabilities')}</h4>
+      <div className="mw-tool-catalog-row">
+        <StatusTag status="ready" lang={lang} label={t('goConnected')} />
+        {homeUrl && <PillButton data-size="sm" onClick={() => window.open(homeUrl, '_blank', 'noopener,noreferrer')}>{t('openStudio')}</PillButton>}
+      </div>
+      {title && <div>{t('goActiveProject')} · <strong>{title}</strong></div>}
+      {stage && <>
+        <div>{formatLocalStageLabel(stage, undefined, lang)} · {formatProductionStepCount(stage)}</div>
+        <ol className="mw-go-steps" aria-label={t('goProgress')}>
+          {LOCAL_PRODUCTION_STEPS.map((step, i) => {
+            const label = lang === 'en' ? step.labelEn : step.label
+            return <li key={step.id} title={label} aria-current={i === stepIndex ? 'step' : undefined} data-done={i < stepIndex}>
+              <span className="mw-sr-only">{label}</span>
+            </li>
+          })}
+        </ol>
+      </>}
+      {workshopUrl && recommended && <div>
+        <PillButton data-size="sm" onClick={() => window.open(workshopUrl, '_blank', 'noopener,noreferrer')}>
+          {t('goWorkshop')} · {lang === 'en' ? recommended.en : recommended.zh}
+        </PillButton>
+      </div>}
+      {projects && <details>
+        <summary>{t('goProjects')} ({projects.length})</summary>
+        <ul>{projects.map((p) => <li key={p.project_id}>
+          {p.title}{p.stage && ' · ' + formatLocalStageLabel(p.stage, undefined, lang)}{p.project_id === activeId && ' · ' + t('goCurrent')}
+        </li>)}</ul>
+      </details>}
+      {(match === 'mismatch' || match === 'unbound') && <div className="mw-stack" data-gap="xs">
+        <span>{t(match === 'mismatch' ? 'goMismatch' : 'goUnbound')}{match === 'mismatch' && workspaceId && ' (' + workspaceId + ')'}</span>
+        <span>{t('goAlign')}</span>
+        {projectsUrl && <a href={projectsUrl} target="_blank" rel="noopener noreferrer">{t('goProjectCenter')}</a>}
+      </div>}
+    </section>
+  )
+}
 
 const VALID_SHA256_RE = /^(?:sha256:)?[0-9a-f]{12,64}$/i
 
@@ -312,6 +407,7 @@ export function WorkbenchMainPage({
   const covers = useProjectCovers(rpc, 3)
   const toolCatalog = useToolCatalog(rpc)
   const [goKernel, setGoKernel] = useState<GoKernelStatus>()
+  const [goDirectory, setGoDirectory] = useState<GoProjectsListResult>()
   const closureRequest = useRef<AbortController | null>(null)
   const [copyFallbackText, setCopyFallbackText] = useState<string | null>(null)
   const [checkup, setCheckup] = useState<{ loading: boolean; top: Array<{ rule: string; count: number }> }>({ loading: false, top: [] })
@@ -376,12 +472,25 @@ export function WorkbenchMainPage({
     closureRequest.current = controller
     const result = await rpc.call<GoKernelStatus>('closure.status', {}, controller.signal).catch(() => undefined)
     if (controller.signal.aborted) return
-    setGoKernel(result?.ok && result.data?.available ? { available: true, studioBaseUrl: result.data.studioBaseUrl } : undefined)
+    const status = result?.ok && result.data?.available === true ? result.data : undefined
+    setGoKernel(status)
+    setGoDirectory(undefined)
+    if (!status) return
+    const list = await rpc.call<GoProjectsListResult>('closure.projects.list', {}, controller.signal).catch(() => undefined)
+    if (!controller.signal.aborted && list?.ok && list.data?.available === true && Array.isArray(list.data.projects)) {
+      setGoDirectory(list.data)
+    }
   }, [rpc])
 
   useEffect(() => {
     void loadGoKernel()
-    return () => closureRequest.current?.abort()
+    const unsubscribe = subscribeMuweaveDataChanged(({ source }) => {
+      if (source === 'go-kernel') void loadGoKernel()
+    })
+    return () => {
+      closureRequest.current?.abort()
+      unsubscribe()
+    }
   }, [loadGoKernel])
 
   useEffect(() => {
@@ -861,29 +970,11 @@ export function WorkbenchMainPage({
     )
   }
   const toolGroups = toolCatalog.groups
-  const studioBaseUrl = goKernel?.available ? validateStudioBaseUrl(goKernel.studioBaseUrl) : undefined
-  const studioUrl = studioBaseUrl && buildStudioDeepLink({ baseUrl: studioBaseUrl, app: 'home' })
   const noEnginesHint = goKernel?.available ? t('noPaidEnginesWithGo') : t('noPaidEngines')
   const toolCatalogPanel = (
     <div className="mw-stack" data-muweave-tool-catalog="true" data-gap="sm">
       {goKernel?.available && (
-        <section className="mw-stack" data-gap="xs" aria-label={t('goCapabilities')}>
-          <h4 className="mw-eyebrow">{t('goCapabilities')}</h4>
-          <div className="mw-tool-catalog-row">
-            <StatusTag status="ready" lang={lang} label={t('goConnected')} />
-            {studioUrl && (
-              <button
-                type="button"
-                className="mw-dsh-btn"
-                data-variant="quiet"
-                data-size="sm"
-                onClick={() => window.open(studioUrl, '_blank', 'noopener,noreferrer')}
-              >
-                {t('openStudio')}
-              </button>
-            )}
-          </div>
-        </section>
+        <GoKernelPanel status={goKernel} directory={goDirectory} lang={isEn ? 'en' : 'zh'} t={t} />
       )}
       <span className="mw-eyebrow">{coreT('catalogTitle')}</span>
       <p className="mw-dsh-muted">
