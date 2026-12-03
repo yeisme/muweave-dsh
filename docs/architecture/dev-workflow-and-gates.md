@@ -2,7 +2,7 @@
 
 ## 分工与并行开发 SOP
 
-1. **确定基线与所有者。** AGY 根据 `product-dev-chain` 明确目标、用户流程和验收条件。技术方案由单机至多一个 Claude 串行产出；按 `agent-launch` 使用 `--model opus --permission-mode plan` 并核对实际会话。协调者先记录集成分支与基线 SHA，再按文件拆工单。每单列出允许修改的路径、排除项、依赖和可执行断言。共享清单、注册表、锁文件各有唯一写入者。
+1. **确定基线与所有者。** AGY 根据 `product-dev-chain` 明确目标、用户流程和验收条件。通常由单机至多一个 Claude 串行产出技术方案，按 `agent-launch` 使用 `--model opus --permission-mode plan` 并核对实际会话。v13.3 因 Claude 额度耗尽，架构设计改由 AGY 使用 `neon` 模型、`xhigh` 推理完成。协调者按冻结的共享契约和基线 SHA 拆工单。每单列出允许修改的路径、排除项、依赖和可执行断言。共享清单、注册表、锁文件各有唯一写入者。
 2. **从同一 SHA 创建工作树。** 在集成 checkout 执行下列示例。每个工单使用独立分支、工作树和交互 shell pane。`herdr worktree create` 返回的新 workspace 是该工单的工作区；用 `herdr pane list` 核对 pane ID 和 cwd。`task_branch`、`pane_id` 随工单替换。
 
    ```bash
@@ -53,8 +53,22 @@
 
 `pnpm verify:all` 串行执行前四层（`styles-static` 已包含在全量测试中）。OpenSpec 契约另跑 `openspec validate muweave-dsh-go-kernel-v13 --strict --no-interactive`。将离线 E2E 和 live smoke 分别记录为 PASS、FAIL 或 BLOCKED，缺少测试宿主或截图时写明哪一层未验收。
 
+### v13.3 并行期与合流验收
+
+Lane 1 的共享契约合入 `c63c05a` 后，Lane 2 负责 Workbench 与 Kit，Lane 3 负责门禁、文档与 smoke。第二层静态门禁新增三组检查。[门禁实现](../../scripts/check-ui-gates.mjs) · [隔离 fixture](../../tests/ui-gates.test.ts)
+
+- `DualGateCard`、Workbench、`AgentControlDrawer` 和 `FloatingAgentOverlay` 的源码各自调用 `formatLocalStageLabel`。门禁检查 JSX 可见文字和裸阶段表达式（含 `gk.stage`），保留数据属性和条件判断中的协议键。
+- `stage-labels.ts` 提供五个具名运行时导出 `LOCAL_STAGE_LABELS`、`LOCAL_PRODUCTION_STEPS`、`formatLocalStageLabel`、`resolveProductionStepIndex` 和 `recommendedWorkshopRouteForStage`。
+- `closure.projects.list` 同时出现在 `RPC_ACTIONS` 和闭环处理器的分发分支中。Go 客户端禁止构造 `/projects/<id>/activate` 路由。
+
+Lane 3 在并行期分别对两个脚本执行 `node --check`，再运行 `pnpm test tests/ui-gates.test.ts -t "isolated worktree fixture"`、`git diff --check` 和 `git status --short`。fixture 在系统临时目录构造通过和失败样本。合流后，协调者在同一提交运行 `pnpm check:gates && pnpm test tests/ui-gates.test.ts`，包含对真实仓库根目录的断言。
+
+协调者在合流树运行 `pnpm build && pnpm pack:plugins`，依据 `.work/bundle-report.json` 中六项 `clientBytes` 的最大值与总和锁定 `v13_3_align`，再以新预算复跑打包校验。单插件上限不超过 583,156 B，总上限不超过 2,982,130 B。[预算检查](../../scripts/check-bundle-budget.mjs)
+
 ### 3082 实例与证据
 
 需要更新测试实例时，协调者用 `node scripts/deploy-test-profile.mjs --phase 4 --worktree "$PWD" --dry-run` 核对测试 profile 变更，再按同样参数去掉 `--dry-run` 安装到 `~/.dsh-test` 并验证监听在 `127.0.0.1:3082`。脚本会备份清单；回滚参数使用该次运行返回的备份时间戳。部署和 smoke 都要校验 `DSH_HOME`、端口和目标实例，不得改写或重启 `3081`。[测试部署保护](../../scripts/deploy-test-profile.mjs) · [live smoke](../../scripts/smoke-3082.mjs)
 
 集成证据位于 `temp/integration-test-runs/<run-id>/`，按项目六件套保留命令、环境、标准输出、标准错误、汇总和 artifacts。验收时检查 `summary.json` 中的提交目标或对应运行记录、退出状态、隔离模式与 profile 保护结果，并打开截图核对。live smoke 将 `tab-*.png`、`room-*.png` 与 `agent-control-drawer.png` 放在该次 smoke 目录。所有证据排除 token、Cookie、宿主路径和原始提示词。[离线证据写入器](../../scripts/run-integration-e2e.mjs)
+
+v13.3 的 3082 smoke 通过 DSH RPC 读取 `closure.projects.list`，检查脱敏、公开字段和在线 / 降级返回结构。`summary.json` 的 `go_kernel_bridge.projectsList` 只记录目录状态和响应内的条目数。`forbidden_text_checks` 记录工作台和控制抽屉的可见文本是否出现 `camera_video`、`waiting_bible_lock` 或 `waiting_spend_approval`。[3082 smoke](../../scripts/smoke-3082.mjs)

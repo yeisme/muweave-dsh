@@ -2,6 +2,13 @@
 
 All notable milestones of the MuWeave DSH Creator Plugin Suite & `.muweave/` workspace bundle are documented here.
 
+## v13.3 — Localized Go stages and read-only project directory (2026-12-03)
+
+- Workbench, DualGateCard, AgentControlDrawer and FloatingAgent share the six-step production labels from Studio v12. The two waiting states have distinct Chinese labels, and completed projects show 6/6.
+- `closure.projects.list` proxies loopback `GET /api/v1/projects` and returns sanitized summaries, availability and workspace alignment. Creators can resolve a mismatch through Studio `#/projects`. The `project.switched` event refreshes subscribed DSH views.
+- The floating Go Producer shows the current stage from its existing status request. `/status`, `/plan`, `/audit`, `/budget` and `/export` fill an editable draft for the creator to send.
+- Static gates and isolated fixtures cover stage rendering, shared exports, RPC registration and project activation routes. The 3082 smoke checks the project directory response and visible stage text in Workbench and the drawer. The coordinator locks the bundle budget from the merged build measurements. [Verification workflow](docs/architecture/dev-workflow-and-gates.md)
+
 ## v13.2 — UI Craft Polish, 88 KB Bundle Slimming, Architecture/Skills Docs & Automated Quality Gates (2026-12-02)
 
 - **Shell, Control Drawer & Floating Agent Polish (`dsh-muweave-core` / `dsh-muweave-kit`)**:

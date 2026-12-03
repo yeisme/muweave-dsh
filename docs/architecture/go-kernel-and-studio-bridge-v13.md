@@ -1,4 +1,4 @@
-# v13 / v13.2 本地 Go 内核与 Frame Studio v12
+# v13–v13.3 本地 Go 内核与 Frame Studio v12
 
 本机 `~/.yeisme/bin/muweave` 管理项目的五阶段闭环、圣经锁定、开销台账、跨集偏好和 Producer 会话。DSH 提供对话、待办与窄工具入口。Frame Studio v12 负责针对所选场次、分镜或母版的深度编辑。两端都以 Go 返回的项目、版本和审批状态作为推进依据。
 
@@ -24,6 +24,27 @@ flowchart LR
 
 **`projectMatch` 关系到下一次操作作用于哪个项目。** 宿主先读所选工作区的 `.muweave/project.json` 中的 `project_id`，再回退到 `bundle.v1.json` 的 `projectId`，与服务端的 `project.project_id` 比对。`matched` 表示 ID 相符，`mismatch` 会在控制抽屉与关卡卡片提示，`unbound` 表示缺少工作区 ID。Go 离线时可能没有此字段。遇到不一致或未绑定，应先切换工作区或挂载目标项目并重读快照。这个提示负责发现串项目风险；审批请求另有 HTTP 校验。[宿主比对](../../packages/dsh-muweave-core/src/host/service.ts)
 
+### v13.3 只读项目目录
+
+`closure.projects.list({ workspaceId? })` 经宿主代理 loopback `GET /api/v1/projects`。客户端只投影公开字段：每项包含 `project_id`、标题和 `active`，可附阶段、集号、版本、时间、计数及金额。宿主过滤路径和凭据，再按 `active_project_id` 与现有工作区绑定计算 `projectMatch`。传入不安全的工作区标识会返回 `muweave/invalid_workspace`。[项目摘要解析](../../packages/dsh-muweave-core/src/go-kernel/types.ts) · [目录 RPC](../../packages/dsh-muweave-core/src/host/handlers/closure.ts)
+
+成功信封内的 `status` 描述 Go 端的实际可用性。在线时返回 `ready`、`available: true` 和项目数组，目录可以为空。连接失败或超时返回 `offline`，旧版缺少该接口、服务报错或结构无效返回 `unavailable`。这两类响应均带 `available: false`、空列表、`active_project_id: null` 及脱敏原因。抽屉与工作台用目录辅助核对项目。遇到 `mismatch` 或 `unbound`，创作者可选择对应工作区，或经校验的 Studio `#/projects` 链接切换 Go 项目。DSH 查询只读取已有绑定，项目激活由 Studio 发起。[HTTP 客户端](../../packages/dsh-muweave-core/src/go-kernel/client.ts) · [Studio 深链](../../packages/dsh-muweave-core/src/studio-link.ts)
+
+### v13.3 六步阶段显示契约
+
+工作台、双闸卡、控制抽屉与浮动 Producer 共用 `formatLocalStageLabel`。`LOCAL_PRODUCTION_STEPS` 定义六步顺序，`resolveProductionStepIndex` 返回从 0 开始的索引。下表是中文版的显示值，英文界面使用同一契约的英文文案。[阶段映射与 Studio 路由](../../packages/dsh-muweave-core/src/go-kernel/stage-labels.ts)
+
+| 六步进度 | 主阶段键 | 显示文案 | 同一步的细分状态 |
+| --- | --- | --- | --- |
+| 1/6 | `bible_lock` | 圣经锁定 | `intake` 立项拆解，`script_breakdown` / `breakdown` 剧本拆镜，`waiting_bible_lock` 待圣经锁定 |
+| 2/6 | `spend_approval` | 预算批复 | `waiting_spend_approval` 待预算批复 |
+| 3/6 | `camera_video` | 分镜成片 | `generation` 分镜成片，`frames_qa` 抽帧审计，`ready` 就绪 |
+| 4/6 | `review` | 逐镜审片 | |
+| 5/6 | `animatic` | 动态预演 | |
+| 6/6 | `export` | 交付导出 | `exported` 已导出，`completed` 已完成，完成态索引为 6 |
+
+未知阶段默认显示「制作中」，步骤索引回退到 2。推荐工坊按实际阶段选择：立项进入作品研读，剧本拆镜进入写作台，其余进入分镜台。
+
 ## SSE 首帧与轮询回退
 
 ```mermaid
@@ -34,7 +55,7 @@ sequenceDiagram
     UI->>Relay: GET /api/muweave-dsh/events?sinceSeq=N
     Relay-->>UI: 立即写入 connected 注释与可重放事件
     Relay->>Go: 共享一条 GET /api/v1/events 上游连接
-    Go-->>Relay: bible.locked / cost.updated / assistant.step
+    Go-->>Relay: project.switched / bible.locked / cost.updated / assistant.step
     Relay-->>UI: 过白名单、脱敏、带 seq 的事件
     alt 3 秒未打开或连续两次错误
         UI->>Relay: closure.events.poll(sinceSeq, limit=50)
@@ -46,6 +67,8 @@ sequenceDiagram
 ```
 
 首个注释帧是 `: connected seq=…`。即使暂时没有业务事件，浏览器也能收到响应；上游是否在线仍以实际连接与项目探测判断。宿主为订阅者共享 200 项脱敏环形缓冲，并发送 keepalive。客户端在 **3 秒建连超时** 后立即发起第一次 poll，随后间隔 4 秒。环形缓冲提供近期事件；重进房间时可用 `closure.status` 读取当前快照。[事件中继](../../packages/dsh-muweave-core/src/go-kernel/events.ts) · [浏览器传输](../../packages/dsh-muweave-core/src/client/closure-events.ts)
+
+创作者在 Studio 切换活跃项目后，Go 发出 `project.switched`。SSE 与回退轮询共用事件处理逻辑，浏览器调用 `publishMuweaveDataChanged({ source: 'go-kernel' })` 通知订阅界面重读快照、目录和工作区匹配状态。[事件消费](../../packages/dsh-muweave-core/src/client/closure-events.ts)
 
 ## MCP 联邦与 Producer 路由
 
@@ -60,6 +83,8 @@ sequenceDiagram
 | 费用申请 / 跨集偏好 / 导出 | `muweave_request_spend_approval`、`muweave_list_taste_rules`、`muweave_export_jianying` |
 
 Kit 同时注册这 11 个 PTC 工具，并另提供 `muweave_producer_ask`。后者经 `closure.assistant.turn` 调用 Go `/api/v1/assistant/sessions/*/turns`。DSH 的 `go-producer` 可续接最近会话，向创作者展示脱敏的 `internal_trace[]` 步骤和 `pending_actions[]`，以 `safe_refs` 定位素材。[Kit 工具注册](../../packages/dsh-muweave-kit/src/go-tools.ts)
+
+浮动助手（`FloatingAgentOverlay`）在 `go-producer` 面板复用已有的 `closure.status` 响应。Go 可用时，会话行显示本地化阶段和六步进度，SSE / 轮询连接状态单独显示。面板列出 `/status`（当前进度）、`/plan`（只读规划）、`/audit`（S2 审计）、`/budget`（预算核对）和 `/export`（交付检查）。输入 `/` 可按前缀筛选，点选只填入可编辑草稿，由创作者决定是否发送。[浮动助手](../../packages/dsh-muweave-core/src/client/floating-agent.tsx)
 
 ## Dual Hard Gates 与人的决定
 
