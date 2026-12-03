@@ -3,6 +3,8 @@ import { open, mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { chromium } from 'playwright'
+import { z } from 'zod'
+import { containsHostPath, findPlaintextCredential } from '../packages/muweave-bundle/src/schema.ts'
 import { PLUGINS } from './workspace-manifest.mjs'
 
 export const SMOKE_ORIGIN = 'http://127.0.0.1:3082'
@@ -26,6 +28,44 @@ const evidenceDir = path.join('temp', 'integration-test-runs', 'smoke-3082-' + s
 const forbiddenChecks = []
 const pageErrors = []
 const serverErrors = []
+
+// Validate the wire envelope before producing evidence. Never attach the body or parser diagnostics to an error.
+const sensitiveProjectText = [
+  /\b(?:sk[-_]|anatomia-sk-|ghp_|aig_live_)[\w-]{8,}|\bBearer\s+[\w.~+/-]+/i,
+  /\b(?:token|access_token|api[_-]?key|password|secret)\s*=\s*(?!\[redacted\])[^&\s"]+/i,
+  /file:\/\/|:\/\/[^/\s"]+@|\/(?:Volumes|Applications|Library|workspace)\//i,
+]
+const projectSummary = z.strictObject({
+  project_id: z.string().min(1), title: z.string().min(1), active: z.boolean(),
+  stage: z.string().optional(), updated_at: z.string().optional(), currency: z.string().optional(),
+  episode_number: z.number().optional(), revision: z.number().optional(), shot_count: z.number().optional(),
+  bible_count: z.number().optional(), confirmed_minor: z.number().optional(), budget_limit_minor: z.number().optional(),
+})
+const projectsEnvelope = z.strictObject({
+  ok: z.literal(true), generation: z.number(), hostInstanceId: z.string().optional(),
+  data: z.strictObject({
+    status: z.enum(['ready', 'offline', 'unavailable']), available: z.boolean(), studioBaseUrl: z.url(),
+    active_project_id: z.string().min(1).nullable(), projects: z.array(projectSummary),
+    workspaceProjectId: z.string().optional(), projectMatch: z.enum(['matched', 'mismatch', 'unbound']).optional(),
+    reason: z.string().optional(),
+  }),
+})
+
+export function summarizeProjectsList(body) {
+  const parsed = projectsEnvelope.safeParse(body)
+  if (!parsed.success) throw new Error('3082 closure.projects.list returned an invalid envelope or non-public fields')
+  const { data } = parsed.data
+  // The Go sanitizer also covers short provider keys and token parameters beyond the common bundle fences.
+  const wire = JSON.stringify(body)
+  if (containsHostPath(body) || findPlaintextCredential(body) || sensitiveProjectText.some((pattern) => pattern.test(wire))) {
+    throw new Error('3082 closure.projects.list exposed sensitive project data')
+  }
+  if (data.available !== (data.status === 'ready') ||
+      (!data.available && (data.projects.length || data.active_project_id !== null || !data.reason))) {
+    throw new Error('3082 closure.projects.list returned inconsistent availability')
+  }
+  return { status: data.status, projectCount: data.projects.length }
+}
 
 export function redact(value) {
   return String(value)
@@ -79,18 +119,29 @@ async function exchangeCookie(token) {
   })
 }
 
-async function readHostInfo(cookies) {
+async function readRpc(cookies, action) {
   const cookieHeader = cookies.map(function (cookie) { return cookie.name + '=' + cookie.value }).join('; ')
   const response = await fetch(SMOKE_ORIGIN + '/api/muweave-dsh/rpc', {
     method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(5000),
     headers: { 'content-type': 'application/json', cookie: cookieHeader },
-    body: JSON.stringify({ action: 'host.info', payload: {} }),
+    body: JSON.stringify({ action, payload: {} }),
   })
   const body = await response.json().catch(function () { return undefined })
-  if (!response.ok || !body?.ok) throw new Error('3082 host.info did not return an ok envelope')
+  if (!response.ok || body?.ok !== true) throw new Error('3082 ' + action + ' did not return an ok envelope')
+  return body
+}
+
+async function readHostInfo(cookies) {
+  const body = await readRpc(cookies, 'host.info')
   if (body.data?.protocolRevision !== 11 || body.data?.staleServiceDetected !== false) throw new Error('3082 host.info protocol or stale-host assertion failed')
   if (!Array.isArray(body.data?.retired) || body.data.retired.length !== RETIRED_ACTIONS.length || RETIRED_ACTIONS.some(function (action) { return !body.data.retired.includes(action) })) throw new Error('3082 host.info retired action set is not the v11 set')
   return { protocolRevision: body.data.protocolRevision, staleServiceDetected: body.data.staleServiceDetected, retiredCount: body.data.retired.length }
+}
+
+async function assertLocalizedStages(root, surface) {
+  const matched = /\b(?:camera_video|waiting_bible_lock|waiting_spend_approval)\b/.test(await root.innerText())
+  forbiddenChecks.push({ surface, check: 'raw-stage-text', matched, status: matched ? 'failed' : 'passed' })
+  if (matched) throw new Error('Raw Go stage label visible on ' + surface)
 }
 
 async function assertForbiddenText(page, surface, screenshotPath) {
@@ -117,9 +168,10 @@ async function assertToolCardsSafe(page, surface) {
   if (result.some(function (item) { return item.hasRawJsonPre || item.sensitive })) throw new Error('Unsafe native tool card content on ' + surface)
 }
 
-async function assertWorkbenchGuided(page) {
+async function assertWorkbenchGuided(page, goAvailable) {
   const theater = page.locator('[data-muweave-theater="muweave-workbench"]')
-  const root = await theater.count() ? theater : page.locator('[data-muweave-session-studio]')
+  const inTheater = await theater.isVisible()
+  const root = inTheater ? theater : page.locator('[data-muweave-session-studio="muweave-workbench"]')
   const text = await root.innerText()
   for (const label of ['引导', '决策图表', '诊断', '项目绑定']) if (!text.includes(label)) throw new Error('Workbench is missing guided segment ' + label)
   await root.locator('[data-stage-axis="true"] [data-stage-axis-row]').first().waitFor({ state: 'visible', timeout: 10_000 })
@@ -151,6 +203,10 @@ async function assertWorkbenchGuided(page) {
   const guideTab = root.locator('#mw-tab-guide').or(root.getByRole('tab', { name: /^(引导|Guided)$/ })).first()
   await guideTab.click()
   await root.locator('[data-stage-axis="true"] [data-stage-axis-row]').first().waitFor({ state: 'visible', timeout: 10_000 })
+  if (goAvailable) {
+    await root.getByRole('region', { name: /^(本地 Go 核能力|Local Go kernel)$/ }).waitFor({ state: 'visible', timeout: 10_000 })
+  }
+  await assertLocalizedStages(root, inTheater ? 'room:workbench' : 'header:workbench')
   await assertToolCardsSafe(page, 'workbench')
 }
 
@@ -221,7 +277,7 @@ async function assertAssetVault(page) {
   await assertToolCardsSafe(page, 'assets')
 }
 
-async function assertAgentControlDrawer(page) {
+async function assertAgentControlDrawer(page, directory) {
   const pill = page.locator('[data-muweave-needs-you-pill="true"]').first()
   await pill.waitFor({ state: 'visible', timeout: 10_000 })
   await pill.click()
@@ -237,7 +293,11 @@ async function assertAgentControlDrawer(page) {
     for (const app of ['analysis', 'script', 'breakdown', 'canvas', 'storyboard']) {
       await drawer.locator(`[data-ac-studio-app="${app}"]`).first().waitFor({ state: 'visible', timeout: 5_000 })
     }
+    if (directory.status === 'ready') {
+      await drawer.locator('[data-ac-go-projects] > summary').click({ timeout: 10_000 })
+    }
   }
+  await assertLocalizedStages(drawer, 'agent-control-drawer')
   await assertToolCardsSafe(page, 'agent-control-drawer')
   await assertForbiddenText(page, 'agent-control-drawer', path.join(evidenceDir, 'agent-control-drawer-forbidden.png'))
   await page.screenshot({ path: path.join(evidenceDir, 'agent-control-drawer.png'), animations: 'disabled' })
@@ -292,6 +352,8 @@ async function run() {
   if (!token) throw new Error('3082 launch token is unavailable')
   const cookies = await exchangeCookie(token)
   const info = await readHostInfo(cookies)
+  const directory = summarizeProjectsList(await readRpc(cookies, 'closure.projects.list'))
+  const goAvailable = (await readRpc(cookies, 'closure.status')).data?.available === true
   if (PLUGINS.length !== EXPECTED_PLUGIN_COUNT) throw new Error('3082 smoke requires exactly 6 plugins')
   if (REGISTERED_ROOMS.length !== EXPECTED_ROOM_COUNT || REGISTERED_ROOMS.includes('muweave-eikona')) throw new Error('3082 smoke requires 7 rooms with Unified Asset Vault')
   await mkdir(evidenceDir, { recursive: true })
@@ -340,7 +402,7 @@ async function run() {
       await tabLocator.click()
       await page.locator('[data-muweave-session-studio]').first().waitFor({ state: 'visible', timeout: 10_000 })
       await assertToolCardsSafe(page, 'header:' + tab.zh)
-      if (tab.zh === '做剧总览') await assertWorkbenchGuided(page)
+      if (tab.zh === '做剧总览') await assertWorkbenchGuided(page, goAvailable)
       if (tab.zh === '创作画布') await assertCanvasStudio(page)
       if (tab.zh === '资产库') await assertAssetVault(page)
       await assertForbiddenText(page, 'header:' + tab.zh, path.join(evidenceDir, 'tab-' + (index + 1) + '-forbidden.png'))
@@ -363,14 +425,14 @@ async function run() {
         await menu.locator('[role="menuitemradio"][data-room-id="' + roomId + '"]').click()
         await page.locator('[data-muweave-theater="' + roomId + '"]').waitFor({ state: 'attached', timeout: 15_000 })
       }
-      if (roomId === 'muweave-workbench') await assertWorkbenchGuided(page)
+      if (roomId === 'muweave-workbench') await assertWorkbenchGuided(page, goAvailable)
       if (roomId === 'muweave-canvas') await assertCanvasStudio(page)
       if (roomId === 'muweave-assets') await assertAssetVault(page)
       if (await staleBanner.count()) throw new Error('Stale-host blocking banner is visible')
       await assertForbiddenText(page, 'room:' + roomId, path.join(evidenceDir, 'room-' + (index + 1) + '-forbidden.png'))
       await page.screenshot({ path: path.join(evidenceDir, 'room-' + (index + 1) + '.png'), animations: 'disabled' })
     }
-    await assertAgentControlDrawer(page)
+    await assertAgentControlDrawer(page, directory)
     const goSmoke = await page.evaluate(async () => {
       const rpcCall = async (action, payload = {}, headers = {}) => {
         const res = await fetch('/api/muweave-dsh/rpc', {
@@ -419,6 +481,7 @@ async function run() {
         sseFirstChunkSnippet,
       }
     })
+    goSmoke.projectsList = directory
     if (!goSmoke.mcpOk || goSmoke.mcpCount !== 11 || !goSmoke.pollOk || goSmoke.spendBlockedStatus !== 403) {
       throw new Error('3082 Go-kernel bridge verification failed: ' + JSON.stringify(goSmoke))
     }
