@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { buildStudioDeepLink } from '@yeisme/dsh-muweave-core/client'
+import { buildStudioDeepLink, formatLocalStageLabel, LOCAL_STAGE_LABELS, recommendedWorkshopRouteForStage, statusLabel, validateStudioBaseUrl } from '@yeisme/dsh-muweave-core/client'
 import { openStudioUrl, publishCardChange, readToolCardContext, rpcClient, text, withBoundary, type ToolCallOwnerProps } from './ToolCardBoundary'
 
 function formatYuan(minor: unknown): string {
@@ -9,6 +9,38 @@ function formatYuan(minor: unknown): string {
 
 function isObj(v: unknown): v is Record<string, unknown> {
   return Boolean(v && typeof v === 'object' && !Array.isArray(v))
+}
+
+// Tool metadata and gate errors can contain the same wire keys as the stage badge.
+export function localizedCardText(value: unknown, fallback?: string): string {
+  return text(value, fallback).replace(/\b[a-z][a-z0-9_]*\b/g, (word) =>
+    Object.hasOwn(LOCAL_STAGE_LABELS, word) || word.startsWith('waiting_')
+      ? formatLocalStageLabel(word, statusLabel(word, 'zh'))
+      : word)
+}
+
+export function cardStudioBaseUrl(payload: Record<string, unknown>): string | undefined {
+  if (typeof payload.studioBaseUrl === 'string') return validateStudioBaseUrl(payload.studioBaseUrl)
+  // Go MCP supplies a tool-specific deep link on the configured Studio origin.
+  if (typeof payload.studioDeepLink === 'string') {
+    try {
+      const url = new URL(payload.studioDeepLink)
+      return url.username || url.password ? undefined : validateStudioBaseUrl(url.origin)
+    } catch {
+      return undefined
+    }
+  }
+  return validateStudioBaseUrl()
+}
+
+export function GoCardAlignment({ match, baseUrl }: { match: unknown; baseUrl?: string }) {
+  if (match !== 'mismatch' && match !== 'unbound') return null
+  const url = baseUrl && buildStudioDeepLink({ baseUrl, app: 'projects' })
+  return <div className="mw-toolcard__error" data-gate-mismatch={match === 'mismatch' || undefined}>
+    {match === 'unbound' ? '当前工作区尚未绑定 Go 项目。' : '当前工作区与 Go 活跃项目不一致。'}
+    请打开对应工作区，或在 Studio 选择与工作区一致的项目。
+    {url && <a href={url} target="_blank" rel="noopener noreferrer">Studio 项目中心</a>}
+  </div>
 }
 
 function DualGateBody(props: ToolCallOwnerProps): JSX.Element {
@@ -29,11 +61,13 @@ function DualGateBody(props: ToolCallOwnerProps): JSX.Element {
           ? p.status
           : undefined
 
+  const stage = typeof p.stage === 'string' ? p.stage : typeof projectObj?.stage === 'string' ? projectObj.stage : undefined
   const bibleObj = isObj(p.bible) ? p.bible : undefined
   const bibleLocked = Number(p.bible_locked ?? bibleObj?.locked ?? 0)
   const bibleTotal = Number(p.bible_total ?? bibleObj?.total ?? 0)
   const needsBibleGate =
     gateCode === 'waiting_bible_lock' ||
+    stage === 'waiting_bible_lock' ||
     p.all_bible_locked === false ||
     (bibleTotal > 0 && bibleLocked < bibleTotal)
 
@@ -52,6 +86,7 @@ function DualGateBody(props: ToolCallOwnerProps): JSX.Element {
   const approvalStatus = typeof p.status === 'string' ? p.status : typeof firstPending?.status === 'string' ? firstPending.status : undefined
   const needsSpendGate =
     gateCode === 'waiting_spend_approval' ||
+    stage === 'waiting_spend_approval' ||
     pendingApprovalsCount > 0 ||
     (Boolean(approvalId) && approvalStatus === 'pending')
 
@@ -63,16 +98,22 @@ function DualGateBody(props: ToolCallOwnerProps): JSX.Element {
 
   const shotCount = typeof p.shot_count === 'number' && Number.isFinite(p.shot_count) ? p.shot_count : undefined
   const tasteRulesActive = typeof p.taste_rules_active === 'number' && Number.isFinite(p.taste_rules_active) ? p.taste_rules_active : undefined
-  const projectMismatch = p.projectMatch === 'mismatch'
-
-  const baseUrl = typeof p.studioBaseUrl === 'string' ? p.studioBaseUrl : undefined
-  const bibleLink =
-    (typeof p.studioDeepLink === 'string' && needsBibleGate ? p.studioDeepLink : undefined) ??
-    buildStudioDeepLink({ baseUrl, app: 'canvas', view: 'bible' })
-  const spendLink =
-    (typeof details?.studioUrl === 'string' ? details.studioUrl : undefined) ??
-    (typeof p.studioDeepLink === 'string' ? p.studioDeepLink : undefined) ??
-    buildStudioDeepLink({ baseUrl, app: 'storyboard', view: 'cost' })
+  const aligned = p.projectMatch !== 'mismatch' && p.projectMatch !== 'unbound'
+  const waitingStage = needsBibleGate ? 'waiting_bible_lock' : needsSpendGate ? 'waiting_spend_approval' : undefined
+  const displayStage = stage ?? gateCode ?? waitingStage ?? approvalStatus ?? ctx.meta?.status ?? 'ready'
+  const statusFallback = statusLabel(displayStage, 'zh')
+  const baseUrl = cardStudioBaseUrl(p)
+  const bibleLink = baseUrl && buildStudioDeepLink({ baseUrl, app: 'canvas', view: 'bible' })
+  let studioLink: string | undefined
+  if (baseUrl) {
+    if (needsSpendGate) {
+      studioLink = typeof details?.studioUrl === 'string' ? details.studioUrl : buildStudioDeepLink({ baseUrl, app: 'storyboard', view: 'cost' })
+    } else if (!stage && !p.status && !ctx.meta?.status && typeof p.studioDeepLink === 'string') {
+      studioLink = p.studioDeepLink
+    } else {
+      studioLink = buildStudioDeepLink({ baseUrl, app: recommendedWorkshopRouteForStage(displayStage) })
+    }
+  }
 
   const handleApproveSpend = async () => {
     if (!approvalId) return
@@ -96,25 +137,14 @@ function DualGateBody(props: ToolCallOwnerProps): JSX.Element {
     }
   }
 
-  const stageLabel =
-    typeof p.stage === 'string'
-      ? p.stage
-      : typeof projectObj?.stage === 'string'
-        ? projectObj.stage
-        : needsBibleGate
-          ? 'waiting_bible_lock'
-          : needsSpendGate
-            ? 'waiting_spend_approval'
-            : ctx.meta?.status ?? 'ready'
-
   return (
     <div className="mw-dsh-root mw-toolcard" data-mw-toolcard="dual-gate" data-density={ctx.compact ? 'compact' : undefined}>
       <div className="mw-toolcard__header">
         <span className="mw-toolcard__title">
-          {text(p.title ?? projectObj?.title ?? ctx.meta?.title ?? props.toolName, 'Go 闭环状态与双硬闸')}
+          {localizedCardText(p.title ?? projectObj?.title ?? ctx.meta?.title ?? props.toolName, 'Go 闭环状态与双硬闸')}
         </span>
         <span className="mw-toolcard__badge" data-tone={needsBibleGate || needsSpendGate ? 'bad' : 'ok'}>
-          {text(stageLabel)}
+          {formatLocalStageLabel(displayStage, statusFallback !== displayStage ? statusFallback : undefined)}
         </span>
       </div>
 
@@ -132,9 +162,7 @@ function DualGateBody(props: ToolCallOwnerProps): JSX.Element {
         </div>
       ) : null}
 
-      {projectMismatch ? (
-        <div className="mw-toolcard__error" data-gate-mismatch="true">当前工作区与本机 :4196 闭环项目不一致</div>
-      ) : null}
+      <GoCardAlignment match={p.projectMatch} baseUrl={baseUrl} />
 
       {bibleTotal > 0 ? (
         <div className="mw-toolcard__muted">
@@ -151,7 +179,7 @@ function DualGateBody(props: ToolCallOwnerProps): JSX.Element {
       ) : null}
 
       {ctx.error || errMsg ? (
-        <div className="mw-toolcard__error">{text(errMsg ?? p.message ?? ctx.props.block.error)}</div>
+        <div className="mw-toolcard__error">{localizedCardText(errMsg ?? p.message ?? ctx.props.block.error)}</div>
       ) : receipt ? (
         <div className="mw-toolcard__muted">{text(receipt)}</div>
       ) : null}
@@ -168,18 +196,18 @@ function DualGateBody(props: ToolCallOwnerProps): JSX.Element {
             去 Studio 锁定圣经
           </button>
         ) : null}
-        {spendLink ? (
+        {studioLink ? (
           <button
             type="button"
             className="mw-toolcard__button"
             data-primary={!needsBibleGate ? 'true' : undefined}
-            data-gate-action="open-studio-cost"
-            onClick={() => openStudioUrl(spendLink)}
+            data-gate-action={needsSpendGate ? 'open-studio-cost' : 'open-studio-workshop'}
+            onClick={() => openStudioUrl(studioLink)}
           >
-            {needsSpendGate ? '去 Studio 批复费用' : '在 Studio 查看分镜'}
+            {needsSpendGate ? '去 Studio 批复费用' : '打开推荐工坊'}
           </button>
         ) : null}
-        {needsSpendGate && approvalId ? (
+        {aligned && needsSpendGate && approvalId ? (
           <button
             type="button"
             className="mw-toolcard__button"

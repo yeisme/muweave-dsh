@@ -15,7 +15,7 @@ import { registerMuweavePanelId, setFloatingAgentDraft } from '../packages/dsh-m
 import { ingestGoRelayEvent, resetGoClosureEventsForTest, subscribeGoClosureEvents } from '../packages/dsh-muweave-core/src/client/closure-events'
 import { AGENT_CONTROL_CSS } from '../packages/dsh-muweave-core/src/client/styles/agent-control.css'
 import { SHELL_CSS } from '../packages/dsh-muweave-core/src/client/styles/shell.css'
-import { DualGateCard, InternalTraceCard, QcTrafficLightCard, TasteRuleCard } from '../packages/dsh-muweave-kit/src/toolviews'
+import { CostApprovalCard, DualGateCard, InternalTraceCard, QcTrafficLightCard, TasteRuleCard } from '../packages/dsh-muweave-kit/src/toolviews'
 import { containsHostPath, findPlaintextCredential } from '@yeisme/muweave-bundle/consumer'
 import * as core from '@yeisme/dsh-muweave-core/client'
 
@@ -220,6 +220,48 @@ describe('Wave 2 & 3 Toolviews, Drawer, Pill, and FloatingAgent Go-Kernel UI', (
     await waitFor(() => {
       expect(calls.some((c) => c.action === 'closure.spend.approve' && c.payload?.approvalId === 'appr_ep2' && (c.opts as { humanAction?: boolean })?.humanAction === true)).toBe(true)
     })
+  })
+
+  it.each([
+    ['camera_video', '分镜成片'], ['bible_lock', '圣经锁定'], ['waiting_bible_lock', '待圣经锁定'],
+    ['waiting_spend_approval', '待预算批复'], ['exported', '已导出'],
+  ])('localizes %s in both card badges and serialized tool metadata', (stage, expected) => {
+    for (const Card of [DualGateCard, CostApprovalCard]) {
+      const summary = JSON.stringify({ status: stage, projectMatch: 'unbound', approval_id: 'appr_1' })
+      const view = render(<Card phase="result" block={{ content: summary, meta: {
+        v: 1, card: Card === DualGateCard ? 'gate' : 'job', summary,
+      } }} />)
+      expect(view.container.querySelector('.mw-toolcard__badge')?.textContent).toBe(expected)
+      expect(view.container.textContent).not.toContain(stage)
+      expect(view.container.textContent).toContain('尚未绑定')
+      expect(view.getByRole('link', { name: 'Studio 项目中心' }).getAttribute('href')).toBe('http://127.0.0.1:4196/#/projects')
+      expect(view.queryByRole('button', { name: /^(批准|确认批复费用)$/ })).toBeNull()
+      view.unmount()
+    }
+  })
+
+  it('hands off to the stage workshop on the configured Studio origin', () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    for (const Card of [DualGateCard, CostApprovalCard]) {
+      const view = render(<Card phase="result" block={{ content: JSON.stringify({
+        stage: 'script_breakdown', studioDeepLink: 'http://localhost:4217/#/app/storyboard',
+      }) }} />)
+      fireEvent.click(view.getByRole('button'))
+      expect(open).toHaveBeenLastCalledWith('http://localhost:4217/#/app/script', '_blank', 'noopener,noreferrer')
+      open.mockClear()
+      view.unmount()
+    }
+  })
+
+  it('keeps job and Go spend approvals distinct on the cost card', async () => {
+    const { rpc, calls } = mockRpc(() => ({ ok: true, generation: 1, data: {} }))
+    vi.spyOn(core, 'getSharedMuweaveRpcClient').mockReturnValue(rpc)
+    const block = { content: JSON.stringify({ status: 'waiting_spend_approval', projectMatch: 'matched', approval_id: 'appr_1' }) }
+    const view = render(<CostApprovalCard phase="result" block={block} />)
+    expect(view.getByText('待预算批复')).toBeTruthy()
+    expect(calls).toHaveLength(0)
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: '批准' })) })
+    expect(calls).toEqual([{ action: 'closure.spend.approve', payload: { approvalId: 'appr_1' }, opts: { humanAction: true } }])
   })
 
   it('renders TasteRuleCard and toggles candidate rules to active', async () => {
@@ -533,7 +575,8 @@ describe('Wave 2 & 3 Toolviews, Drawer, Pill, and FloatingAgent Go-Kernel UI', (
       />,
     )
     expect(gateView.container.textContent).toContain('雨夜回声')
-    expect(gateView.container.textContent).toContain('exported')
+    expect(gateView.container.textContent).toContain('已导出')
+    expect(gateView.container.textContent).not.toContain('exported')
     expect(gateView.container.textContent).toContain('预估 ¥5.00')
     expect(gateView.container.textContent).toContain('20 镜')
     expect(gateView.container.textContent).toContain('品味规则 4')

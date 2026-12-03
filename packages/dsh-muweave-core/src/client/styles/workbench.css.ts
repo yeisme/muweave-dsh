@@ -11,6 +11,22 @@ export const WORKBENCH_CSS = `
   white-space: nowrap;
 }
 
+.mw-go-steps {
+  display: flex;
+  gap: var(--mw-s-1);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.mw-go-steps > li {
+  flex: 1;
+  height: var(--mw-s-1);
+  background: var(--mw-fill-2);
+  border-radius: var(--mw-r-pill);
+}
+.mw-go-steps > [data-done="true"] { background: var(--mw-label-2); }
+.mw-go-steps > [aria-current="step"] { background: var(--mw-accent); }
+
 /* ---------- F1: binding inspector and derived groups (docs/design/project-features-next.md F1) ----------
    Hairline-separated rows on the project popover's glass, no new colours; the state pill borrows the
    shared tone map. Both surfaces enter with mw-fade-in; the global reduced-motion rule stops them. */
