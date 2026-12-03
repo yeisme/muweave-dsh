@@ -37,6 +37,7 @@ declare global {
 
 const DATA_REFRESH_EVENTS = new Set([
   'project.updated',
+  'project.switched',
   'bible.locked',
   'shot.reviewed',
   'qa.progress',

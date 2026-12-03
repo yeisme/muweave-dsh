@@ -746,6 +746,8 @@ export {
 export { ALLOWLISTED_CLI_CARDS_BROWSER, BUILTIN_CREATOR_TEMPLATES } from '../host-safe-catalog'
 export { clearSharedMediaCache, sharedMediaCache, type SharedMediaCache, type SharedMediaEntry } from './media-cache'
 export * from '../protocol'
+export * from '../go-kernel/stage-labels'
+export type { GoProjectSummary, GoProjectsListResult } from '../go-kernel/types'
 export {
   Callout,
   CompanionList,

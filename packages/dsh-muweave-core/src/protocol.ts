@@ -18,6 +18,7 @@ import type {
   ParsedAgentRefUriV1,
 } from '@yeisme/muweave-bundle/consumer'
 import { findPlaintextCredential } from '@yeisme/muweave-bundle/consumer'
+import { isSafeGoIdentifier } from './go-kernel/types'
 import { CAPABILITY_RPC_ACTIONS } from './capability-protocol'
 import { BOT_TASK_RPC_ACTIONS } from './bot-task/protocol'
 import type { LEGACY_VISUAL_PRESET_ID } from './tabs-presets'
@@ -206,6 +207,7 @@ export const RPC_ACTIONS = [
   'learnings.record',
   'learnings.delete',
   'closure.status',
+  'closure.projects.list',
   'closure.events.poll',
   'closure.assistant.capabilities',
   'closure.assistant.sessions.list',
@@ -458,6 +460,9 @@ export function validateIncomingRpcBody(raw: unknown):
   const payload = obj.payload === undefined ? {} : obj.payload
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
     return { ok: false, code: 'muweave/invalid_payload', message: 'Payload must be an object' }
+  }
+  if (obj.action === 'closure.projects.list' && 'workspaceId' in payload && payload.workspaceId !== undefined && !isSafeGoIdentifier(payload.workspaceId)) {
+    return { ok: false, code: 'muweave/invalid_workspace', message: 'Invalid workspace identifier' }
   }
   const credHit = findPlaintextCredential(payload)
   if (credHit) {

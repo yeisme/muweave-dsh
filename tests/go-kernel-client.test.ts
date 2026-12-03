@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
@@ -9,6 +9,9 @@ import {
   GoKernelHttpClient,
   MUWEAVE_EVENTS_PATH,
   parseGoCapabilities,
+  parseGoProjectsResponse,
+  isGoClosureEventType,
+  validateIncomingRpcBody,
   parseGoSession,
   parseGoTurn,
   resolveGoKernelBaseUrl,
@@ -20,6 +23,7 @@ import {
   type MuweaveRpcClient,
 } from '@yeisme/dsh-muweave-core/client'
 import { containsHostPath, findPlaintextCredential } from '@yeisme/muweave-bundle'
+import { BATCH_QUERY_ALLOWLIST } from '../packages/dsh-muweave-core/src/agent-context/types'
 
 const tempDirs: string[] = []
 const services: CreatorHostService[] = []
@@ -33,6 +37,89 @@ afterEach(async () => {
 })
 
 describe('GoKernelHttpClient, 7e038cd wire schema, SSE relay & 403/409 gates', () => {
+  it('reads only the loopback directory and returns allowlisted, redacted project summaries', async () => {
+    const project = {
+      project_id: 'p1', title: 'Demo /Users/alice/demo', stage: 'camera_video', revision: 2, episode_number: 1,
+      active: false, updated_at: '2026-12-01', shot_count: 0, bible_count: 4, confirmed_minor: 0,
+      budget_limit_minor: 2500, currency: 'CNY', provider_payload: { prompt: 'private' },
+      dir: '/Users/alice/demo', path: 'a', project_dir: 'b', workspace_path: 'c', media_root: 'd',
+    }
+    const fetchImpl = vi.fn(async () => Response.json({ active_project_id: 'p1', projects: [
+      project, { project_id: '/Users/alice/unsafe' }, { project_id: 'C:\\test\\unsafe' },
+      { project_id: 'p2', title: 'Other Bearer test_token_12345678', active: true },
+    ] }))
+    const client = new GoKernelHttpClient({ baseUrl: 'http://localhost:4396', fetchImpl })
+    const result = await client.listProjects()
+    expect(fetchImpl).toHaveBeenCalledExactlyOnceWith('http://localhost:4396/api/v1/projects', expect.objectContaining({ method: 'GET', redirect: 'manual' }))
+    expect(result).toEqual({ status: 'ready', available: true, studioBaseUrl: client.studioBaseUrl, active_project_id: 'p1', projects: [
+      { project_id: 'p1', title: 'Demo [path-redacted]', stage: 'camera_video', revision: 2, episode_number: 1,
+        active: true, updated_at: '2026-12-01', shot_count: 0, bible_count: 4, confirmed_minor: 0, budget_limit_minor: 2500, currency: 'CNY' },
+      { project_id: 'p2', title: expect.stringContaining('redacted'), active: false },
+    ] })
+    expect(containsHostPath(result)).toBe(false)
+    expect(findPlaintextCredential(result)).toBeUndefined()
+  })
+
+  it('supports legacy arrays, items, nullable projects and absent or conflicting active flags', () => {
+    const row = { project_id: 'a', active: true }
+    for (const raw of [[row], { items: [row] }]) {
+      expect(parseGoProjectsResponse(raw)).toEqual({ active_project_id: 'a', projects: [{ ...row, title: 'a' }] })
+    }
+    for (const raw of [[], { items: [] }, { projects: null }]) {
+      expect(parseGoProjectsResponse(raw)).toEqual({ active_project_id: null, projects: [] })
+    }
+    for (const raw of [{ active_project_id: '/private/tmp/secret', projects: [row] }, [row, { ...row, project_id: 'b' }]]) {
+      const result = parseGoProjectsResponse(raw)
+      expect(result?.active_project_id).toBeNull()
+      expect(result?.projects.some((p) => p.active)).toBe(false)
+    }
+  })
+
+  it.each([404, 503, 302, 'invalid JSON', 'invalid shape', 'invalid rows', 'offline', 'timeout'])('degrades honestly for %s', async (failure) => {
+    const client = new GoKernelHttpClient({ timeoutMs: 10, fetchImpl: async (_url, init) => {
+      if (failure === 'offline') throw new Error('unreachable')
+      if (failure === 'timeout') return new Promise((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason)))
+      if (typeof failure === 'number') return Response.json({ message: 'Error at /tmp/private/info' }, { status: failure })
+      if (failure === 'invalid JSON') return new Response('{')
+      return Response.json(failure === 'invalid rows' ? [123] : { projects: {} })
+    } })
+    const result = await client.listProjects()
+    expect(result).toEqual({ available: false, status: failure === 'offline' || failure === 'timeout' ? 'offline' : 'unavailable',
+      studioBaseUrl: client.studioBaseUrl, active_project_id: null, projects: [], reason: expect.any(String) })
+    expect(containsHostPath(result.reason)).toBe(false)
+  })
+
+  it('rejects unsafe workspace IDs before fetching and reads the workspace binding without changing it', async () => {
+    const ws = await mkdtemp(path.join(tmpdir(), 'mw-go-projects-'))
+    const pd = await mkdtemp(path.join(tmpdir(), 'mw-go-plugin-'))
+    tempDirs.push(ws, pd)
+    const fetchImpl = vi.fn(async () => Response.json([{ project_id: 'p1', active: true }]))
+    const host = new CreatorHostService({ defaultWorkspaceDir: ws, pluginDataDir: pd, goKernelFetchImpl: fetchImpl, enableGoKernelInTest: true })
+    services.push(host)
+    const action = 'closure.projects.list'
+    expect(BATCH_QUERY_ALLOWLIST).toContain(action)
+    for (const workspaceId of ['/Users/alice/private', 'Bearer test_token_12345678', { path: '/tmp/foo' }]) {
+      expect(await host.handleRpcAction(action, { workspaceId })).toMatchObject({ ok: false, error: { code: 'muweave/invalid_workspace' } })
+    }
+    expect(validateIncomingRpcBody({ action, payload: { workspaceId: 'Bearer test_token_12345678' } })).toMatchObject({ ok: false, code: 'muweave/invalid_workspace' })
+    expect(fetchImpl).not.toHaveBeenCalled()
+    const generation = host.currentGeneration()
+    expect(await host.handleRpcAction(action, {})).toMatchObject({ ok: true, data: { projectMatch: 'unbound' } })
+    expect(await readdir(ws)).not.toContain('.muweave')
+    const dir = path.join(ws, '.muweave')
+    await mkdir(dir)
+    for (const [project_id, projectMatch] of [['p1', 'matched'], ['p2', 'mismatch']]) {
+      const contents = JSON.stringify({ project_id, revision: 51 })
+      const filename = path.join(dir, 'project.json')
+      await writeFile(filename, contents)
+      expect(await host.handleRpcAction(action, {})).toMatchObject({ ok: true, data: { workspaceProjectId: project_id, projectMatch, active_project_id: 'p1' } })
+      expect(await readFile(filename, 'utf8')).toBe(contents)
+      expect(await readdir(dir)).toEqual(['project.json'])
+    }
+    expect(host.currentGeneration()).toBe(generation)
+    expect(isGoClosureEventType('project.switched')).toBe(true)
+  })
+
   it('enforces loopback-only URLs to prevent SSRF', () => {
     expect(resolveGoKernelBaseUrl('http://127.0.0.1:4196')).toBe('http://127.0.0.1:4196')
     expect(resolveGoKernelBaseUrl('http://localhost:4299')).toBe('http://localhost:4299')

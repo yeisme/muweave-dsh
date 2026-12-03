@@ -2,6 +2,7 @@ import { containsHostPath, findPlaintextCredential } from '@yeisme/muweave-bundl
 import { DEFAULT_STUDIO_BASE_URL, validateStudioBaseUrl } from '../studio-link'
 import {
   parseGoCapabilities,
+  parseGoProjectsResponse,
   parseGoSession,
   parseGoSessionSummary,
   parseGoTurn,
@@ -16,6 +17,7 @@ import {
   type GoClosureSnapshot,
   type GoKernelAvailability,
   type GoProjectState,
+  type GoProjectsListResult,
   type GoSpendApproval,
   type GoSpendLedger,
   type GoTasteRule,
@@ -138,7 +140,8 @@ export class GoKernelHttpClient {
 
   private async requestJson<T>(
     endpointPath: string,
-    init: { method?: 'GET' | 'POST'; body?: unknown; timeoutMs?: number; headers?: Record<string, string> } = {},
+    init: { method?: 'GET' | 'POST'; body?: unknown; timeoutMs?: number; headers?: Record<string, string>; redirect?: RequestRedirect } = {},
+    parse: (raw: unknown) => T = (raw) => sanitizeGoValue(raw) as T,
   ): Promise<{ ok: true; status: number; data: T } | { ok: false; offline: boolean; status?: number; code: string; message: string; gateCode?: GoClosureGateCode }> {
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), init.timeoutMs ?? this.timeoutMs)
@@ -151,12 +154,13 @@ export class GoKernelHttpClient {
       const res = await this.fetchImpl(`${this.baseUrl}${endpointPath}`, {
         method: init.method ?? 'GET',
         headers,
+        ...(init.redirect ? { redirect: init.redirect } : {}),
         ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
         signal: controller.signal,
       })
+      const text = await res.text()
       let parsed: unknown = null
       try {
-        const text = await res.text()
         parsed = text ? JSON.parse(text) : null
       } catch {
         parsed = null
@@ -165,7 +169,7 @@ export class GoKernelHttpClient {
         const meta = extractErrorMeta(parsed, res.status)
         return { ok: false, offline: false, status: res.status, ...meta }
       }
-      return { ok: true, status: res.status, data: sanitizeGoValue(parsed) as T }
+      return { ok: true, status: res.status, data: parse(parsed) }
     } catch (err) {
       const msg = err instanceof Error && err.name === 'AbortError'
         ? `Go kernel request timed out (${this.baseUrl})`
@@ -195,6 +199,17 @@ export class GoKernelHttpClient {
       status: 'ready',
       httpStatus: res.status,
       project: raw as unknown as GoProjectState,
+    }
+  }
+
+  async listProjects(): Promise<GoProjectsListResult> {
+    const res = await this.requestJson('/api/v1/projects', { method: 'GET', redirect: 'manual' }, parseGoProjectsResponse)
+    const studioBaseUrl = this.studioBaseUrl
+    if (res.ok && res.data) return { status: 'ready', available: true, studioBaseUrl, ...res.data }
+    return {
+      status: !res.ok && res.offline ? 'offline' : 'unavailable',
+      available: false, studioBaseUrl, active_project_id: null, projects: [],
+      reason: res.ok ? 'Invalid Go project list' : res.message,
     }
   }
 

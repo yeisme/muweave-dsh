@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { type ButtonHTMLAttributes, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { parseAgentRefUris } from '@yeisme/muweave-bundle/consumer'
+import { formatLocalStageLabel, formatProductionStepCount } from '../go-kernel/stage-labels'
 import {
   sanitizeGoString,
   type GoAssistantSession,
@@ -7,13 +8,13 @@ import {
   type GoAssistantTurn,
   type GoInternalTraceStep,
   type GoPendingAction,
-  type GoTasteRule,
+  type GoClosureSnapshot,
 } from '../go-kernel/types'
 import type { MuweaveElementSummaryV1 } from '../protocol'
 import { buildStudioDeepLink, normalizeGoSafeRef, validateStudioBaseUrl, type StudioRouteId } from '../studio-link'
 import { getGoClosureEventsSnapshot, subscribeGoClosureEvents } from './closure-events'
 import { publishMuweaveDataChanged, subscribeMuweaveDataChanged } from './data-events'
-import type { MuweaveTranslator } from './i18n'
+import { statusLabel, type MuweaveTranslator } from './i18n'
 import { getSharedMuweaveRpcClient, type MuweaveRpcClient } from './rpc-client'
 import { elementIdFromRef } from './session-log'
 import {
@@ -25,6 +26,17 @@ import {
 } from './theater/registry'
 import { createMuweaveMemoryAtSource, sessionRefFrom } from './triggers'
 import { Icon, IconButton } from './ui'
+
+export function openSafeStudio(url?: string): void {
+  if (!url || typeof window === 'undefined') return
+  try {
+    const parsed = new URL(url)
+    if (parsed.username || parsed.password || !validateStudioBaseUrl(parsed.origin)) return
+    window.open(parsed.toString(), '_blank', 'noopener,noreferrer')
+  } catch {
+    // ignore malformed URL
+  }
+}
 
 export const FLOATING_AGENT_INDIVIDUAL_CHIP_LIMIT = 8
 export const FLOATING_AGENT_MAX_STAGED_BYTES = 32 * 1024
@@ -90,8 +102,10 @@ function getHolder(): SharedFloatingStoreHolder {
   return globalThis.__YEISME_MUWEAVE_FLOAT_STORE__
 }
 
-function notifyListeners(): void {
-  for (const fn of getHolder().listeners) fn()
+function updateFloatingState(patch: Partial<FloatingAgentStoreState>): void {
+  const holder = getHolder()
+  holder.state = { ...holder.state, ...patch }
+  for (const notify of holder.listeners) notify()
 }
 
 export function subscribeFloatingAgent(listener: () => void): () => void {
@@ -110,73 +124,47 @@ export function registerMuweavePanelId(panelId: string): () => void {
   const h = getHolder()
   const nextSet = new Set(h.state.activeMuweavePanelIds)
   nextSet.add(panelId)
-  h.state = { ...h.state, activeMuweavePanelIds: nextSet }
-  notifyListeners()
+  updateFloatingState({ activeMuweavePanelIds: nextSet })
   return () => {
     const cur = getHolder()
     const afterSet = new Set(cur.state.activeMuweavePanelIds)
     afterSet.delete(panelId)
-    cur.state = { ...cur.state, activeMuweavePanelIds: afterSet }
-    notifyListeners()
+    updateFloatingState({ activeMuweavePanelIds: afterSet })
   }
 }
 
 export function publishMuweavePageBounds(bounds: PageRectBounds | undefined): void {
-  const h = getHolder()
-  h.state = { ...h.state, pageBounds: bounds }
-  notifyListeners()
+  updateFloatingState({ pageBounds: bounds })
 }
 
 export function publishKnownElementsForTriggers(elements: MuweaveElementSummaryV1[]): void {
-  const h = getHolder()
-  h.state = { ...h.state, knownElements: elements }
-  notifyListeners()
+  updateFloatingState({ knownElements: elements })
 }
 
 export function setFloatingAgentMode(mode: FloatingAgentMode): void {
-  const h = getHolder()
-  h.state = { ...h.state, mode }
-  notifyListeners()
+  updateFloatingState({ mode })
 }
 
 export function setFloatingAgentDraft(text: string): void {
-  const h = getHolder()
-  h.state = { ...h.state, draftText: text }
-  notifyListeners()
+  updateFloatingState({ draftText: text })
 }
 
 export function setFloatingAgentTargetBot(botId: string): void {
   const h = getHolder()
   const normalized = botId.trim() || 'muweave-manager'
   if (h.state.targetBotId === normalized) return
-  h.state = { ...h.state, targetBotId: normalized }
-  notifyListeners()
+  updateFloatingState({ targetBotId: normalized })
 }
 
 export function publishBackgroundWorkerCount(count: number): void {
   const h = getHolder()
   const safe = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0
   if (h.state.backgroundWorkerCount === safe) return
-  h.state = { ...h.state, backgroundWorkerCount: safe }
-  notifyListeners()
+  updateFloatingState({ backgroundWorkerCount: safe })
 }
 
 export function stageItemToFloatingAgent(item: Omit<StagedComposerItem, 'id'>): void {
-  const h = getHolder()
-  const exists = h.state.staged.some((s) => s.kind === item.kind && s.ref === item.ref)
-  if (!exists) {
-    const usedBytes = h.state.staged.reduce((acc, s) => acc + utf8ByteLength(s.serializedLine) + 1, 0)
-    const nextSize = utf8ByteLength(item.serializedLine) + 1
-    if (usedBytes + nextSize > FLOATING_AGENT_MAX_STAGED_BYTES) {
-      return
-    }
-  }
-  const nextStaged = exists
-    ? h.state.staged
-    : [...h.state.staged, { ...item, id: `${item.kind}:${item.ref}` }]
-  const nextMode = h.state.mode === 'pill' ? 'bar' : h.state.mode
-  h.state = { ...h.state, staged: nextStaged, mode: nextMode }
-  notifyListeners()
+  stageItems([item], {}, false)
 }
 
 function utf8ByteLength(text: string): number {
@@ -193,6 +181,14 @@ function utf8ByteLength(text: string): number {
 export function stageItemsToFloatingAgent(
   items: readonly Omit<StagedComposerItem, 'id'>[],
   options: { groupLabel?: string; maxBytes?: number } = {},
+): StageItemsResult {
+  return stageItems(items, options, true)
+}
+
+function stageItems(
+  items: readonly Omit<StagedComposerItem, 'id'>[],
+  options: { groupLabel?: string; maxBytes?: number },
+  expandOnOverflow: boolean,
 ): StageItemsResult {
   const maxBytes = options.maxBytes ?? FLOATING_AGENT_MAX_STAGED_BYTES
   const unique: Array<Omit<StagedComposerItem, 'id'>> = []
@@ -227,8 +223,9 @@ export function stageItemsToFloatingAgent(
       added.push({ ...item, id })
     }
 
-    h.state = { ...h.state, staged: [...h.state.staged, ...added], mode: nextMode }
-    notifyListeners()
+    if (expandOnOverflow || added.length || !truncatedCount) {
+      updateFloatingState({ staged: [...h.state.staged, ...added], mode: nextMode })
+    }
     return { stagedCount: added.length, grouped: false, truncatedCount }
   }
 
@@ -265,8 +262,7 @@ export function stageItemsToFloatingAgent(
   }
 
   const filtered = h.state.staged.filter((s) => s.id !== groupChip.id)
-  h.state = { ...h.state, staged: [...filtered, groupChip], mode: nextMode }
-  notifyListeners()
+  updateFloatingState({ staged: [...filtered, groupChip], mode: nextMode })
   return { stagedCount: included, grouped: true, truncatedCount }
 }
 
@@ -274,14 +270,15 @@ export function removeStagedItemFromFloatingAgent(id: string): void {
   const h = getHolder()
   const nextStaged = h.state.staged.filter((s) => s.id !== id)
   if (nextStaged.length === h.state.staged.length) return
-  h.state = { ...h.state, staged: nextStaged }
-  notifyListeners()
+  updateFloatingState({ staged: nextStaged })
 }
 
 export function clearFloatingAgentStaged(): void {
-  const h = getHolder()
-  h.state = { ...h.state, staged: [] }
-  notifyListeners()
+  updateFloatingState({ staged: [] })
+}
+
+function QuickChip(props: ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button type="button" className="mw-float-quick-chip" {...props} />
 }
 
 interface QuickPromptChip {
@@ -292,29 +289,48 @@ interface QuickPromptChip {
   promptEn: string
 }
 
+function quickPrompt(id: string, labelZh: string, labelEn: string, promptZh: string, promptEn: string): QuickPromptChip {
+  return { id, labelZh, labelEn, promptZh, promptEn }
+}
+
+export interface GoSlashHint extends Readonly<QuickPromptChip> {
+  readonly cmd: string
+}
+
+const GO_SLASH_HINTS: readonly GoSlashHint[] = [
+  ['status', '当前进度', 'Progress', '汇总进度与阻塞项。', 'Summarize progress and blockers.'],
+  ['plan', '只读规划', 'Plan', '只读规划下一步。', 'Plan the next steps in read-only mode.'],
+  ['audit', 'S2 审计', 'S2 audit', '审计镜头 S2 一致性。', 'Check shot consistency for S2.'],
+  ['budget', '预算核对', 'Budget', '核对已确认支出与待审费用。', 'Compare confirmed spend and pending costs.'],
+  ['export', '交付检查', 'Delivery', '列出缺失的交付项。', 'List missing deliverables.'],
+].map(([id, labelZh, labelEn, promptZh, promptEn]) => {
+  const cmd = '/' + id
+  return { cmd, ...quickPrompt(id, cmd + ' · ' + labelZh, cmd + ' · ' + labelEn, promptZh, promptEn) }
+})
+
 const ROOM_QUICK_CHIPS: Record<string, readonly QuickPromptChip[]> = {
   'muweave-drama': [
-    { id: 'drama-missing', labelZh: '诊断缺媒镜头', labelEn: 'Diagnose missing media', promptZh: '请诊断当前剧集分镜中缺失关键帧、视频或音频的镜头，并按优先级给出补齐建议。', promptEn: 'Diagnose shots missing keyframe, video, or audio and prioritize fixes.' },
-    { id: 'drama-revisions', labelZh: '汇总待修改批注', labelEn: 'Summarize revisions', promptZh: '请汇总当前所有标为「需修改」的镜头批注，整理成可执行返工清单。', promptEn: 'Summarize all needs_revision director notes into an actionable checklist.' },
+    quickPrompt('drama-missing', '诊断缺媒镜头', 'Diagnose missing media', '请诊断当前剧集分镜中缺失关键帧、视频或音频的镜头，并按优先级给出补齐建议。', 'Diagnose shots missing keyframe, video, or audio and prioritize fixes.'),
+    quickPrompt('drama-revisions', '汇总待修改批注', 'Summarize revisions', '请汇总当前所有标为「需修改」的镜头批注，整理成可执行返工清单。', 'Summarize all needs_revision director notes into an actionable checklist.'),
   ],
   'muweave-script': [
-    { id: 'script-hook', labelZh: '精修前3秒钩子', labelEn: 'Polish 3s hook', promptZh: '请检查本集开场前 3 秒钩子与核心冲突，给出更有张力的竖屏短剧改写建议。', promptEn: 'Review and sharpen the opening 3-second hook and conflict for vertical drama.' },
-    { id: 'script-breakdown', labelZh: '按本场拆解 9:16 分镜', labelEn: 'Break down 9:16 shots', promptZh: '请按当前剧本场次拆解 9:16 竖屏分镜表，注明景别、运镜与建议时长。', promptEn: 'Break down the current script scene into a 9:16 vertical storyboard with timing.' },
+    quickPrompt('script-hook', '精修前3秒钩子', 'Polish 3s hook', '请检查本集开场前 3 秒钩子与核心冲突，给出更有张力的竖屏短剧改写建议。', 'Review and sharpen the opening 3-second hook and conflict for vertical drama.'),
+    quickPrompt('script-breakdown', '按本场拆解 9:16 分镜', 'Break down 9:16 shots', '请按当前剧本场次拆解 9:16 竖屏分镜表，注明景别、运镜与建议时长。', 'Break down the current script scene into a 9:16 vertical storyboard with timing.'),
   ],
   'muweave-assets': [
-    { id: 'eikona-style-census', labelZh: '对比选中参考图画风一致性', labelEn: 'Compare visual style consistency', promptZh: '请对比当前选中的参考图，分析画风、色板断层与角色造型一致性，并给出建议保留的母版候选。', promptEn: 'Compare selected reference images for visual style, palette drift, and character consistency.' },
-    { id: 'eikona-turnaround', labelZh: '角色三视图配方', labelEn: 'Character turnaround', promptZh: '请为当前主角生成一致性角色三视图提示词配方（正面/侧面/背面）。', promptEn: 'Draft a consistent 3-view character turnaround prompt recipe.' },
-    { id: 'eikona-sunburst', labelZh: '核对 Sunburst 规格', labelEn: 'Check Sunburst spec', promptZh: '请核对当前视觉候选的 Sunburst 像素尺寸（WxH）与画幅比例是否合规。', promptEn: 'Verify Sunburst WxH pixel dimensions and aspect ratios for current candidates.' },
+    quickPrompt('eikona-style-census', '对比选中参考图画风一致性', 'Compare visual style consistency', '请对比当前选中的参考图，分析画风、色板断层与角色造型一致性，并给出建议保留的母版候选。', 'Compare selected reference images for visual style, palette drift, and character consistency.'),
+    quickPrompt('eikona-turnaround', '角色三视图配方', 'Character turnaround', '请为当前主角生成一致性角色三视图提示词配方（正面/侧面/背面）。', 'Draft a consistent 3-view character turnaround prompt recipe.'),
+    quickPrompt('eikona-sunburst', '核对 Sunburst 规格', 'Check Sunburst spec', '请核对当前视觉候选的 Sunburst 像素尺寸（WxH）与画幅比例是否合规。', 'Verify Sunburst WxH pixel dimensions and aspect ratios for current candidates.'),
   ],
   'muweave-schedule': [
-    { id: 'sched-week', labelZh: '建议本周排期', labelEn: 'Suggest weekly plan', promptZh: '请结合待排池与当前交付节点，建议本周最优发布排期方案。', promptEn: 'Suggest an optimal publishing schedule for this week from the backlog.' },
-    { id: 'sched-risks', labelZh: '检查阻塞交付项', labelEn: 'Check blocked items', promptZh: '请排查本月已排内容中尚未就绪或存在资产阻塞的风险项。', promptEn: 'Check scheduled items this month for unready assets or delivery blockers.' },
+    quickPrompt('sched-week', '建议本周排期', 'Suggest weekly plan', '请结合待排池与当前交付节点，建议本周最优发布排期方案。', 'Suggest an optimal publishing schedule for this week from the backlog.'),
+    quickPrompt('sched-risks', '检查阻塞交付项', 'Check blocked items', '请排查本月已排内容中尚未就绪或存在资产阻塞的风险项。', 'Check scheduled items this month for unready assets or delivery blockers.'),
   ],
 }
 
 const DEFAULT_QUICK_CHIPS: readonly QuickPromptChip[] = [
-  { id: 'default-progress', labelZh: '汇总当前制作进度', labelEn: 'Production status', promptZh: '请汇总当前工作区的剧本、视觉、分镜与排期整体进度。', promptEn: 'Summarize current script, visual, storyboard, and schedule progress.' },
-  { id: 'default-diagnose', labelZh: '检查阻塞与缺口', labelEn: 'Check blockers', promptZh: '请检查当前项目中的资产阻塞、审片待改项与未同步状态。', promptEn: 'Check project asset blockers, pending revisions, and sync health.' },
+  quickPrompt('default-progress', '汇总当前制作进度', 'Production status', '请汇总当前工作区的剧本、视觉、分镜与排期整体进度。', 'Summarize current script, visual, storyboard, and schedule progress.'),
+  quickPrompt('default-diagnose', '检查阻塞与缺口', 'Check blockers', '请检查当前项目中的资产阻塞、审片待改项与未同步状态。', 'Check project asset blockers, pending revisions, and sync health.'),
 ]
 
 export interface DshFloatingAgentProps {
@@ -387,7 +403,15 @@ export function FloatingAgentOverlay({
     traceOpen?: boolean
     tasteCount: number
     studioBaseUrl?: string
+    goAvailable?: boolean
+    stage?: string
+    projectTitle?: string
+    projectMatch?: GoClosureSnapshot['projectMatch']
   }>({ sessions: [], history: [], trace: [], actions: [], tasteCount: 0 })
+
+  const patchGoUi = useCallback((patch: Partial<typeof goUi>) => {
+    setGoUi((current) => ({ ...current, ...patch }))
+  }, [])
 
   useEffect(() => {
     const onResize = () => setTick((n) => n + 1)
@@ -405,31 +429,36 @@ export function FloatingAgentOverlay({
   const hostPanel = usePanelInfo ? usePanelInfo((info) => info.activePanelId) : (panelFb ?? null)
   const visible = Boolean(hostPanel && snap.activeMuweavePanelIds.has(hostPanel))
 
+  const lastRosterRequest = useRef(0)
   const loadRoster = useCallback(async () => {
     if (!visible) return
+    const request = ++lastRosterRequest.current
     const sc = workspaceId ? { workspaceId } : {}
     const [r, tR] = await Promise.all((['bot.roster', 'task.list'] as const).map((m) => ar.call<Record<string, unknown>>(m as never, sc).catch(() => null)))
+    if (request !== lastRosterRequest.current) return
     setBs((s) => ({
       ...s,
       ...(r?.ok && Array.isArray(r.data?.bots) ? { roster: (r.data.bots as FloatBotRow[]).filter((b) => b.state !== 'retired') } : {}),
       ...(tR?.ok && Array.isArray(tR.data?.tasks) ? { workers: (tR.data.tasks as Array<{ status?: string; assignedTo?: { botId?: string } }>).filter((tk) => tk.assignedTo?.botId && tk.assignedTo.botId !== 'muweave-manager' && /^(?:running|assigned|waiting_)/.test(tk.status ?? '')).length } : {}),
     }))
     if (snap.mode === 'panel') {
-      const cs = await ar.call<{ available?: boolean; activeTasteRules?: GoTasteRule[]; studioBaseUrl?: string }>('closure.status' as never, {}).catch(() => null)
-      if (cs?.ok && cs.data) {
-        setGoUi((g) => ({
-          ...g,
-          tasteCount: Array.isArray(cs.data.activeTasteRules) ? cs.data.activeTasteRules.length : 0,
-          ...(typeof cs.data.studioBaseUrl === 'string' ? { studioBaseUrl: cs.data.studioBaseUrl } : {}),
-        }))
-      }
+      const cs = await ar.call<GoClosureSnapshot>('closure.status', sc).catch(() => null)
+      if (request !== lastRosterRequest.current) return
+      const data = cs?.ok ? cs.data : undefined
+      patchGoUi({
+        goAvailable: data?.available === true, stage: data?.project?.stage,
+        projectTitle: data?.project?.title, projectMatch: data?.projectMatch,
+        tasteCount: data?.activeTasteRules?.length ?? 0,
+        studioBaseUrl: data?.studioBaseUrl,
+      })
     }
-  }, [ar, snap.mode, visible, workspaceId])
+  }, [ar, patchGoUi, snap.mode, visible, workspaceId])
 
   useEffect(() => {
     if (!visible) return undefined
     void loadRoster()
-    return subscribeMuweaveDataChanged(() => void loadRoster())
+    const unsubscribe = subscribeMuweaveDataChanged(() => void loadRoster())
+    return () => { lastRosterRequest.current++; unsubscribe() }
   }, [visible, loadRoster])
 
   const syncBot = useCallback(
@@ -447,16 +476,17 @@ export function FloatingAgentOverlay({
 
   useEffect(() => { if (visible) void syncBot(snap.targetBotId) }, [visible, snap.targetBotId, syncBot])
 
-  const goPanelOpen = visible && snap.targetBotId === 'go-producer' && snap.mode === 'panel'
+  const goProducer = snap.targetBotId === 'go-producer'
+  const goPanelOpen = visible && goProducer && snap.mode === 'panel'
   const goSessionPending = Boolean(goUi.requestedSessionId || (goPanelOpen && goUi.loadingSessions))
   useEffect(() => {
     if (!goPanelOpen) return
     const ac = new AbortController()
-    setGoUi((g) => ({ ...g, loadingSessions: true }))
+    patchGoUi({ loadingSessions: true })
     void ar.call<{ sessions?: GoAssistantSessionSummary[] }>('closure.assistant.sessions.list', {}, ac.signal).catch(() => null).then((res) => {
       if (ac.signal.aborted) return
       if (!res?.ok) {
-        setGoUi((g) => ({ ...g, loadingSessions: false, err: sanitizeGoString(res?.error.message || sessionUnavailable) }))
+        patchGoUi({ loadingSessions: false, err: sanitizeGoString(res?.error.message || sessionUnavailable) })
         return
       }
       const summaries = Array.isArray(res.data.sessions) ? res.data.sessions : []
@@ -471,7 +501,7 @@ export function FloatingAgentOverlay({
       })
     })
     return () => ac.abort()
-  }, [ar, goPanelOpen, sessionUnavailable])
+  }, [ar, goPanelOpen, patchGoUi, sessionUnavailable])
 
   useEffect(() => {
     const sessionId = goUi.requestedSessionId
@@ -482,19 +512,19 @@ export function FloatingAgentOverlay({
       const session = res?.ok ? res.data.session : undefined
       if (!session || session.id !== sessionId) {
         const err = res && !res.ok ? sanitizeGoString(res.error.message || res.error.code) : sessionUnavailable
-        setGoUi((g) => ({ ...g, requestedSessionId: undefined, err }))
+        patchGoUi({ requestedSessionId: undefined, err })
         return
       }
       const history = Array.isArray(session.turns) ? session.turns.slice(-6) : []
       const last = [...history].reverse().find((turn) => turn.role === 'assistant')
       const eventsAtSessionLoad = getGoClosureEventsSnapshot()
-      setGoUi((g) => ({
-        ...g, requestedSessionId: undefined, sessionId: session.id, sessionTitle: session.title, history, eventsAtSessionLoad,
+      patchGoUi({
+        requestedSessionId: undefined, sessionId: session.id, sessionTitle: session.title, history, eventsAtSessionLoad,
         reply: last?.content, trace: last?.trace ?? [], actions: last?.pending_actions ?? [], traceOpen: false, err: undefined,
-      }))
+      })
     })
     return () => ac.abort()
-  }, [ar, goUi.requestedSessionId, sessionUnavailable])
+  }, [ar, goUi.requestedSessionId, patchGoUi, sessionUnavailable])
 
   const mSrc = useMemo(() => createMuweaveMemoryAtSource({ rpc: { call: (a, p, s) => ar.call(a as never, p, s) }, workspaceId }), [ar, workspaceId])
   const memM = useMemo(() => /(?:^|\s)@mem:([^\s]*)$/.exec(snap.draftText), [snap.draftText])
@@ -513,7 +543,7 @@ export function FloatingAgentOverlay({
   if (!visible) return null
 
   const goTitle = isEn ? 'Producer Session' : '制片人会话'
-  const goSendDisabled = snap.targetBotId === 'go-producer' && Boolean(goUi.busy || goSessionPending)
+  const goSendDisabled = goProducer && Boolean(goUi.busy || goSessionPending)
   function botLabel(id: string) {
     if (id === 'muweave-manager') return isEn ? 'Manager Agent (DSH)' : '总控 Agent (DSH)'
     if (id === 'go-producer') return isEn ? 'Local Producer (Go)' : '本地制片人 (Go 闭环)'
@@ -529,10 +559,10 @@ export function FloatingAgentOverlay({
 
   const send = async () => {
     const text = [...snap.staged.map((s) => s.serializedLine), snap.draftText.trim()].filter(Boolean).join('\n')
-    if (snap.targetBotId === 'go-producer') {
+    if (goProducer) {
       if (!text || goSendDisabled) return
       setFloatingAgentMode('panel')
-      setGoUi((g) => ({ ...g, busy: true, err: undefined, eventsAtSessionLoad: closureEv }))
+      patchGoUi({ busy: true, err: undefined, eventsAtSessionLoad: closureEv })
       const res = await ar.call<{ sessionId?: string; studioBaseUrl?: string; turn?: { id?: string; content?: string; trace?: GoInternalTraceStep[]; pending_actions?: GoPendingAction[] } }>(
         'closure.assistant.turn' as never,
         {
@@ -543,7 +573,7 @@ export function FloatingAgentOverlay({
         },
       )
       if (!res.ok) {
-        setGoUi((g) => ({ ...g, busy: false, err: res.error?.message || res.error?.code }))
+        patchGoUi({ busy: false, err: res.error?.message || res.error?.code })
         return
       }
       setFloatingAgentDraft('')
@@ -599,6 +629,7 @@ export function FloatingAgentOverlay({
   const position = { left: `${left}px`, width: `${tw}px` }
   const quickChips = (activeRoomId ? ROOM_QUICK_CHIPS[activeRoomId] : undefined) ?? DEFAULT_QUICK_CHIPS
   const workerCount = Math.max(snap.backgroundWorkerCount, bs.workers)
+  const workerBadge = workerCount > 0 && <span className="mw-chip" data-muweave-worker-badge="true">{workerCount}</span>
 
   const focusChip = (item: StagedComposerItem) => {
     if (item.kind !== 'element') return
@@ -619,18 +650,15 @@ export function FloatingAgentOverlay({
     </span>
   ))
 
-  const quickChipsRow = (
-    <div className="mw-float-quick-chips" data-float-quick-chips="true" data-active-room={activeRoomId ?? 'default'}>
-      {quickChips.map((chip) => (
-        <button
-          key={chip.id}
-          type="button"
-          className="mw-float-quick-chip"
+  const quickChipsRow = (chips: readonly QuickPromptChip[], slash = false) => (
+    <div className="mw-float-quick-chips" data-fa-go-slash-hints={slash || undefined} data-float-quick-chips={!slash || undefined} data-active-room={activeRoomId ?? 'default'}>
+      {chips.map((chip) => (
+        <QuickChip key={chip.id}
           data-quick-chip={chip.id}
           onClick={() => setFloatingAgentDraft(isEn ? chip.promptEn : chip.promptZh)}
         >
           {isEn ? chip.labelEn : chip.labelZh}
-        </button>
+        </QuickChip>
       ))}
     </div>
   )
@@ -642,9 +670,9 @@ export function FloatingAgentOverlay({
         <select className="mw-fa-bot-select" data-muweave-float-bot-selector="true" aria-label={isEn ? 'Target Bot' : '对话目标 Bot'} value={snap.targetBotId} onChange={(e) => setFloatingAgentTargetBot(e.target.value)}>
           {botOpts.map((id) => <option key={id} value={id}>{botLabel(id)}</option>)}
         </select>
-        {workerCount > 0 ? <span className="mw-chip" data-muweave-worker-badge="true">{workerCount}</span> : null}
+        {workerBadge}
       </label>
-      <button type="button" className="mw-float-quick-chip" data-muweave-insert-mem-trigger="true" onClick={() => setFloatingAgentDraft(snap.draftText.trimEnd() ? `${snap.draftText.trimEnd()} @mem:` : '@mem:')}>@mem:</button>
+      <QuickChip data-muweave-insert-mem-trigger="true" onClick={() => setFloatingAgentDraft(snap.draftText.trimEnd() ? `${snap.draftText.trimEnd()} @mem:` : '@mem:')}>@mem:</QuickChip>
     </div>
   )
 
@@ -674,7 +702,7 @@ export function FloatingAgentOverlay({
           <span className="mw-fa-spark"><Icon name="spark" /></span>
           {t('agentPillLabel')}
           {snap.staged.length > 0 ? <span className="mw-chip">{snap.staged.length}</span> : null}
-          {workerCount > 0 ? <span className="mw-chip" data-muweave-worker-badge="true">{workerCount}</span> : null}
+          {workerBadge}
         </button>
       </aside>
     )
@@ -735,40 +763,41 @@ export function FloatingAgentOverlay({
             // The input row already carries the placeholder; repeating it here wastes the panel body.
             <p className="mw-fa-hint">{t('agentPanelHint')}</p>
           )}
-          {snap.targetBotId === 'go-producer' ? (
+          {goProducer ? (
             <div className="mw-row" data-gap="xs" data-muweave-float-go-session="true">
               {goUi.sessions.length > 0 ? (
                 <select className="mw-fa-bot-select" data-fa-go-session-select="true" aria-label={goTitle}
                   value={goUi.requestedSessionId ?? goUi.sessionId ?? ''} disabled={goUi.busy}
                   onChange={(e) => {
                     const requestedSessionId = e.currentTarget.value
-                    setGoUi((g) => ({ ...g, requestedSessionId, err: undefined }))
+                    patchGoUi({ requestedSessionId, err: undefined })
                   }}
                 >
                   {!goUi.sessionId ? <option value="" disabled>{isEn ? 'Choose a session' : '选择会话'}</option> : null}
                   {goUi.sessions.map((s) => <option key={s.id} value={s.id}>{sanitizeGoString(s.id === goUi.sessionId ? goUi.sessionTitle ?? s.title : s.title)}</option>)}
                 </select>
               ) : <span className="mw-chip">{goUi.sessionTitle ?? goTitle}</span>}
+              {goUi.goAvailable && <span className="mw-chip" data-fa-go-stage={goUi.stage ?? ''} title={goUi.projectTitle}>
+                {formatLocalStageLabel(goUi.stage, undefined, isEn ? 'en' : 'zh')} · {formatProductionStepCount(goUi.stage)}
+              </span>}
               <span className="mw-chip" role="status">{closureEv.connected ? (isEn ? 'SSE live' : 'SSE 实时')
                 : closureEv.fallbackPolling ? (isEn ? 'Polling' : '轮询同步') : (isEn ? 'Ready' : '就绪')}</span>
-              <button
-                type="button"
-                className="mw-float-quick-chip"
+              <QuickChip
                 disabled={Boolean(goUi.busy || goSessionPending)}
                 data-fa-new-go-session="true"
                 onClick={() => {
-                  setGoUi((g) => ({ ...g, busy: true, err: undefined }))
+                  patchGoUi({ busy: true, err: undefined })
                   void ar.call<{ session?: GoAssistantSession }>('closure.assistant.sessions.create', {
                     title: isEn ? 'DSH Session' : 'DSH 协作会话',
                     ...(activeRoomId ? { route: activeRoomId } : {}),
                   }).then((res) => {
                     if (!res.ok) {
-                      setGoUi((g) => ({ ...g, busy: false, err: res.error?.message || res.error?.code }))
+                      patchGoUi({ busy: false, err: res.error?.message || res.error?.code })
                       return
                     }
                     const session = res.data?.session
                     if (!session) {
-                      setGoUi((g) => ({ ...g, busy: false, err: sessionUnavailable }))
+                      patchGoUi({ busy: false, err: sessionUnavailable })
                       return
                     }
                     const eventsAtSessionLoad = getGoClosureEventsSnapshot()
@@ -790,33 +819,23 @@ export function FloatingAgentOverlay({
                 }}
               >
                 {isEn ? 'New Session' : '新建会话'}
-              </button>
-              <button
-                type="button"
-                className="mw-float-quick-chip"
+              </QuickChip>
+              <QuickChip
                 data-fa-open-studio-agent="true"
-                onClick={() => {
-                  const url = buildStudioDeepLink({ baseUrl: goUi.studioBaseUrl, app: 'agent' })
-                  if (url && typeof window !== 'undefined' && validateStudioBaseUrl(new URL(url).origin)) window.open(url, '_blank', 'noopener,noreferrer')
-                }}
+                onClick={() => openSafeStudio(buildStudioDeepLink({ baseUrl: goUi.studioBaseUrl, app: 'agent' }))}
               >
                 {isEn ? 'Studio Chat' : 'Studio 会话'}
-              </button>
+              </QuickChip>
             </div>
           ) : null}
           {goUi.tasteCount > 0 ? (
             <div className="mw-row" data-gap="xs" data-muweave-float-taste-badge="true">
               <span className="mw-chip">{isEn ? `${goUi.tasteCount} cross-ep taste rules active` : `跨集品味规则生效中 · ${goUi.tasteCount} 条`}</span>
-              <button
-                type="button"
-                className="mw-float-quick-chip"
-                onClick={() => {
-                  const url = buildStudioDeepLink({ baseUrl: goUi.studioBaseUrl, app: 'storyboard' })
-                  if (url && typeof window !== 'undefined' && validateStudioBaseUrl(new URL(url).origin)) window.open(url, '_blank', 'noopener,noreferrer')
-                }}
+              <QuickChip
+                onClick={() => openSafeStudio(buildStudioDeepLink({ baseUrl: goUi.studioBaseUrl, app: 'storyboard' }))}
               >
                 {isEn ? 'Studio' : '去 Studio'}
-              </button>
+              </QuickChip>
             </div>
           ) : null}
           {(() => {
@@ -848,9 +867,9 @@ export function FloatingAgentOverlay({
                     <span className="mw-chip" data-mono="true">{goUi.busy ? (isEn ? 'Running' : '执行中') : `${steps.length} 步`}</span>
                     {activeStep ? <span className="mw-dsh-muted">{`${activeStep.sub_role} · ${activeStep.label}`}</span> : null}
                     {steps.length > 0 ? (
-                      <button type="button" className="mw-float-quick-chip" aria-expanded={Boolean(goUi.traceOpen)} onClick={() => setGoUi((g) => ({ ...g, traceOpen: !g.traceOpen }))}>
+                      <QuickChip aria-expanded={Boolean(goUi.traceOpen)} onClick={() => setGoUi((g) => ({ ...g, traceOpen: !g.traceOpen }))}>
                         {goUi.traceOpen ? (isEn ? 'Hide trace' : '收起轨迹') : (isEn ? 'Trace' : '查看轨迹')}
-                      </button>
+                      </QuickChip>
                     ) : null}
                   </div>
                 ) : null}
@@ -858,7 +877,7 @@ export function FloatingAgentOverlay({
                   <ul className="mw-stack" data-gap="xs">
                     {steps.map((s) => (
                       <li key={s.id} className="mw-dsh-muted" data-fa-trace-step={s.id}>
-                        {`[${s.sub_role}] ${s.label}${s.tool ? ` (${s.tool})` : ''}${s.gate_code ? ` · ${s.gate_code}` : ''}`}
+                        {`[${s.sub_role}] ${s.label}${s.tool ? ` (${s.tool})` : ''}${s.gate_code ? ` · ${statusLabel(s.gate_code, isEn ? 'en' : 'zh')}` : ''}`}
                         {s.safe_refs?.length ? (
                           <div className="mw-row" data-gap="xs">
                             {[...new Set(s.safe_refs)].map((ref) => {
@@ -866,7 +885,7 @@ export function FloatingAgentOverlay({
                               if (!focus) return null
                               const app = TRACE_REF_APPS[focus.split(':')[0]] ?? 'storyboard'
                               const url = buildStudioDeepLink({ baseUrl: goUi.studioBaseUrl, app, focus: [focus] })
-                              return <button key={ref} type="button" className="mw-float-quick-chip" disabled={!url} onClick={() => url && window.open(url, '_blank', 'noopener,noreferrer')}>{ref}</button>
+                              return <QuickChip key={ref} disabled={!url} onClick={() => openSafeStudio(url)}>{ref}</QuickChip>
                             })}
                           </div>
                         ) : null}
@@ -877,26 +896,19 @@ export function FloatingAgentOverlay({
                 {actions.length > 0 ? (
                   <div className="mw-row" data-gap="xs">
                     {actions.map((a) => (
-                      <button
-                        key={a.id}
-                        type="button"
-                        className="mw-float-quick-chip"
+                      <QuickChip key={a.id}
                         data-fa-pending-action={a.id}
-                        onClick={() => {
-                          if (a.studioUrl && typeof window !== 'undefined' && validateStudioBaseUrl(new URL(a.studioUrl).origin)) {
-                            window.open(a.studioUrl, '_blank', 'noopener,noreferrer')
-                          }
-                        }}
+                        onClick={() => openSafeStudio(a.studioUrl)}
                       >
                         {a.label}
-                      </button>
+                      </QuickChip>
                     ))}
                   </div>
                 ) : null}
               </div>
             )
           })()}
-          {quickChipsRow}
+          {quickChipsRow(quickChips)}
         </div>
       ) : (
         <>
@@ -904,19 +916,22 @@ export function FloatingAgentOverlay({
             <div className="mw-row" data-gap="xs">
               {stagedChips}
               {snap.staged.length > 1 ? (
-                <button type="button" className="mw-float-quick-chip" aria-label={t('agentClearQueue')} onClick={clearFloatingAgentStaged}>
+                <QuickChip aria-label={t('agentClearQueue')} onClick={clearFloatingAgentStaged}>
                   {isEn ? 'Clear' : '清空'}
-                </button>
+                </QuickChip>
               ) : null}
             </div>
           ) : null}
-          {quickChipsRow}
+          {quickChipsRow(quickChips)}
         </>
       )}
 
       {botBar}
       {botErr}
       {memMenu}
+
+      {goPanelOpen && quickChipsRow(GO_SLASH_HINTS.filter(({ cmd }) =>
+        !snap.draftText.startsWith('/') || cmd.startsWith(snap.draftText.toLowerCase())), true)}
 
       <div className="mw-fa-input-row">
         <span className="mw-fa-spark" aria-hidden="true">

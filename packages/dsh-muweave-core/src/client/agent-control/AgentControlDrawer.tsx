@@ -1,9 +1,10 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { sanitizeGoString } from '../../go-kernel/types'
-import { STUDIO_V12_APPS, buildStudioDeepLink, validateStudioBaseUrl } from '../../studio-link'
-import { publishMuweaveDataChanged } from '../data-events'
-import { setFloatingAgentMode, setFloatingAgentTargetBot } from '../floating-agent'
+import { formatLocalStageLabel, formatProductionStepCount, recommendedWorkshopRouteForStage } from '../../go-kernel/stage-labels'
+import { sanitizeGoString, type GoProjectsListResult } from '../../go-kernel/types'
+import { STUDIO_V12_APPS, buildStudioDeepLink } from '../../studio-link'
+import { publishMuweaveDataChanged, subscribeMuweaveDataChanged } from '../data-events'
+import { openSafeStudio, setFloatingAgentMode, setFloatingAgentTargetBot } from '../floating-agent'
 import { openGeneration } from '../generation-store'
 import type { MuweaveTranslator } from '../i18n'
 import { formatKeyHint } from '../keymap'
@@ -60,17 +61,6 @@ interface GoKernelSummaryView {
   reason?: string
 }
 
-function openSafeStudio(url?: string): void {
-  if (!url || typeof window === 'undefined') return
-  try {
-    const parsed = new URL(url)
-    if (!validateStudioBaseUrl(parsed.origin)) return
-    window.open(parsed.toString(), '_blank', 'noopener,noreferrer')
-  } catch {
-    // ignore malformed URL
-  }
-}
-
 interface BotRow { botId: string; role: string; state: string; revision?: number }
 interface TaskRow { status: string; assignedTo?: { botId?: string } }
 
@@ -114,6 +104,9 @@ function inboxSummary(summary: string, en: boolean) {
 const arr = <T,>(r: { ok?: boolean; data?: Record<string, unknown> } | null, k: string): T[] =>
   r?.ok && Array.isArray(r.data?.[k]) ? (r.data[k] as T[]) : []
 
+const Row = ({ children, ...p }: { children: ReactNode; [k: string]: unknown }) => <div className="mw-row" data-gap="xs" {...p}>{children}</div>
+const Stack = ({ children, ...p }: { children: ReactNode; [k: string]: unknown }) => <ul className="mw-stack" data-gap="xs" {...p}>{children}</ul>
+
 export function AgentControlDrawer({ open, onClose, rpc, t, workspaceId, onChanged, onFocusBot }: AgentControlDrawerProps) {
   const client = useMemo(() => rpc ?? getSharedMuweaveRpcClient(), [rpc])
   const en = t('langCode') === 'en'
@@ -121,29 +114,41 @@ export function AgentControlDrawer({ open, onClose, rpc, t, workspaceId, onChang
   const sc = useMemo(() => (workspaceId ? { workspaceId } : {}), [workspaceId])
   const closeRef = useRef<HTMLButtonElement | null>(null)
   const retRef = useRef<Element | null>(null)
+  const latestLoad = useRef(0)
 
   const [d, setD] = useState<{ items: InboxItemView[]; bots: BotRow[]; tasks: TaskRow[]; goKernel?: GoKernelSummaryView }>({ items: [], bots: [], tasks: [] })
   const [flt, setFlt] = useState<InboxLabelFilter>('all')
+  const [directory, setDirectory] = useState<GoProjectsListResult>()
   const [idleOpen, setIdleOpen] = useState(false)
   const [ui, setUi] = useState<{ l?: boolean; b?: string; e?: string; m?: string }>({})
 
   const load = useCallback(async () => {
+    const request = ++latestLoad.current
     setUi((s) => ({ ...s, l: true }))
     const [a, b, c] = await Promise.all((['inbox.list', 'bot.roster', 'task.list'] as const).map((m) => client.call<Record<string, unknown>>(m as never, sc).catch(() => null)))
     const gk = a?.ok && a.data && typeof a.data.goKernel === 'object' && a.data.goKernel !== null ? (a.data.goKernel as GoKernelSummaryView) : undefined
+    if (request !== latestLoad.current) return
+    setDirectory(undefined)
     setD({ items: arr(a, 'items'), bots: arr(b, 'bots'), tasks: arr(c, 'tasks'), goKernel: gk })
     setUi((s) => ({ ...s, l: false }))
+    if (gk?.status === 'ready') {
+      const res = await client.call<GoProjectsListResult>('closure.projects.list', sc).catch(() => null)
+      if (request === latestLoad.current && res?.ok) setDirectory(res.data)
+    }
   }, [client, sc])
 
   useEffect(() => {
     if (!open) return undefined
     setUi((s) => ({ ...s, e: undefined }))
     void load()
+    const unsubscribe = subscribeMuweaveDataChanged(({ source }) => { if (source === 'go-kernel') void load() })
     retRef.current = typeof document === 'undefined' ? null : document.activeElement
     const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => closeRef.current?.focus()) : 0
     const onKey = (ev: KeyboardEvent) => { if (!ev.isComposing && ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); onClose() } }
     window.addEventListener('keydown', onKey, true)
     return () => {
+      latestLoad.current++
+      unsubscribe()
       if (typeof cancelAnimationFrame === 'function' && raf) cancelAnimationFrame(raf)
       window.removeEventListener('keydown', onKey, true)
       if (retRef.current instanceof HTMLElement && retRef.current.isConnected) retRef.current.focus()
@@ -164,8 +169,9 @@ export function AgentControlDrawer({ open, onClose, rpc, t, workspaceId, onChang
     const r = await client.call(action as never, payload, undefined, humanAction ? { humanAction: true } : undefined)
     if (!r.ok) { setUi({ e: r.error.message || r.error.code }); return }
     setUi({ m: okText })
-    await load()
-    publishMuweaveDataChanged({ source: humanAction || action.startsWith('closure.') ? 'go-kernel' : 'bot-task' })
+    const goAction = action.startsWith('closure.')
+    if (!goAction) await load()
+    publishMuweaveDataChanged({ source: goAction ? 'go-kernel' : 'bot-task' })
     onChanged?.()
   }
 
@@ -178,10 +184,8 @@ export function AgentControlDrawer({ open, onClose, rpc, t, workspaceId, onChang
   const btn = (lbl: string, fn: () => void, attrs: Record<string, string>, v = 'quiet', dis?: boolean) => (
     <button key={lbl} type="button" className="mw-dsh-btn" data-variant={v} data-size="sm" disabled={dis} onClick={fn} {...attrs}>{lbl}</button>
   )
-  const Row = ({ children, ...p }: { children: ReactNode; [k: string]: unknown }) => <div className="mw-row" data-gap="xs" {...p}>{children}</div>
 
   const rstLbl = L('重置断路器', 'Reset Breaker')
-  const Stack = ({ children, ...p }: { children: ReactNode; [k: string]: unknown }) => <ul className="mw-stack" data-gap="xs" {...p}>{children}</ul>
   const botRow = (b: BotRow) => {
     const cir = b.state === 'circuit_open', p = b.state === 'paused'
     return (
@@ -234,8 +238,13 @@ export function AgentControlDrawer({ open, onClose, rpc, t, workspaceId, onChang
   }
 
   const gk = d.goKernel
-  const workspaceProject = gk?.workspaceProjectId ? ` (${sanitizeGoString(gk.workspaceProjectId)})` : ''
-  const closureProject = gk?.projectTitle ? ` (${sanitizeGoString(gk.projectTitle)})` : ''
+  const projects = directory?.available && Array.isArray(directory.projects) ? directory.projects : undefined
+  const stage = gk?.stage
+  const recommended = recommendedWorkshopRouteForStage(stage)
+  const projectTitle = sanitizeGoString(gk?.projectTitle ?? L('本地闭环', 'Go Closure'))
+  const match = gk?.projectMatch
+  const workspaceProject = sanitizeGoString(gk?.workspaceProjectId ?? '')
+  const projectsUrl = gk && buildStudioDeepLink({ baseUrl: gk.studioBaseUrl, app: 'projects' })
   const studioHome = gk ? buildStudioDeepLink({ baseUrl: gk.studioBaseUrl, app: 'storyboard' }) : undefined
   const node = (
     <div className="mw-dsh-root mw-ac-drawer-portal" role="presentation" data-ac-portal>
@@ -252,7 +261,7 @@ export function AgentControlDrawer({ open, onClose, rpc, t, workspaceId, onChang
           gk.status === 'ready' ? (
             <div className="mw-ac-go-bar" data-ac-go-status="ready">
               <div className="mw-spread">
-                <Row><span className="mw-title">{gk.projectTitle ?? L('本地闭环', 'Go Closure')}</span><span className="mw-chip">{gk.stage ?? 'ready'}</span></Row>
+                <Row><span className="mw-title">{projectTitle}</span><span className="mw-chip">{formatLocalStageLabel(stage, undefined, lang)} · {formatProductionStepCount(stage)}</span></Row>
                 {studioHome ? btn(L('打开 Studio', 'Open Studio'), () => openSafeStudio(studioHome), { 'data-ac-open-studio': 'true' }, 'quiet') : null}
               </div>
               <Row>
@@ -263,23 +272,25 @@ export function AgentControlDrawer({ open, onClose, rpc, t, workspaceId, onChang
               <div className="mw-row" data-gap="xs" data-ac-studio-apps="true">
                 {STUDIO_V12_APPS.map((item) => {
                   const appUrl = buildStudioDeepLink({ baseUrl: gk.studioBaseUrl, app: item.app })
-                  return (
-                    <button
-                      key={item.app}
-                      type="button"
-                      className="mw-float-quick-chip"
-                      data-ac-studio-app={item.app}
-                      onClick={() => openSafeStudio(appUrl)}
-                    >
-                      {L(item.zh, item.en)}
-                    </button>
-                  )
+                  const best = item.app === recommended
+                  return btn(L(item.zh, item.en) + (best ? L(' · 推荐', ' · Recommended') : ''),
+                    () => openSafeStudio(appUrl), { 'data-ac-studio-app': item.app }, best ? 'primary' : 'quiet', !appUrl)
                 })}
               </div>
-              {gk.projectMatch === 'mismatch' ? (
+              {projects && (
+                <details data-ac-go-projects="true">
+                  <summary>{L('可用 Go 项目', 'Available Go projects')} ({projects.length})</summary>
+                  <ul>{projects.map((p) => <li key={p.project_id}>{p.title}{p.stage && ' · ' + formatLocalStageLabel(p.stage, undefined, lang)}{p.active && L(' · 当前', ' · Active')}</li>)}</ul>
+                </details>
+              )}
+              {directory?.available === false && <span className="mw-dsh-muted">{L('项目列表暂不可用', 'Project list unavailable')}</span>}
+              {match === 'mismatch' || match === 'unbound' ? (
                 <div data-ac-go-mismatch="true">
                   <Callout tone="warn" role="status">
-                    {L(`当前工作区${workspaceProject} 与本机闭环项目${closureProject} 不一致，操作前请确认目标项目。`, `Active workspace${workspaceProject} differs from the local closure project${closureProject}. Confirm the target before continuing.`)}
+                    {match === 'unbound' ? L('工作区尚未绑定。', 'This workspace is unbound. ') : L('工作区与 Go 项目不一致。', 'Workspace and Go projects differ. ')}
+                    {workspaceProject && ' (' + workspaceProject + ') '}
+                    {L(`请打开「${projectTitle}」的工作区，或在 Studio 选择对应项目。`, `Open the workspace for “${projectTitle}”, or choose the matching project in Studio.`)}
+                    {projectsUrl && <a href={projectsUrl} target="_blank" rel="noopener noreferrer">{L('Studio 项目中心', 'Studio projects')}</a>}
                   </Callout>
                 </div>
               ) : null}
