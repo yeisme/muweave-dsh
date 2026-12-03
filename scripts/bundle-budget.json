@@ -1,6 +1,6 @@
 {
   "unit": "bytes",
-  "active": "v13_2_polish",
+  "active": "v13_3_align",
   "baseline_10": {
     "measuredMaxPluginBytes": 559406,
     "measuredTotalBytes": 4182737,
@@ -44,6 +44,12 @@
   "v13_2_polish": {
     "measuredMaxPluginBytes": 555386,
     "measuredTotalBytes": 2840123,
+    "maxPluginBytes": 583156,
+    "maxTotalBytes": 2982130
+  },
+  "v13_3_align": {
+    "measuredMaxPluginBytes": 565029,
+    "measuredTotalBytes": 2876102,
     "maxPluginBytes": 583156,
     "maxTotalBytes": 2982130
   }
