@@ -22,8 +22,10 @@ import {
 
 /*
  * Zero-cost inspiration & research adapters aligned to verified CLI contracts:
- *   - pinax.inbox.capture:         pinax inbox capture --stdin --vault <vault> --json -- <title>
- *   - manju-hotlist.research.query: manju-hotlist works --query <q> --json
+ *   - pinax.inbox.capture:          pinax inbox capture --stdin --vault <vault> --json -- <title>
+ *   - manju-hotlist.research.query: MANJU_RESEARCH_ENDPOINT HTTP /api/v1/research/query?view=works&...
+ *                                   -> CLI `manju-hotlist research query --view works --query <q> --json`
+ *                                   -> graceful legacy fallback `manju-hotlist works --query <q> --json`
  */
 
 function outputFileFor(ctx: AdapterContext, jobKey: string): string {
@@ -148,6 +150,62 @@ export const pinaxInboxCapture: CapabilityAdapter = {
   },
 }
 
+function parseResearchEndpoint(raw: string | undefined): URL | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  try {
+    const parsed = new URL(trimmed)
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) {
+      return undefined
+    }
+    return parsed
+  } catch {
+    return undefined
+  }
+}
+
+async function queryManjuResearchHttp(
+  endpoint: URL,
+  query: string,
+  token: string | undefined,
+): Promise<Record<string, unknown> | undefined> {
+  const paths = ['/api/v1/research/query', '/v1/query'] as const
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (token?.trim()) headers.Authorization = `Bearer ${token.trim()}`
+
+  for (const pathname of paths) {
+    const target = new URL(pathname, endpoint)
+    target.searchParams.set('view', 'works')
+    target.searchParams.set('query', query)
+    let res: Response
+    try {
+      res = await fetch(target, {
+        method: 'GET',
+        headers,
+        redirect: 'error',
+        signal: AbortSignal.timeout(15_000),
+      })
+    } catch {
+      return undefined
+    }
+    if (res.status === 404 && pathname === '/api/v1/research/query') {
+      continue
+    }
+    if (!res.ok) return undefined
+    let body: unknown
+    try {
+      body = await res.json()
+    } catch {
+      return undefined
+    }
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) return undefined
+    const env = body as Record<string, unknown>
+    if (env.status === 'failed' || env.status === 'error') return undefined
+    return unwrapData(env)
+  }
+  return undefined
+}
+
 export const manjuHotlistQuery: CapabilityAdapter = {
   binary: 'manju-hotlist',
   descriptor: {
@@ -184,20 +242,58 @@ export const manjuHotlistQuery: CapabilityAdapter = {
     if (!isSafeCliValue(query, 200)) {
       return { outcome: 'failed', ownerErrorCode: 'INVALID_INPUT', diagnostic: 'Invalid query string' }
     }
-    const res = await ctx.runner('manju-hotlist', ['works', '--query', query, '--json'], { cwd: ctx.cwd, timeoutMs: 30_000 })
-    if (wasTimeout(res)) return { outcome: 'ambiguous', ownerErrorCode: 'TIMEOUT' }
-    const env = res.exitCode === 0 ? parseOwnerJson(res.stdout) : undefined
-    if (!env) {
-      return {
-        outcome: 'failed',
-        ownerErrorCode: extractOwnerErrorCode(res),
-        diagnostic: sanitizeDiagnostic(res.stderr),
+
+    // 1. Prefer PostgreSQL research HTTP contract when MANJU_RESEARCH_ENDPOINT is configured.
+    const endpoint = parseResearchEndpoint(process.env.MANJU_RESEARCH_ENDPOINT)
+    if (endpoint) {
+      const httpData = await queryManjuResearchHttp(endpoint, query, process.env.MANJU_RESEARCH_TOKEN)
+      if (httpData) {
+        await persistOwnerJson(ctx, req.jobId, {
+          owner: 'manju-hotlist',
+          command: 'research.query',
+          transport: 'http',
+          query,
+          result: httpData,
+        })
+        return { outcome: 'submitted', ownerJobRef: `manju:${req.jobId}` }
       }
     }
-    const data = unwrapData(env)
+
+    // 2. Try PostgreSQL research CLI contract before falling back to legacy file-mode works.
+    const researchRes = await ctx.runner(
+      'manju-hotlist',
+      ['research', 'query', '--view', 'works', '--query', query, '--json'],
+      { cwd: ctx.cwd, timeoutMs: 30_000 },
+    )
+    const researchEnv = !wasTimeout(researchRes) && researchRes.exitCode === 0 ? parseOwnerJson(researchRes.stdout) : undefined
+    if (researchEnv && researchEnv.status !== 'failed' && researchEnv.status !== 'error') {
+      const data = unwrapData(researchEnv)
+      await persistOwnerJson(ctx, req.jobId, {
+        owner: 'manju-hotlist',
+        command: 'research.query',
+        transport: 'cli',
+        query,
+        result: data,
+      })
+      return { outcome: 'submitted', ownerJobRef: `manju:${req.jobId}` }
+    }
+
+    // 3. Graceful fallback to legacy file-mode CLI only when research endpoint/command is unavailable.
+    const legacyRes = await ctx.runner('manju-hotlist', ['works', '--query', query, '--json'], { cwd: ctx.cwd, timeoutMs: 30_000 })
+    if (wasTimeout(legacyRes)) return { outcome: 'ambiguous', ownerErrorCode: 'TIMEOUT' }
+    const legacyEnv = legacyRes.exitCode === 0 ? parseOwnerJson(legacyRes.stdout) : undefined
+    if (!legacyEnv || legacyEnv.status === 'failed' || legacyEnv.status === 'error') {
+      return {
+        outcome: 'failed',
+        ownerErrorCode: extractOwnerErrorCode(legacyRes) ?? extractOwnerErrorCode(researchRes),
+        diagnostic: sanitizeDiagnostic(legacyRes.stderr || researchRes.stderr),
+      }
+    }
+    const data = unwrapData(legacyEnv)
     await persistOwnerJson(ctx, req.jobId, {
       owner: 'manju-hotlist',
       command: 'works',
+      transport: 'legacy-cli',
       query,
       result: data,
     })

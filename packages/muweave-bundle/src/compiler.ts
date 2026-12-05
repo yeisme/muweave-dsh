@@ -64,7 +64,7 @@ const OWNER_CLI_ENV_PREFIXES: Readonly<Record<string, readonly string[]>> = {
   auctra: ['AUCTRA_', 'AGY_', 'OPENAI_', 'ANTHROPIC_', 'GEMINI_', 'GOOGLE_', 'CREDENTIALCTL_'],
   anatomia: ['ANATOMIA_', 'AGY_', 'GEMINI_', 'GOOGLE_', 'OPENAI_', 'CREDENTIALCTL_'],
   pinax: ['PINAX_'],
-  'manju-hotlist': ['MANJU_HOTLIST_', 'HOTLIST_'],
+  'manju-hotlist': ['MANJU_HOTLIST_', 'MANJU_RESEARCH_', 'HOTLIST_'],
   'muweave-bundle': ['MUWEAVE_'],
 }
 

@@ -1147,13 +1147,25 @@ describe('pinax & manju-hotlist real CLI contracts and stdin/stdout parsing (C-0
     expect(payload.result.slug).toBe('rain-hook')
   })
 
-  it('manju-hotlist.research.query invokes works --query <q> --json, rejects flag injection, and parses stdout', async () => {
+  it('manju-hotlist.research.query prefers PostgreSQL research query CLI, rejects flag injection, and falls back to legacy works', async () => {
     const { manjuHotlistQuery } = await import('../packages/dsh-muweave-core/src/capabilities/inspiration')
     const dir = await mkdtemp(path.join(tmpdir(), 'muweave-manju-'))
     dirs.push(dir)
-    let capturedArgs: string[] = []
+    const calls: string[][] = []
     const runner: CliRunner = async (_bin, args) => {
-      capturedArgs = [...args]
+      calls.push([...args])
+      if (args[0] === 'research') {
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({
+            contract: 'manju.research.v1',
+            status: 'success',
+            command: 'query',
+            data: { contract: 'manju.research.v1', status: 'success', view: 'works', rows: [{ id: 'w1', name: '重返九零', score: 0.91 }] },
+          }),
+          stderr: '',
+        }
+      }
       return {
         exitCode: 0,
         stdout: JSON.stringify({ data: { total: 1, works: [{ title: '重返九零', rank: 3 }] } }),
@@ -1169,21 +1181,154 @@ describe('pinax & manju-hotlist real CLI contracts and stdin/stdout parsing (C-0
     expect(est.ok).toBe(true)
     if (est.ok) expect(est.value.estimate).toEqual({ unit: 'none' })
 
-    const sub = await manjuHotlistQuery.submit(ctx, {
-      jobId: 'j_man_1',
-      idempotencyKey: 'idem-man-1',
-      input: { query: '重返九零' },
-      slots: 1,
-      ceiling: { unit: 'none' },
-      acceptUnknownCost: false,
-    })
-    expect(sub).toEqual({ outcome: 'submitted', ownerJobRef: 'manju:j_man_1' })
-    expect(capturedArgs).toEqual(['works', '--query', '重返九零', '--json'])
+    const prevEndpoint = process.env.MANJU_RESEARCH_ENDPOINT
+    delete process.env.MANJU_RESEARCH_ENDPOINT
+    try {
+      const sub = await manjuHotlistQuery.submit(ctx, {
+        jobId: 'j_man_1',
+        idempotencyKey: 'idem-man-1',
+        input: { query: '重返九零' },
+        slots: 1,
+        ceiling: { unit: 'none' },
+        acceptUnknownCost: false,
+      })
+      expect(sub).toEqual({ outcome: 'submitted', ownerJobRef: 'manju:j_man_1' })
+      expect(calls).toEqual([['research', 'query', '--view', 'works', '--query', '重返九零', '--json']])
 
-    const polled = await manjuHotlistQuery.poll(ctx, 'manju:j_man_1', 1, 'j_man_1')
-    expect(polled.state).toBe('done')
-    const payload = JSON.parse(Buffer.from(polled.slots[0]!.bytes!).toString('utf8'))
-    expect(payload.result.works[0].title).toBe('重返九零')
+      const polled = await manjuHotlistQuery.poll(ctx, 'manju:j_man_1', 1, 'j_man_1')
+      expect(polled.state).toBe('done')
+      const payload = JSON.parse(Buffer.from(polled.slots[0]!.bytes!).toString('utf8'))
+      expect(payload.command).toBe('research.query')
+      expect(payload.transport).toBe('cli')
+      expect(payload.result.rows[0].name).toBe('重返九零')
+
+      // When research CLI is unavailable, gracefully falls back to legacy file-mode works.
+      const fallbackCalls: string[][] = []
+      const fallbackRunner: CliRunner = async (_bin, args) => {
+        fallbackCalls.push([...args])
+        if (args[0] === 'research') {
+          return { exitCode: 1, stdout: '{"status":"failed","error":{"code":"request_failed"}}', stderr: 'profile missing' }
+        }
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({ data: { total: 1, works: [{ title: '重返九零', rank: 3 }] } }),
+          stderr: '',
+        }
+      }
+      const subFallback = await manjuHotlistQuery.submit({ ...ctx, runner: fallbackRunner }, {
+        jobId: 'j_man_2',
+        idempotencyKey: 'idem-man-2',
+        input: { query: '重返九零' },
+        slots: 1,
+        ceiling: { unit: 'none' },
+        acceptUnknownCost: false,
+      })
+      expect(subFallback).toEqual({ outcome: 'submitted', ownerJobRef: 'manju:j_man_2' })
+      expect(fallbackCalls).toEqual([
+        ['research', 'query', '--view', 'works', '--query', '重返九零', '--json'],
+        ['works', '--query', '重返九零', '--json'],
+      ])
+      const polledFallback = await manjuHotlistQuery.poll(ctx, 'manju:j_man_2', 1, 'j_man_2')
+      expect(polledFallback.state).toBe('done')
+      const fallbackPayload = JSON.parse(Buffer.from(polledFallback.slots[0]!.bytes!).toString('utf8'))
+      expect(fallbackPayload.command).toBe('works')
+      expect(fallbackPayload.transport).toBe('legacy-cli')
+      expect(fallbackPayload.result.works[0].title).toBe('重返九零')
+    } finally {
+      if (prevEndpoint !== undefined) process.env.MANJU_RESEARCH_ENDPOINT = prevEndpoint
+    }
+  })
+
+  it('manju-hotlist.research.query prefers MANJU_RESEARCH_ENDPOINT HTTP contract before CLI and never leaks bearer token', async () => {
+    const http = await import('node:http')
+    const { manjuHotlistQuery } = await import('../packages/dsh-muweave-core/src/capabilities/inspiration')
+    const dir = await mkdtemp(path.join(tmpdir(), 'muweave-manju-http-'))
+    dirs.push(dir)
+
+    const receivedRequests: Array<{ url: string; auth: string | undefined }> = []
+    let failHttp = false
+    const server = http.createServer((req, res) => {
+      receivedRequests.push({ url: req.url ?? '', auth: req.headers.authorization })
+      if (failHttp) {
+        res.statusCode = 503
+        res.end(JSON.stringify({ status: 'failed', error: { code: 'unavailable' } }))
+        return
+      }
+      res.setHeader('Content-Type', 'application/json')
+      res.end(
+        JSON.stringify({
+          contract: 'manju.research.v1',
+          status: 'success',
+          data: { contract: 'manju.research.v1', status: 'success', view: 'works', rows: [{ id: 'w_http', name: '仙侠榜单', score: 0.95 }] },
+        }),
+      )
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const addr = server.address() as { port: number }
+    const endpoint = `http://127.0.0.1:${addr.port}`
+
+    const cliCalls: string[][] = []
+    const runner: CliRunner = async (_bin, args) => {
+      cliCalls.push([...args])
+      if (args[0] === 'research') {
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({ status: 'success', data: { view: 'works', rows: [{ id: 'w_cli', name: '仙侠榜单' }] } }),
+          stderr: '',
+        }
+      }
+      return { exitCode: 1, stdout: '', stderr: 'unexpected' }
+    }
+    const ctx = { runner, cwd: dir, tmpDir: path.join(dir, 'data', 'tmp-requests') }
+
+    const prevEndpoint = process.env.MANJU_RESEARCH_ENDPOINT
+    const prevToken = process.env.MANJU_RESEARCH_TOKEN
+    const testSecret = 'manju-test-token-do-not-persist-123456'
+    process.env.MANJU_RESEARCH_ENDPOINT = endpoint
+    process.env.MANJU_RESEARCH_TOKEN = testSecret
+    try {
+      const sub = await manjuHotlistQuery.submit(ctx, {
+        jobId: 'j_man_http_1',
+        idempotencyKey: 'idem-man-http-1',
+        input: { query: '仙侠榜单' },
+        slots: 1,
+        ceiling: { unit: 'none' },
+        acceptUnknownCost: false,
+      })
+      expect(sub).toEqual({ outcome: 'submitted', ownerJobRef: 'manju:j_man_http_1' })
+      expect(cliCalls).toEqual([])
+      expect(receivedRequests).toHaveLength(1)
+      expect(receivedRequests[0]!.url).toBe(`/api/v1/research/query?view=works&query=${encodeURIComponent('仙侠榜单')}`)
+      expect(receivedRequests[0]!.auth).toBe(`Bearer ${testSecret}`)
+
+      const polled = await manjuHotlistQuery.poll(ctx, 'manju:j_man_http_1', 1, 'j_man_http_1')
+      expect(polled.state).toBe('done')
+      const rawJson = Buffer.from(polled.slots[0]!.bytes!).toString('utf8')
+      expect(rawJson).not.toContain(testSecret)
+      const parsed = JSON.parse(rawJson)
+      expect(parsed.command).toBe('research.query')
+      expect(parsed.transport).toBe('http')
+      expect(parsed.result.rows[0].id).toBe('w_http')
+
+      // If HTTP endpoint fails, falls back gracefully to CLI research query.
+      failHttp = true
+      const subFallback = await manjuHotlistQuery.submit(ctx, {
+        jobId: 'j_man_http_2',
+        idempotencyKey: 'idem-man-http-2',
+        input: { query: '仙侠榜单' },
+        slots: 1,
+        ceiling: { unit: 'none' },
+        acceptUnknownCost: false,
+      })
+      expect(subFallback).toEqual({ outcome: 'submitted', ownerJobRef: 'manju:j_man_http_2' })
+      expect(cliCalls).toEqual([['research', 'query', '--view', 'works', '--query', '仙侠榜单', '--json']])
+    } finally {
+      if (prevEndpoint === undefined) delete process.env.MANJU_RESEARCH_ENDPOINT
+      else process.env.MANJU_RESEARCH_ENDPOINT = prevEndpoint
+      if (prevToken === undefined) delete process.env.MANJU_RESEARCH_TOKEN
+      else process.env.MANJU_RESEARCH_TOKEN = prevToken
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
   })
 })
 
